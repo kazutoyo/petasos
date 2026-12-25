@@ -32,8 +32,11 @@ No pull requests go to React Native for now, because this project is still an ex
 - `src/run.mjs` starts the host and sends it one step at a time.
 - `scripts/setup.sh` pins the React Native commit. Set `LC_RN=<path>` to use a checkout that is already built.
 
-Two tools check the host:
+- `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
+Three tools check the host:
+
+- `scripts/boot.sh <bundle.js>` starts an app bundle and prints the first fatal error, the missing native modules and what the Expo stand-in was asked for. `node test/expo.mjs` tests the stand-in.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
@@ -61,4 +64,5 @@ The full-run timings predate the change that put `Date.now()` on the virtual clo
 - Scroll momentum, the keyboard, showing a `Modal` and the back button are not implemented.
 - These native modules are missing: `Appearance`, `KeyboardObserver`, `I18nManager`, `BlobModule`, `AccessibilityInfo`, `PermissionsAndroid`, `DialogManagerAndroid` and `StatusBarManager`.
 - Only native modules written in C++ can be linked in. Modules in Kotlin or Swift need a stand-in.
+- The Expo stand-in covers only what one Expo SDK 58 app needs while its modules load. Its device values, such as the model name and status bar height, are fixed choices and were not read from a device. Expo's native views are not rendered.
 - Only bundles built with `platform=android` have been tried.
