@@ -1,10 +1,5 @@
-export type Network = 'device' | 'none' | ((request: Request) => Response | undefined | Promise<Response | undefined>)
-
-type Message = {
-  id: number, method: string, url: string, headers: [string, string][], body: string | null, redirect?: 'manual'
-}
-
-export async function answer(network: Network, message: Message, signal: AbortSignal) {
+// Answers the app's requests: from the test, from the real network, or not at all. The types are in network.d.mts.
+export async function answer(network, message, signal) {
   const { id, method, url, headers, body, redirect } = message
   const failed = { id, error: `Network request failed: ${method} ${url}` }
   try {
@@ -41,7 +36,7 @@ export async function answer(network: Network, message: Message, signal: AbortSi
     }
   } catch (error) {
     // A mistake in the test's own handler must not look like a broken connection.
-    if (typeof network === 'function') failed.error += `: ${(error as Error).message}`
+    if (typeof network === 'function') failed.error += `: ${error.message}`
   }
   return failed
 }

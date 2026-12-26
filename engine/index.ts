@@ -7,8 +7,9 @@ import {
   defineEngine, EngineError, resolveExpression, type EngineAttemptContext, type EngineCleanupContext,
   type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
 } from '@e2e-dev/core/engine'
-import type { Network } from './network.ts'
+import type { Network } from './network.mjs'
 import { spawnHost } from './host.ts'
+import { requireHost, testerIn } from '../src/host.mjs'
 
 export interface PetasosOptions {
   bundle: string
@@ -37,8 +38,7 @@ function budget(context: Context) {
 
 export function petasos(options: PetasosOptions) {
   const { platform, device, appKey } = options
-  const rn = process.env.PETASOS_RN ?? resolve(import.meta.dirname, '../.rn')
-  const tester = options.tester ?? join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester')
+  const tester = options.tester ?? testerIn(requireHost())
   let attempt: EngineAttemptContext
   let files: string | undefined
   let host: ReturnType<typeof spawnHost>

@@ -1,6 +1,6 @@
 // Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through engine/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
-import {answer} from '../engine/network.ts';
+import {answer} from '../engine/network.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
-import { answer, type Network } from './network.ts'
+import { answer, type Network } from './network.mjs'
 
 type Reply = { ok: true, value: unknown } | { ok: false, code: string, error: string }
 

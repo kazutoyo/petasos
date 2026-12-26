@@ -31,11 +31,12 @@ No pull requests go to React Native for now, because this project is still an ex
 - The clock is virtual and advances in 16 ms frames. Timers, animations, `Date.now()` and `performance.now()` share it.
 - `src/pack.mjs` puts the driver and the stand-ins in front of an app bundle for one platform and compiles it. `engine/` connects the result to the e2e framework. `src/run.mjs` sends a list of steps, for work on petasos itself.
 - `src/modules` holds the native halves of libraries, written in JavaScript: screens and headers, pager, gestures, networking, Expo modules, Firebase and others.
-- `scripts/setup.sh` downloads a compiled host, or builds one from a pinned React Native commit, see [Compiled hosts](#compiled-hosts). Set `PETASOS_RN=<path>` to use another one.
+- `src/host.mjs` finds the host: `PETASOS_RN`, then `.rn/` in a checkout, then the cache. `petasos fetch` downloads the one that `host.json` names into the cache. `scripts/setup.sh` copies it into `.rn/`, or builds one there from a pinned React Native commit, see [Compiled hosts](#compiled-hosts).
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
 - A test must not pass after the app used native code that petasos does not have. A phone would have gone on differently, so nothing after that counts. The driver records the use, and every later command fails with the names, also when the app caught the error. The engine reports it once more before the verdict, in case the test caught it too. `petasos.unsupported` records a function. A module counts when the app looked it up with `getEnforcing` or `requireNativeModule`, which throw. With `get` or `requireOptionalNativeModule` the app can do without it.
+- A fatal error fails the test, as it ends a release build on a phone. The driver learns of it where native code does: from the exception listener while the bundle loads, and from `ExceptionsManager` later. An error that the app's own handler keeps to itself does not count.
 - A view counts as soon as React has it on screen, or on a screen behind that, because it is an empty box where a phone shows something. `petasos.plain` lists the views that lack nothing. It also has views that are only drawn differently, such as SVG text and masks, because no test step can see that. A function that a stand-in for a React Native module does not mention fails like one of an Expo module.
 - An app can accept a gap in its stand-ins: `petasos.empty` for a view and `name: undefined` for a function that the library does not have on that platform.
 - Not covered by this: a wrong answer from a stand-in, and a caught lookup of a missing module in a minified bundle.
@@ -60,7 +61,8 @@ These tools check the host:
 
 `.github/workflows/host.yml` checks every change on macOS (Apple silicon) and Linux (arm64 and x86-64), and publishes compiled hosts as GitHub releases.
 
-- `scripts/host-name.sh` hashes everything that goes into the host. The hash is the name of the release, so a checkout always finds the host that belongs to it, and there is no version to maintain. A push to main compiles and publishes only when the hash is new. Until that has finished, `scripts/setup.sh` finds nothing to download and builds.
+- `scripts/host-name.sh` hashes everything that goes into the host. The hash is the name of the release, so a checkout always finds the host that belongs to it, and there is no version to maintain. A push to main compiles and publishes only when the hash is new.
+- `host.json` pins the host that users get, with its SHA-256 for each system. `scripts/pin-host.sh` writes it after a release. CI runs `test/package.mjs` with that host, so a change to the driver that needs a newer host cannot go unnoticed. Nothing builds a host unless `scripts/setup.sh --build` asks for it.
 - `scripts/package.sh` keeps the layout of `.rn/`, with the tester, the Hermes compiler, the fonts and the finished bundles of the apps that the checks run. Metro and React Native's sources are left out, so nothing else can be bundled with it. An app brings its own Metro.
 - The packages in `prebuilt/package.json` are compiled in. The C++ and the JavaScript of a package have to come from the same version, so `scripts/build-native.sh` compares the versions and refuses a host that differs from the app. An app without these packages can use the host as well.
 - On Linux the archive contains every library but glibc. On macOS it is built for macOS 14, but has only run on the versions listed under Measurements.
@@ -121,6 +123,19 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 The first version ran the 25 steps in 424 ms, but moved the list 500 points at a time. Swipes now follow the finger frame by frame, and most of the time is the app rendering rows.
 
 The production app has not been compared with a device yet.
+
+Where the time goes from a change in the app to a result, on the same machine:
+
+| Step | Podcast app, 11 MB of JavaScript | Production app, 37 MB |
+|---|---|---|
+| Metro, without its cache | 5.8 s | not measured |
+| Metro, with its cache | 1.4 s | not measured |
+| `hermesc -O` | 6.5 s, 1.0 GB of memory | 20.1 s, 2.1 GB |
+| `hermesc -O0`, the default | 1.0 s, 0.6 GB | 3.6 s, 1.7 GB |
+| Its tests with `-O` | 2.2 s (7 tests) | 3.6 s (5 tests) |
+| Its tests with `-O0` | 2.6 s | 4.4 s |
+
+`petasos init` and then `petasos run` for both platforms took 3.2 and 3.8 s on the app that `@react-native-community/cli init` makes (React Native 0.88.2), with the host downloaded before.
 
 ## Known differences from a device
 

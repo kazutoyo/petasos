@@ -25,19 +25,35 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 - ほかのアプリでは、手を加える必要があるかもしれません。Kotlin、Swift、Objective-C で書かれたネイティブモジュールには、JavaScript で書いた代わりの実装が要ります。よく使われる Expo とコミュニティのモジュールの分は用意してあり、自分で足すこともできます。
 - 実機でのテストを置き換えるものではありません。OS が描く画面のうち、タブバーやシートは似せて描いたもので、キーボード、アラート、権限のダイアログは表示しません。
 
-## 試す
+## 自分のアプリで使う
 
-Node 22.23 以降と、macOS 14 以降の Apple シリコン搭載 Mac、または glibc 2.39 以降の Linux（Ubuntu 24.04 など）が必要です。
+Node 22.23 以降と、macOS 14 以降の Apple シリコン搭載 Mac、または glibc 2.39 以降の Linux（Ubuntu 24.04 など）が必要です。パッケージをインストール済みの Expo または React Native アプリのディレクトリで実行します。
 
 ```bash
-scripts/setup.sh                  # ビルド済みのホストを .rn/ にダウンロードする（最大で約 60 MB）
-scripts/test.sh                   # example/App.js に example/flow.mjs を流す
-scripts/test.sh --shots=/tmp/out  # 手順ごとの画面を PNG でも保存する
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos
+npx petasos init   # アプリを確認し、ビルド済みのホスト（最大で約 60 MB）を取得し、petasos/ を作ってアプリを一度開く
+npx petasos run    # アプリをバンドルし、petasos/tests のテストを動かす
 ```
 
-Linux では、設定を Android にしてください。iOS の設定には、macOS にしか付いてこないフォントが必要です。`Dockerfile` もあります。
+`init` は最初の画面の内容を表示し、画像も保存します。アプリが使ったネイティブモジュールのうち petasos にないものの名前も示し、ネイティブのソースから代わりの実装の下書きを作ります。中身は自分かコーディングエージェントが埋めます。埋めるまでテストは失敗します。アプリが実機と同じようには動いていないためです。
 
-ダウンロードするホストには、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが、[prebuilt/package.json](prebuilt/package.json) に書いた版で入っています。自分のアプリに合うかどうかは `scripts/build-native.sh <アプリのディレクトリ>` で分かります。合わない場合は、自分でホストをビルドします。
+`run` は毎回アプリをバンドルするので、古いコードをテストすることはありません。M2 Max では、素の React Native アプリが両方の OS で約 4 秒でした。
+
+Linux で正確なのは Android の設定だけです。iOS のフォントは macOS にしか付いてこないため、`init` は Linux では iOS を外します。
+
+ホストには、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが、[host.json](host.json) に書いた版で入っています。自分のアプリに合うかどうかは `npx petasos doctor` で分かります。合わない場合は、このリポジトリをクローンしてアプリ用のホストをビルドします。
+
+## petasos を開発する
+
+```bash
+npm install
+scripts/setup.sh                  # ビルド済みのホストを .rn/ にダウンロードする
+scripts/test.sh                   # example/App.js に example/flow.mjs を流す
+scripts/test.sh --shots=/tmp/out  # 手順ごとの画面を PNG でも保存する
+scripts/check.sh                  # すべてのチェックを動かす
+```
+
+`Dockerfile` もあります。
 
 ### ホストを自分でビルドする
 
@@ -66,9 +82,9 @@ test('ログインできる', async ({ screen }) => {
 })
 ```
 
-自分のアプリでの準備、通信への応答、動画の録画は [engine/README.md](engine/README.md)（英語）で説明しています。
+`init` が作る設定では、アプリの通信がコンピューターの外に出ることはありません。応答は `petasos/network.ts` に書きます。通信のほか、ほかの版のライブラリ、動画の録画、実機との比較は [engine/README.md](engine/README.md)（英語）で説明しています。
 
-Claude Code や Codex などのコーディングエージェント向けのスキルもあります。アプリへの導入、テストの実行、失敗の調査を任せられます。
+Claude Code や Codex などのコーディングエージェント向けのスキルもあります。アプリへの導入、ネイティブのソースを読んで代わりの実装を埋める作業、テストの実行、失敗の調査を任せられます。
 
 ```bash
 npx skills add kazutoyo/petasos

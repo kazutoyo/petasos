@@ -24,8 +24,9 @@ COPY native native
 COPY scripts scripts
 COPY prebuilt prebuilt
 COPY example example
-COPY src/bundle.js src/
+COPY package.json host.json ./
+COPY src/bundle.js src/host.mjs src/cli.mjs src/
 COPY test/assets-app.js test/intl-app.js test/
 RUN scripts/setup.sh $SETUP && rm -rf ~/.gradle /usr/local/share/.cache
 COPY . .
-RUN npm ci --prefix engine
+RUN npm ci

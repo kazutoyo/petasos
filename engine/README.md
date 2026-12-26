@@ -1,37 +1,56 @@
 # petasos for e2e
 
-Use Node 24 and a local checkout with the host that `scripts/setup.sh` downloads or builds.
-Install the engine dependencies and link the checkout into your app.
-Keep the link so Node can strip TypeScript outside `node_modules`.
+Use Node 22.23 or later. Install petasos from GitHub, because it is not on npm yet,
+and let it download the compiled host for your computer.
 
 ```sh
-npm install --prefix ../petasos/engine
-npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 ../petasos/engine
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos
+npx petasos doctor   # says whether petasos can test this app here
+npx petasos init     # downloads the host, writes petasos/ and opens the app once
+npx petasos run      # bundles the app and runs its tests
 ```
 
-In an app that uses pnpm or bun, replace the second command. bun copies the
-directory unless the path starts with `link:`.
+`init` keeps files that exist, so it can run again. All files in `petasos/` are
+yours to edit. `bundle.sh` is where the app's test environment belongs.
+`npx petasos run --target ios petasos/tests/login.e2e.ts` runs one test on one
+platform, and other options go on to e2e. `--no-build` skips bundling when only
+tests changed. The host is about 60 MB and stays in `~/.cache/petasos` for all
+your apps. `npx petasos fetch` only downloads it.
 
-```sh
-pnpm add -D e2e@0.26.1 @e2e-dev/core@0.26.1 ../petasos/engine
-bun add -D e2e@0.26.1 @e2e-dev/core@0.26.1 link:../petasos/engine
-```
+`PETASOS_CACHE` names another directory for the host. Prepare that directory in
+advance for a machine without internet access. `fetch` compares the SHA-256 of
+the file with the one in `host.json` and unpacks nothing else.
+
+## Without `petasos run`
 
 Bundle your app for production as usual, then pack it with the petasos driver.
 Packing also compiles it to bytecode. Files after the output are stand-ins for
 your own native modules, see `src/modules` for examples.
 
 ```sh
-node ../petasos/src/pack.mjs android main.android.js build/app.android.hbc --assets=build/assets [stand-ins.js ...]
+npx petasos pack android main.android.js build/app.android.hbc --assets=build/assets [stand-ins.js ...]
 ```
 
 `--assets` is the directory your bundler copied the images and fonts to
 (`--assets-dest` of `expo export:embed` and `react-native bundle`). Without it
 they are not drawn.
 
-If the app uses Nitro Modules, MMKV, Worklets, Reanimated or Gesture Handler,
-run `scripts/build-native.sh <app directory>` once in the petasos checkout. It
-links the C++ of the versions your app has installed.
+`--optimize` lets Hermes optimize the bytecode. Packing then takes about six
+times as long and long test runs get about a fifth faster, so it only pays off
+when many tests use one bundle.
+
+### Other library versions
+
+The host contains the C++ of Nitro Modules, MMKV, Unistyles, Worklets, Reanimated
+and Gesture Handler in the versions that `host.json` lists. If `petasos doctor`
+says that your app has others, build a host for the app in a checkout of petasos,
+see "Build the host yourself" in the [README](../README.md). Then point petasos at it:
+
+```sh
+export PETASOS_RN=/path/to/petasos/.rn
+```
+
+## Configuration
 
 Point the engine at the packed bundle.
 
@@ -70,7 +89,8 @@ What is off screen cannot be found, as on a device. Scroll to it first, for
 example with `scrollUntilVisible`.
 `app.restart()` preserves storage and `app.clearState()` empties it.
 
-A test fails with `Not in petasos: ...` when the app used a native function or
+A test fails with `the app crashed` on an error that ends a release build of the
+app on a phone, also while the bundle loads. It fails with `Not in petasos: ...` when the app used a native function or
 module without a stand-in, also when the app or the test caught the error.
 
 e2e sends anonymous usage data at the end of a run, which can take longer than
@@ -110,7 +130,7 @@ export default {
 ```sh
 npx e2e run --target petasos --output .a
 npx e2e run --target simulator --output .b
-node ../petasos/engine/compare.mjs .a .b --ignore='#clock'
+node node_modules/petasos/engine/compare.mjs .a .b --ignore='#clock'
 ```
 
 It lists what only one side shows, other roles, names, values and states, and
@@ -145,6 +165,6 @@ Nitro storage and prefetch entries live only for the host process.
 
 From the repository root, run `node test/network.mjs` for the protocol check.
 With both sample bundles built, run
-`cd engine/example && ../node_modules/.bin/e2e run --config network.config.ts`.
+`cd engine/example && ../../node_modules/.bin/e2e run --config network.config.ts`.
 The development runner in `src/run.mjs` accepts a named `network` function
 export from a flow file and defaults to offline.

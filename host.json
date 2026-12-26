@@ -1,0 +1,16 @@
+{
+  "tag": "host-5ec44e6018bf",
+  "packages": {
+    "react-native-gesture-handler": "3.3.0",
+    "react-native-mmkv": "4.3.2",
+    "react-native-nitro-modules": "0.37.1",
+    "react-native-reanimated": "4.7.1",
+    "react-native-unistyles": "3.8.1",
+    "react-native-worklets": "0.13.3"
+  },
+  "sha256": {
+    "darwin-arm64": "5f154f0487b82b906e24191e0fded22445ef5f7883f40617ea2f4047a969ae40",
+    "linux-arm64": "0034d20f07fb169fd6fec6f021ddb151ff8964e990438170371e0254b81666c3",
+    "linux-x64": "8a546cd6c49cc4eb90401866a41cb0f75d394fa8284ef41eabf899033a7fd09c"
+  }
+}

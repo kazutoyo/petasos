@@ -25,19 +25,35 @@ This is an early experiment, for iOS and Android apps on macOS, and for Android 
 - Your app may still need work. Native modules written in Kotlin, Swift or Objective-C need a stand-in in JavaScript. petasos has them for common Expo and community modules, and you can add your own.
 - petasos does not replace testing on devices. UI drawn by the operating system is either an approximation, such as tab bars and sheets, or missing, such as the keyboard, alerts and permission dialogs.
 
-## Try it
+## Use it in your app
 
-You need Node 22.23 or later, and macOS 14 or later on Apple silicon or Linux with glibc 2.39 or later, such as Ubuntu 24.04.
+You need Node 22.23 or later, and macOS 14 or later on Apple silicon or Linux with glibc 2.39 or later, such as Ubuntu 24.04. In the directory of an Expo or React Native app whose packages are installed:
 
 ```bash
-scripts/setup.sh                  # downloads the compiled host into .rn/, about 60 MB at most
-scripts/test.sh                   # runs example/flow.mjs against example/App.js
-scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos
+npx petasos init   # checks the app, downloads the compiled host (up to 60 MB), writes petasos/ and opens the app once
+npx petasos run    # bundles the app and runs the tests in petasos/tests
 ```
 
-On Linux, use Android settings: iOS settings need fonts that only come with macOS. There is also a `Dockerfile`.
+`init` prints what is on the first screen and saves a picture of it. It also names every native module that the app used and petasos lacks, and drafts a stand-in from the native source for you or a coding agent to fill in. Until then the tests fail, because the app did not run as it does on a phone.
 
-The downloaded host contains the C++ code of fixed versions of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, listed in [prebuilt/package.json](prebuilt/package.json). `scripts/build-native.sh <app directory>` says whether they fit your app. If they do not, build your own host.
+`run` bundles the app every time, so it never tests old code. A bare React Native app took about 4 seconds for both platforms on an M2 Max.
+
+On Linux only Android settings are accurate, because the fonts of iOS only come with macOS. `init` leaves iOS out there.
+
+The host contains the C++ code of fixed versions of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, listed in [host.json](host.json). `npx petasos doctor` says whether they fit your app. If they do not, build a host for it in a checkout of this repository.
+
+## Work on petasos
+
+```bash
+npm install
+scripts/setup.sh                  # downloads the compiled host into .rn/
+scripts/test.sh                   # runs example/flow.mjs against example/App.js
+scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
+scripts/check.sh                  # runs all checks
+```
+
+There is also a `Dockerfile`.
 
 ### Build the host yourself
 
@@ -66,9 +82,9 @@ test('sign in', async ({ screen }) => {
 })
 ```
 
-[engine/README.md](engine/README.md) explains how to set it up for your app, answer network requests and record videos.
+In the setup that `init` writes, requests of the app never leave your computer. You answer them in `petasos/network.ts`. [engine/README.md](engine/README.md) explains this, other library versions, videos, and comparing with a device.
 
-There is also a skill for coding agents such as Claude Code and Codex. It sets petasos up in an app, runs tests and fixes failures:
+There is also a skill for coding agents such as Claude Code and Codex. It sets petasos up in an app, fills in stand-ins from the native source, runs tests and fixes failures:
 
 ```bash
 npx skills add kazutoyo/petasos

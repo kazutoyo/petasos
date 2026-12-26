@@ -1,0 +1,25 @@
+{
+  "name": "petasos",
+  "version": "0.1.0",
+  "description": "Fast headless end-to-end tests for React Native, without a simulator or an emulator",
+  "license": "MIT",
+  "repository": "github:kazutoyo/petasos",
+  "type": "module",
+  "bin": "./src/cli.mjs",
+  "exports": {
+    ".": { "types": "./engine/index.d.mts", "default": "./engine/index.ts" },
+    "./trace": { "types": "./engine/trace.d.mts", "default": "./engine/trace.ts" },
+    "./package.json": "./package.json"
+  },
+  "files": ["engine/*.ts", "engine/*.mjs", "engine/*.mts", "engine/README.md", "src", "skills", "host.json", "THIRD_PARTY_NOTICES.md"],
+  "engines": { "node": "^22.23.0 || >=24.8.0" },
+  "scripts": { "test": "cd engine && node test/compare.mjs && node test/run.mjs" },
+  "peerDependencies": {
+    "e2e": "^0.25.0 || ^0.26.0",
+    "@e2e-dev/core": "^0.25.0 || ^0.26.0"
+  },
+  "devDependencies": {
+    "e2e": "0.26.1",
+    "@e2e-dev/core": "0.26.1"
+  }
+}
