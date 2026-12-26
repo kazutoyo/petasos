@@ -4,7 +4,7 @@
 
 [日本語](README.ja.md)
 
-**End-to-end tests for React Native in seconds, without a simulator, an emulator or a phone.** petasos runs your app's real JavaScript in a small command-line program, so you, a CI job or a coding agent can check a change on a laptop or a plain Linux machine right after it is made.
+**Check how your React Native app behaves in seconds, without a simulator, an emulator or a phone.** petasos runs your app's real JavaScript in a small command-line program. It can run end-to-end tests, or just open the app and take a screenshot. It works on a laptop and on a plain Linux machine, so you, a CI job or a coding agent can check a change right after it is made.
 
 ![The same seven tests side by side: petasos finishes in 2.14 seconds, an iOS simulator in 71 seconds](docs/comparison.gif)
 
