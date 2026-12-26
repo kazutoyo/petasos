@@ -1,37 +1,70 @@
-// usage: node run.mjs <tester> <bundle> <flow.mjs> [--quiet] [--shots=<dir>]   Runs one full flow in one process and times it.
+// Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through engine/.
+// usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
 import {spawn} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
-import {resolve} from 'node:path';
 import {mkdirSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {createInterface} from 'node:readline';
+import {pathToFileURL} from 'node:url';
+
 const [tester, bundle, flowPath, ...flags] = process.argv.slice(2);
-const q = flags.includes('--quiet');
-const shots = flags.find(f => f.startsWith('--shots='))?.slice(8); // saves a PNG after every step
+const quiet = flags.includes('--quiet');
+const shots = flags.find(f => f.startsWith('--shots='))?.slice(8);
 const {default: flow} = await import(pathToFileURL(resolve(flowPath)));
 const t0 = performance.now();
-const p = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', q ? 'ignore' : 'inherit']});
-let buf = '', wake; const msgs = [];
-p.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { msgs.push(JSON.parse(l)); } catch { msgs.push({type: 'raw', l}); } } wake?.(); });
-p.on('exit', c => { msgs.push({type: 'exit', c}); wake?.(); });
+const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
+const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
+let virtualMs = 0;
 async function call(name, arg) {
-  const src = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg) ?? 'undefined'})`;
-  p.stdin.write(Buffer.byteLength(src) + '\n' + src);
-  let res;
-  for (;;) {
-    while (msgs.length) { const m = msgs.shift(); if (m.type === 'lc') res = m; else if (m.type === 'repl-eval-complete') return res; else if (m.type === 'exit') throw new Error('tester exited ' + m.c); else if (!q) console.log('  ', JSON.stringify(m).slice(0, 400)); }
-    await new Promise(r => { wake = r; });
+  const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
+  child.stdin.write(Buffer.byteLength(source) + '\n' + source);
+  for (let result; ;) {
+    const {value: line, done} = await lines.next();
+    if (done) throw new Error('the host exited');
+    let message;
+    try { message = JSON.parse(line); } catch { message = {line}; }
+    if (message.type === 'lc') { result = message; virtualMs = message.virtualMs; }
+    else if (message.type !== 'repl-eval-complete') { if (!quiet) console.log('  ', line.slice(0, 400)); }
+    else if (result?.ok) return result.value;
+    else throw new Error(`${result?.code}: ${result?.error}\n${result?.stack}`);
   }
 }
-let failed = 0, first, shot = 0;
-if (shots) mkdirSync(shots, {recursive: true}); const extra = q ? [] : [['clock']];
-for (const [n, a] of [...flow, ...extra]) {
-  const t = performance.now(), r = await call(n, a);
-  first ??= performance.now() - t0;
-  if (!r?.ok) failed++;
-  if (!q) console.log(`${r?.ok ? 'ok  ' : 'FAIL'} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${n} ${JSON.stringify(a) ?? ''} ${r?.ok ? JSON.stringify(r.value) : (r?.error + '\n' + r?.stack)}`);
-  if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${n}.png`));
-  if (!r?.ok) break;
-  globalThis.v = r.virtualMs;
+const walk = n => [n, ...n.children.flatMap(walk)];
+const find = async (sel, advance) => walk((await call('observe', {advance})).root).find(n => !n.states.hidden && (sel.id != null ? n.testId === sel.id : (n.text ?? n.name) === sel.text));
+async function waitFor(sel, wanted = true, timeout = 5000) {
+  for (let t = 0; ; t += 96) {
+    const node = await find(sel, t ? 96 : 0);
+    if (!!node === wanted) return node;
+    if (t > timeout) throw new Error(`timeout: ${JSON.stringify(sel)} is ${wanted ? 'not ' : ''}visible`);
+  }
 }
-const total = performance.now() - t0; p.stdin.end();
-console.log(JSON.stringify({failed, steps: flow.length, firstScreenMs: +first.toFixed(1), totalMs: +total.toFixed(1), virtualMs: globalThis.v}));
-process.exit(failed ? 1 : 0);
+const steps = {
+  assertVisible: async sel => { await waitFor(sel); },
+  assertNotVisible: async sel => { await waitFor(sel, false); },
+  tapOn: async sel => call('perform', {id: (await waitFor(sel)).id, kind: 'tap'}),
+  // Touches the screen where the view is, like a finger, whatever lies on top of it.
+  touch: async sel => { const {rect: r} = await waitFor(sel); await call('tapAt', {x: r.x + r.width / 2, y: r.y + r.height / 2}); },
+  inputText: text => call('type', {text}),
+  scrollUntilVisible: async ({list, id}) => {
+    const {rect: r} = await waitFor({id: list}), x = r.x + r.width / 2;
+    for (let i = 0; i < 100; i++) {
+      if (await find({id}, 16)) return;
+      await call('swipe', {from: {x, y: r.y + r.height * 0.8}, to: {x, y: r.y + r.height * 0.3}, ms: 300, momentum: false});
+    }
+    throw new Error(`not found by scrolling: ${id}`);
+  },
+};
+let failed = 0, first, shot = 0;
+if (shots) mkdirSync(shots, {recursive: true});
+for (const [name, arg] of flow) {
+  const t = performance.now();
+  let error;
+  try { await (steps[name] ? steps[name](arg) : call(name, arg)); } catch (e) { error = e; failed++; }
+  first ??= performance.now() - t0;
+  if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name} ${JSON.stringify(arg) ?? ''}${error ? '\n' + error.message : ''}`);
+  if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`));
+  if (error) break;
+}
+const totalMs = performance.now() - t0;
+child.stdin.end();
+console.log(JSON.stringify({failed, steps: flow.length, firstScreenMs: +first.toFixed(1), totalMs: +totalMs.toFixed(1), virtualMs}));
+process.exitCode = failed ? 1 : 0;

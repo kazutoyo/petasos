@@ -82,3 +82,33 @@ index 1016b3f..cfbd3ba 100644
  }
  
  void StubQueue::runOnQueueSync(std::function<void()>&& runnable) {
+diff --git a/private/react-native-fantom/tester/src/TesterMountingManager.cpp b/private/react-native-fantom/tester/src/TesterMountingManager.cpp
+index ae79e5f..c4b84a3 100644
+--- a/private/react-native-fantom/tester/src/TesterMountingManager.cpp
++++ b/private/react-native-fantom/tester/src/TesterMountingManager.cpp
+@@ -100,21 +100,18 @@ folly::dynamic TesterMountingManager::getViewDirectManipulationProps(
+     Tag reactTag) const {
+   if (viewDirectManipulationProps_.contains(reactTag)) {
+     return viewDirectManipulationProps_.at(reactTag);
+-  } else {
+-    LOG(ERROR)
+-        << "getViewDirectManipulationProps called for a view does not exist";
+-    return nullptr;
+   }
++  // The view was never animated.
++  return folly::dynamic::object();
+ }
+ 
+ folly::dynamic TesterMountingManager::getViewFabricUpdateProps(
+     Tag reactTag) const {
+   if (viewFabricUpdateProps_.contains(reactTag)) {
+     return viewFabricUpdateProps_.at(reactTag);
+-  } else {
+-    LOG(ERROR) << "getViewFabricUpdateProps called for a view does not exist";
+-    return nullptr;
+   }
++  // The view was never animated.
++  return folly::dynamic::object();
+ }
+ 
+ ComponentRegistryFactory TesterMountingManager::getComponentRegistryFactory() {

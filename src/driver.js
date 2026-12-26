@@ -1,92 +1,483 @@
-import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
-import * as Fantom from '@react-native/fantom';
-import {setConstants} from '@react-native/fantom/src/Constants';
-import NativeFantom from '../../../packages/react-native/src/private/testing/fantom/specs/NativeFantom';
-import * as React from 'react';
-import {View} from 'react-native';
-import App from './app/App';
+// Operates an app from inside its JavaScript runtime. Plain script: src/pack.mjs puts it in front of any
+// React Native bundle, so it may only use globals and must run before the first module of the app.
+(function () {
+  const config = globalThis.__petasosConfig;
+  const petasos = (globalThis.__petasos ??= {});
+  const ios = config.platform === 'ios';
+  const nativeModules = globalThis.nativeModuleProxy;
+  const host = nativeModules.NativeFantomCxx;
+  const fabric = globalThis.nativeFabricUIManager;
+  const DISCRETE = 3; // NativeEventCategory in React Native's NativeFantom.js
 
-setConstants({isOSS: true, isRunningFromCI: false, runBenchmarks: false, fantomConfigSummary: '',
-  jsTraceOutputPath: null, jsHeapSnapshotOutputPathTemplate: '', jsHeapSnapshotOutputPathTemplateToken: '', hostPlatform: 'darwin'});
+  // iPhone 17 and Pixel 9.
+  const device = ios ? {width: 402, height: 874, scale: 3} : {width: 411.43, height: 923.43, scale: 2.625};
+  let surface = null, fiberRoot = null, initialUrl = null, crash = null;
 
-let root, host, timers, virtualMs = 0, focused = null;
-let W = 390, H = 844;
-const say = o => NativeFantom.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o}));
-const fiber = el => el.__internalInstanceHandle;
-const propsOf = el => fiber(el)?.stateNode?.canonical?.currentProps ?? {};
-const pub = f => f && require('react-native/unstable-internals-do-not-use').Renderer.getPublicInstanceFromInternalInstanceHandle(f);
-
-function* walk(n) { if (n.nodeType === 1) yield n; for (const c of n.childNodes ?? []) yield* walk(c); }
-function matches(el, sel) {
-  if (sel.id != null) return propsOf(el).testID === sel.id;
-  return /Paragraph|Text$/.test(el.tagName) && el.textContent === sel.text;
-}
-const inView = r => r.width > 0 && r.height > 0 && r.x + r.width / 2 >= 0 && r.x + r.width / 2 < W && r.y + r.height / 2 >= 0 && r.y + r.height / 2 < H;
-const query = sel => { for (const el of walk(host)) if (matches(el, sel)) return el; return null; };
-const visible = sel => { const el = query(sel); return el && inView(el.getBoundingClientRect()) ? el : null; };
-
-function advance(ms) {
-  // One frame at a time so timers and native animations interleave as on a device.
-  for (let t = 0; t < ms; t += 16) { virtualMs += 16; timers.advanceTimersByTime(16); Fantom.unstable_produceFramesForDuration(16); }
-  Fantom.runWorkLoop();
-}
-function waitFor(f, what, timeout = 5000) {
-  for (let t = 0, dirty = true; ; t += 16, dirty = root.takeMountingManagerLogs().length > 0) { const v = dirty && f(); if (v) return v; if (t >= timeout) throw new Error(`timeout ${timeout}ms (virtual): ${what}`); advance(16); }
-}
-function hit(x, y) {
-  let r = null;
-  global.nativeFabricUIManager.findNodeAtPoint(fiber(host).stateNode.node, x, y, f => { r = f; });
-  return pub(r);
-}
-const within = (n, el) => { for (; n; n = n.parentNode) if (n === el) return true; return false; };
-
-// App code must see the same clock as its timers. Fantom only virtualizes timers and animations.
-const RealDate = Date, epoch = Date.now(), perf0 = performance.now();
-global.Date = class Date extends RealDate { constructor(...a) { if (a.length) super(...a); else super(epoch + virtualMs); } static now() { return epoch + virtualMs; } };
-performance.now = () => perf0 + virtualMs;
-
-const cmd = {
-  launch(size) {
-    let dpr = 3; if (size) [W, H, dpr] = size;
-    timers = Fantom.installTimerMock();
-    root = Fantom.createRoot({viewportWidth: W, viewportHeight: H, devicePixelRatio: dpr});
-    Fantom.runTask(() => root.render(<View ref={r => { host = r; }} collapsable={false} style={{flex: 1}}><App /></View>));
-  },
-  tapOn(sel) {
-    const el = waitFor(() => visible(sel), 'tapOn ' + JSON.stringify(sel));
-    const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
-    const target = hit(x, y);
-    if (!target) throw new Error('hit nothing');
-    const covered = !within(target, el) && !within(el, target);
-    const t = {identifier: 0, pageX: x, pageY: y, locationX: 0, locationY: 0, timestamp: virtualMs, target: target.__nativeTag};
-    Fantom.dispatchNativeEvent(target, 'onTouchStart', {touches: [t], changedTouches: [t]}, {category: Fantom.NativeEventCategory.Discrete});
-    advance(48);
-    Fantom.dispatchNativeEvent(target, 'onTouchEnd', {touches: [], changedTouches: [{...t, timestamp: virtualMs}]}, {category: Fantom.NativeEventCategory.Discrete});
-    advance(160);
-    focused = /TextInput/.test(target.tagName) ? target : focused;
-    return {covered, hit: propsOf(target).testID ?? target.tagName};
-  },
-  inputText(text) {
-    if (!focused) throw new Error('no focused input');
-    let v = propsOf(focused).value ?? propsOf(focused).text ?? '';
-    for (const ch of text) { v += ch; Fantom.dispatchNativeEvent(focused, 'change', {text: v, eventCount: 1, target: focused.__nativeTag}); }
-  },
-  scrollUntilVisible({list, id}) {
-    let y = 0;
-    for (let i = 0; i < 400; i++) {
-      if (visible({id})) return {scrolledTo: y};
-      const l = query({id: list}); y = Math.min(y + 500, Math.max(0, l.scrollHeight - l.clientHeight)); Fantom.scrollTo(l, {x: 0, y, zoomScale: 1}); advance(96);
+  // --- Clock. Timers, animation frames, Date and performance.now() share it. ---
+  const FRAME = 16;
+  const RealDate = Date, epoch = Date.now(), perfStart = 100_000; // as if the device had been on for a while
+  let now = 0;
+  let later = []; // native work due at a point in virtual time
+  globalThis.Date = class Date extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(epoch + now); }
+    static now() { return epoch + now; }
+  };
+  host.setTimerMockEnabled(true);
+  const after = (ms, run) => later.push({at: now + ms, run});
+  function advance(ms) {
+    // One frame at a time, so timers and animations interleave as on a device.
+    for (const end = now + ms; now < end;) {
+      now += FRAME;
+      host.advanceTimers(FRAME);
+      flush();
+      const due = later.filter(t => t.at <= now);
+      if (due.length) { later = later.filter(t => t.at > now); due.forEach(t => t.run()); }
+      host.produceFramesForDuration(FRAME);
+      flush();
     }
-    throw new Error('not found by scrolling: ' + id);
-  },
-  assertVisible(sel) { waitFor(() => visible(sel), 'assertVisible ' + JSON.stringify(sel)); },
-  assertNotVisible(sel) { waitFor(() => !visible(sel), 'assertNotVisible ' + JSON.stringify(sel)); },
-  wait(ms) { advance(ms); },
-  frames() { const o = {}; for (const el of walk(host)) { const id = propsOf(el).testID; if (id) { const r = el.getBoundingClientRect(); o[id] = [r.x, r.y, r.width, r.height]; } } return o; },
-  screenshot(path) { root.takeScreenshot().saveToFile(path); },
-  clock() { const a = Date.now(), p = performance.now(); advance(1600); return {dateNowMoved: Date.now() - a, perfNowMoved: performance.now() - p}; },
-};
-global.$$petasos = (name, arg) => {
-  try { say({ok: true, name, value: cmd[name](arg) ?? null, virtualMs}); }
-  catch (e) { say({ok: false, name, error: String(e?.message ?? e), stack: String(e?.stack).slice(0, 900), virtualMs}); }
-};
+  }
+  function flush() {
+    // Handling a command can make the app issue another one.
+    for (let i = 0; i < 20; i++) {
+      host.flushEventQueue();
+      host.flushMessageQueue();
+      const logs = surface == null ? [] : host.takeMountingManagerLogs(surface);
+      const commands = logs.map(l => /^Command \{.*? tag: (\d+), .*?name: "(\w+)(?:, args: (.*))?"\}$/s.exec(l)).filter(Boolean);
+      if (!commands.length) return;
+      for (const [, tag, name, args] of commands) onCommand(find(tag), name, args ? JSON.parse(args) : []);
+    }
+  }
+
+  // --- Native modules that the host lacks. src/modules and src/expo add more. ---
+  // The emitter is missing while no code of the app has asked for it, so nobody listens.
+  const emit = (name, body) => globalThis.__rctDeviceEventEmitter?.emit(name, body);
+  const emitterMethods = {addListener() {}, removeListeners() {}};
+  const metrics = () => ({...device, fontScale: 1});
+  const linking = {...emitterMethods, getInitialURL: () => Promise.resolve(initialUrl)};
+  const modules = (petasos.modules ??= Object.create(null));
+  const performance = nativeModules.NativePerformanceCxx;
+  modules.NativePerformanceCxx = new Proxy({}, {get: (_, name) => (name === 'now' ? () => perfStart + now : performance[name])});
+  modules.DeviceInfo = {...emitterMethods, getConstants: () => ({Dimensions: {window: metrics(), screen: metrics()}, isEdgeToEdge: !ios})};
+  if (ios) {
+    const {reactNativeVersion} = nativeModules.PlatformConstants.getConstants();
+    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: '27.2', systemName: 'iOS', interfaceIdiom: 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
+    modules.KeyboardObserver = emitterMethods;
+    modules.LinkingManager = linking;
+  } else {
+    modules.IntentAndroid = linking;
+  }
+  // TurboModuleRegistry asks this function first. `nativeModuleProxy` itself is read-only.
+  // ponytail: libraries that read `NativeModules.X` directly only see the host's modules.
+  globalThis.__turboModuleProxy = name => modules[name] ?? null;
+
+  // --- View tree. React reports every commit to this hook, also in production builds. ---
+  globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
+    renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {}, inject() { return this.renderers.size; },
+    onCommitFiberRoot(_, root) {
+      const tag = root.containerInfo?.containerTag ?? root.containerInfo;
+      if (tag === surface) fiberRoot = root;
+    },
+    onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {},
+  };
+  const HOST = 5, HOST_TEXT = 6, OFFSCREEN = 22; // React's WorkTag
+  function* children(fiber) {
+    for (let f = fiber?.child; f; f = f.sibling) {
+      if (f.tag === HOST) yield f;
+      else if (f.tag !== OFFSCREEN || f.memoizedState === null) yield* children(f);
+    }
+  }
+  function* views(fiber = fiberRoot?.current) { for (const f of children(fiber)) { yield f; yield* views(f); } }
+  const tagOf = f => f.stateNode.canonical.nativeTag;
+  const propsOf = f => f.stateNode.canonical.currentProps;
+  const find = tag => { for (const f of views()) if (tagOf(f) === Number(tag)) return f; return null; };
+  const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
+  const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
+  const rectOf = f => { const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0]; return {x, y, width, height}; };
+  const intersect = (a, b) => {
+    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+    return {x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x), height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y)};
+  };
+  const center = r => ({x: r.x + r.width / 2, y: r.y + r.height / 2});
+  const styleOf = p => Object.assign({}, ...[p.style].flat(Infinity).filter(Boolean));
+  const isScroll = f => /ScrollView$/.test(f.type);
+  const isInput = f => /TextInput/.test(f.type);
+  const isText = f => f.type === 'RCTText' || f.type === 'RCTVirtualText';
+  const clips = f => isScroll(f) || styleOf(propsOf(f)).overflow === 'hidden';
+  const screen = () => ({x: 0, y: 0, width: device.width, height: device.height});
+  function visibleRect(f) {
+    let r = intersect(rectOf(f), screen());
+    for (let p = parentView(f); p; p = parentView(p)) if (clips(p)) r = intersect(r, rectOf(p));
+    return r;
+  }
+  function textIn(fiber) {
+    let s = '';
+    for (let f = fiber.child; f; f = f.sibling) if (f.tag !== OFFSCREEN || f.memoizedState === null) s += f.tag === HOST_TEXT ? f.memoizedProps : textIn(f);
+    return s;
+  }
+  const spoken = f => {
+    const p = propsOf(f), own = p.accessibilityLabel ?? p['aria-label'];
+    if (own != null) return own;
+    if (isText(f)) return textIn(f);
+    return [...children(f)].map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
+  };
+  const ROLES = {header: 'heading', search: 'searchbox', adjustable: 'slider', imagebutton: 'button', togglebutton: 'button', none: undefined};
+  function roleOf(f, p) {
+    const role = p.role ?? p.accessibilityRole;
+    if (role != null && role in ROLES ? ROLES[role] : role) return ROLES[role] ?? role;
+    if (isInput(f)) return 'textbox';
+    if (/Switch$/.test(f.type)) return 'switch';
+    if (/Image(View)?$/.test(f.type)) return 'image';
+    return isText(f) ? 'text' : 'generic';
+  }
+  // Views without meaning for a user or a test are left out, and their children move up. An accessible view
+  // speaks for the plain text inside it, as VoiceOver and TalkBack treat it.
+  function describe(fiber, clip, insideAccessible, out) {
+    for (const f of children(fiber)) {
+      const p = propsOf(f), style = styleOf(p);
+      if (style.display === 'none' || p.accessibilityElementsHidden || p.importantForAccessibility === 'no-hide-descendants' || p['aria-hidden']) continue;
+      const rect = rectOf(f), seen = intersect(rect, clip);
+      const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? host.getFabricUpdateProps(f.stateNode.node).opacity ?? style.opacity;
+      const inner = opacity === 0 ? {x: 0, y: 0, width: 0, height: 0} : clips(f) ? seen : clip;
+      const input = isInput(f), label = p.accessibilityLabel ?? p['aria-label'], accessible = p.accessible === true || input;
+      const text = isText(f) && !(insideAccessible && p.testID == null);
+      const role = roleOf(f, p);
+      if (!text && !accessible && p.testID == null && label == null && (role === 'generic' || role === 'image')) { describe(f, inner, insideAccessible, out); continue; }
+      if (isText(f) && !text) continue;
+      const s = p.accessibilityState ?? {}, states = {hidden: opacity === 0 || !(seen.width > 0 && seen.height > 0)};
+      for (const k of ['disabled', 'checked', 'selected', 'expanded']) { const v = s[k] ?? p['aria-' + k]; if (v != null) states[k] = v; }
+      const node = {id: String(tagOf(f)), role, rect, states, children: []};
+      if (p.testID != null) node.testId = p.testID;
+      if (text) { node.text = textIn(f); if (label != null) node.name = label; }
+      else if (accessible || label != null) { const name = input ? label : spoken(f); if (name) node.name = name; }
+      if (input) {
+        if (p.placeholder) node.placeholder = p.placeholder;
+        states.focused = focused === tagOf(f);
+        if (p.editable === false) states.disabled = true;
+        if (p.secureTextEntry) states.secure = true; else node.value = inputState(f).text;
+      }
+      if (/Switch$/.test(f.type)) states.checked ??= !!p.value;
+      if (!text) describe(f, inner, insideAccessible || accessible, node.children);
+      out.push(node);
+    }
+    return out;
+  }
+
+  // --- Events ---
+  const fail = (code, message) => { throw Object.assign(new Error(message), {code}); };
+  // Returns the view if it still exists. React empties the fiber of a removed view, so do not use `f` afterwards.
+  function send(f, type, payload, category = DISCRETE) {
+    const tag = tagOf(f);
+    host.enqueueNativeEvent(f.stateNode.node, type, {target: tag, ...payload}, category);
+    flush();
+    return find(tag);
+  }
+  function hit(point) {
+    let found = null;
+    for (const top of [...children(fiberRoot?.current)].reverse()) {
+      fabric.findNodeAtPoint(top.stateNode.node, point.x, point.y, handle => { found = handle; });
+      if (found) break;
+    }
+    // The handle can be React's alternate fiber. Look the view up in the current tree.
+    return found && find(tagOf(found));
+  }
+  function touch(f, type, {x, y}, active) {
+    const r = rectOf(f);
+    const t = {identifier: 0, target: tagOf(f), pageX: x, pageY: y, screenX: x, screenY: y, locationX: x - r.x, locationY: y - r.y, timestamp: perfStart + now, force: 0};
+    return send(f, type, {touches: active ? [t] : [], changedTouches: [t], targetTouches: active ? [t] : []});
+  }
+  function tapAt(point, ms = 48) {
+    let f = hit(point);
+    if (!f) return;
+    const tag = tagOf(f);
+    touch(f, 'touchStart', point, true);
+    stopScrolls(find(tag));
+    advance(ms);
+    f = find(tag);
+    if (!f) return;
+    f = touch(f, 'touchEnd', point, false);
+    // UIKit focuses the field itself. On Android the same happens in View.onTouchEvent.
+    if (f && isInput(f)) focus(f);
+    advance(FRAME);
+  }
+
+  // --- Text input. Events and their order were recorded on an iOS 27.2 simulator, see oracle/ios-keyboard.md. ---
+  const inputs = new Map();
+  let focused = null, keyboard = false;
+  const KEYBOARD_HEIGHT = 328, KEYBOARD_MS = 383.3;
+  function inputState(f) {
+    const p = propsOf(f), given = p.text ?? p.value ?? p.defaultValue ?? '';
+    let s = inputs.get(tagOf(f));
+    if (!s) inputs.set(tagOf(f), (s = {text: given, count: 0, given}));
+    // Native keeps what the user typed until the app has seen the latest event.
+    if (given !== s.given && (p.mostRecentEventCount ?? 0) >= s.count) { s.text = given; }
+    s.given = given;
+    return s;
+  }
+  const keyboardFrame = shown => ({screenX: 0, screenY: device.height - (shown ? KEYBOARD_HEIGHT : 0), width: device.width, height: KEYBOARD_HEIGHT});
+  function keyboardEvents(names, start, end, duration) {
+    const body = {duration, easing: 'keyboard', isEventFromThisApp: true, startCoordinates: start, endCoordinates: end};
+    for (const name of names) emit(name, body);
+    flush();
+  }
+  function showKeyboard(show) {
+    const from = show ? {screenX: 0, screenY: 0, width: 0, height: 0} : keyboardFrame(true), to = keyboardFrame(show), what = show ? 'Show' : 'Hide';
+    keyboard = show;
+    if (!ios) return; // Android's keyboard events are not implemented
+    keyboardEvents(['keyboardWillChangeFrame', 'keyboardWill' + what], from, to, KEYBOARD_MS);
+    after(KEYBOARD_MS, () => keyboardEvents(['keyboardDidChangeFrame', 'keyboardDid' + what], from, to, KEYBOARD_MS));
+  }
+  function sendBlur(f) {
+    if (!f) return;
+    const {text, count} = inputState(f), order = ios ? ['endEditing', 'blur'] : ['blur', 'endEditing'];
+    for (const type of order) f = f && send(f, type, {text, eventCount: count});
+  }
+  function focus(f) {
+    const old = focused != null && find(focused);
+    if (focused === tagOf(f) || propsOf(f).editable === false) return;
+    const tag = (focused = tagOf(f));
+    const oldTag = old && tagOf(old);
+    if (keyboard && ios) keyboardEvents(['keyboardWillChangeFrame', 'keyboardWillShow', 'keyboardDidChangeFrame', 'keyboardDidShow'], keyboardFrame(true), keyboardFrame(true), 0);
+    if (old) sendBlur(find(oldTag));
+    f = find(tag);
+    if (!f || focused !== tag) return;
+    const {text, count} = inputState(f);
+    send(f, 'focus', {text, eventCount: count});
+    if (!keyboard) showKeyboard(true);
+  }
+  function blur(f) {
+    if (focused == null || (f && focused !== tagOf(f))) return;
+    const tag = focused;
+    focused = null;
+    if (keyboard) showKeyboard(false);
+    sendBlur(find(tag));
+  }
+  function change(f, text) {
+    const s = inputState(f), max = propsOf(f).maxLength;
+    if (max != null && text.length > max) text = [...text].slice(0, max).join('');
+    if (text === s.text) return;
+    s.text = text;
+    s.count++;
+    f = send(f, 'change', {text, eventCount: s.count});
+    if (f) send(f, 'selectionChange', {selection: {start: text.length, end: text.length}});
+  }
+  const focusedInput = () => (focused != null && find(focused)) || fail('NOT_ACTIONABLE', 'no text input has focus');
+  function press(key) {
+    let f = focusedInput();
+    const p = propsOf(f), {text} = inputState(f);
+    if (key === 'Enter') {
+      f = send(f, 'keyPress', {key});
+      if (!f) return;
+      const behavior = p.submitBehavior ?? (p.multiline ? (p.blurOnSubmit ? 'blurAndSubmit' : 'newline') : p.blurOnSubmit === false ? 'submit' : 'blurAndSubmit');
+      if (behavior === 'newline') return change(f, text + '\n');
+      f = send(f, 'submitEditing', {text, eventCount: inputState(f).count});
+      if (f && behavior === 'blurAndSubmit') blur(f);
+    } else if (key === 'Backspace') {
+      f = send(f, 'keyPress', {key});
+      if (f) change(f, [...text].slice(0, -1).join(''));
+    } else if ([...key].length === 1) {
+      f = send(f, 'keyPress', {key});
+      if (f) change(f, text + key);
+    } else fail('UNSUPPORTED', `key ${key}`);
+  }
+
+  // --- Scrolling ---
+  function scrollInfo(f) {
+    const frame = rectOf(f), [content] = children(f);
+    if (!content) return null;
+    const c = rectOf(content);
+    return {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), maxY: Math.max(0, c.height - frame.height)};
+  }
+  const clamp = (v, max) => Math.min(Math.max(0, v), max);
+  function scrollTo(f, x, y) {
+    const s = scrollInfo(f);
+    // Fantom defaults zoomScale to 0, which makes VirtualizedList jump to the end. Devices send 1.
+    host.enqueueScrollEvent(f.stateNode.node, {x: clamp(x, s.maxX), y: clamp(y, s.maxY), zoomScale: 1});
+    flush();
+  }
+  function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra) {
+    if (!f) return;
+    const s = scrollInfo(f);
+    send(f, type, {contentOffset: {x: s.x, y: s.y}, contentSize: {width: s.content.width, height: s.content.height}, layoutMeasurement: {width: s.frame.width, height: s.frame.height}, contentInset: {top: 0, left: 0, bottom: 0, right: 0}, zoomScale: 1, velocity, ...extra});
+  }
+  // Each scroll view runs one movement at a time. A finger or a new command stops the old one.
+  const moving = new Map();
+  function move(tag, step) {
+    const run = () => {
+      if (moving.get(tag) !== run) return;
+      const f = find(tag);
+      if (!f) { moving.delete(tag); return; }
+      if (!step(f)) return after(FRAME, run);
+      moving.delete(tag);
+      scrollEvent(find(tag), 'momentumScrollEnd');
+    };
+    moving.set(tag, run);
+    after(FRAME, run);
+  }
+  function stopScrolls(f) {
+    for (const tag of touchedTags(f)) if (moving.delete(tag)) scrollEvent(find(tag), 'momentumScrollEnd');
+  }
+  const touchedTags = f => { const tags = []; for (; f; f = parentView(f)) tags.push(tagOf(f)); return tags; };
+  function animateScroll(tag, to, ms = 300) {
+    const start = now, s = scrollInfo(find(tag));
+    move(tag, f => {
+      const t = Math.min(1, (now - start) / ms), k = 1 - (1 - t) ** 3;
+      scrollTo(f, s.x + (to.x - s.x) * k, s.y + (to.y - s.y) * k);
+      return t === 1;
+    });
+  }
+  function snap(f, axis, from, target) {
+    const p = propsOf(f), s = scrollInfo(f), size = axis === 'x' ? s.frame.width : s.frame.height;
+    const interval = p.pagingEnabled ? size : p.snapToInterval;
+    if (!interval) return target;
+    let page = Math.round(target / interval);
+    if (p.pagingEnabled || p.disableIntervalMomentum) page = Math.min(Math.max(page, Math.ceil(from / interval) - 1), Math.floor(from / interval) + 1);
+    return page * interval;
+  }
+  function swipe({from, to, ms = 300, momentum = true}) {
+    const target = hit(from);
+    if (!target) return;
+    const dx = to.x - from.x, dy = to.y - from.y, axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', delta = axis === 'x' ? dx : dy;
+    const targetTag = tagOf(target);
+    let scroller = target;
+    for (; scroller; scroller = parentView(scroller)) {
+      if (!isScroll(scroller) || propsOf(scroller).scrollEnabled === false) continue;
+      const s = scrollInfo(scroller);
+      if (s && (axis === 'x' ? s.maxX : s.maxY) > 0) break;
+    }
+    const SLOP = 10; // a scroll view takes over after about 10 points
+    const tag = scroller && tagOf(scroller), start = scroller && scrollInfo(scroller), t0 = now;
+    let dragging = false;
+    touch(target, 'touchStart', from, true);
+    stopScrolls(find(targetTag));
+    while (now - t0 < ms) {
+      advance(FRAME);
+      const k = Math.min(1, (now - t0) / ms), point = {x: from.x + dx * k, y: from.y + dy * k}, live = find(targetTag);
+      let s = tag != null && find(tag);
+      if (s && !dragging && Math.abs(delta * k) > SLOP) {
+        dragging = true;
+        if (live) touch(live, 'touchCancel', point, false);
+        scrollEvent(find(tag), 'scrollBeginDrag');
+        s = find(tag);
+      }
+      if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
+      else if (!dragging && live) touch(live, 'touchMove', point, true);
+    }
+    const live = find(targetTag), s = tag != null && find(tag);
+    if (!dragging) { if (live) touch(live, 'touchEnd', to, false); return; }
+    if (!s) return;
+    // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond.
+    const rate = 0.998, speed = momentum ? -delta / ms : 0, info = scrollInfo(s), pos = info[axis], max = axis === 'x' ? info.maxX : info.maxY;
+    const end = clamp(snap(s, axis, start[axis], pos + speed / (1 - rate)), max), velocity = {x: 0, y: 0, [axis]: speed};
+    const offset = v => (axis === 'x' ? {x: v, y: info.y} : {x: info.x, y: v});
+    scrollEvent(s, 'scrollEndDrag', velocity, {targetContentOffset: offset(end)});
+    if (Math.abs(end - pos) < 1) return;
+    scrollEvent(find(tag), 'momentumScrollBegin', velocity);
+    const begin = now;
+    move(tag, f => {
+      const left = (end - pos) * rate ** (now - begin), done = Math.abs(left) < 0.5;
+      const o = offset(done ? end : end - left);
+      scrollTo(f, o.x, o.y);
+      return done;
+    });
+  }
+
+  function onCommand(f, name, args) {
+    if (!f) return;
+    if (isInput(f)) {
+      if (name === 'focus') focus(f);
+      else if (name === 'blur') blur(f);
+      else if (name === 'setTextAndSelection') { const s = inputState(f); if (args[0] >= s.count && args[1] != null) s.text = args[1]; }
+    } else if (isScroll(f)) {
+      const s = scrollInfo(f);
+      if (!s || !['scrollTo', 'scrollToEnd'].includes(name)) return;
+      const horizontal = propsOf(f).horizontal === true;
+      const to = name === 'scrollTo' ? {x: clamp(args[0], s.maxX), y: clamp(args[1], s.maxY)} : {x: horizontal ? s.maxX : s.x, y: horizontal ? s.y : s.maxY};
+      if (args[name === 'scrollTo' ? 2 : 0]) animateScroll(tagOf(f), to); else { moving.delete(tagOf(f)); scrollTo(f, to.x, to.y); }
+    }
+  }
+
+  // --- Commands ---
+  const get = id => find(id) ?? fail('NODE_STALE', `view ${id} is no longer on screen`);
+  const isDisabled = f => { for (; f; f = parentView(f)) { const p = propsOf(f); if (p.accessibilityState?.disabled ?? p['aria-disabled'] ?? (isInput(f) && p.editable === false)) return true; } return false; };
+  // Returns the point to touch once the view can be touched. A person would also wait for a toast to go away.
+  function actionable(id, timeout = 5000) {
+    for (const end = now + timeout; ; advance(FRAME)) {
+      const f = get(id), r = visibleRect(f), p = center(r);
+      const target = r.width > 0 && r.height > 0 ? hit(p) : null;
+      const problem = isDisabled(f) ? 'disabled' : !(r.width > 0 && r.height > 0) ? 'off screen' : !target || !(within(target, f) || within(f, target)) ? 'covered by another view' : null;
+      if (!problem) return p;
+      if (now >= end) fail('NOT_ACTIONABLE', `view ${id} is ${problem}`);
+    }
+  }
+  function scrollIntoView(id) {
+    for (let p = parentView(get(id)); p; p = parentView(p)) {
+      const s = isScroll(p) && scrollInfo(p);
+      if (!s) continue;
+      const r = rectOf(get(id));
+      const move = (a, size, start, length) => (a < start || a + size > start + length ? a + size / 2 - (start + length / 2) : 0);
+      const x = move(r.x, r.width, s.frame.x, s.frame.width), y = move(r.y, r.height, s.frame.y, s.frame.height);
+      if (x || y) { scrollTo(p, s.x + x, s.y + y); advance(FRAME); }
+    }
+  }
+  const commands = {
+    launch({width, height, scale, appKey, initialProps = {}, url = null} = {}) {
+      const registry = globalThis.RN$AppRegistry;
+      if (!registry) fail('APP_CRASHED', 'the bundle did not finish loading');
+      const previous = ErrorUtils.getGlobalHandler();
+      // A release build ends the app on a fatal error.
+      ErrorUtils.setGlobalHandler((error, fatal) => { if (fatal) crash ??= error; previous?.(error, fatal); });
+      for (const font of config.fonts) host.registerFont(font);
+      initialUrl = url;
+      if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
+      const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);
+      surface = host.startSurface(device.width, device.height, device.scale, 1, 0, 0);
+      globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => registry.runApplication(key, {rootTag: surface, initialProps, fabric: true}));
+      flush();
+      advance(FRAME);
+    },
+    observe({advance: ms = 0} = {}) {
+      advance(ms);
+      if (focused != null && !find(focused)) { focused = null; if (keyboard) showKeyboard(false); }
+      return {viewport: {width: device.width, height: device.height}, keyboardVisible: keyboard,
+        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(fiberRoot?.current, screen(), false, [])}};
+    },
+    perform({id, kind, ms}) {
+      const f = get(id);
+      if (kind === 'scrollIntoView') return scrollIntoView(id);
+      if (kind === 'blur') return blur(f);
+      if (kind === 'clear') return commands.fill({id, text: ''});
+      if (kind === 'focus') { if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} cannot take focus`); return focus(f); }
+      if (!['tap', 'doubleTap', 'longPress'].includes(kind)) fail('UNSUPPORTED', kind);
+      scrollIntoView(id);
+      const point = actionable(id);
+      if (kind === 'doubleTap') { tapAt(point); advance(64); }
+      tapAt(point, kind === 'longPress' ? ms ?? 600 : undefined);
+    },
+    fill({id, text}) {
+      if (!isInput(get(id))) fail('NOT_ACTIONABLE', `view ${id} is not a text input`);
+      if (focused !== Number(id)) { scrollIntoView(id); tapAt(actionable(id)); }
+      change(get(id), text);
+      advance(FRAME);
+    },
+    tapAt,
+    swipe,
+    type({text, replace}) { if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
+    press({key}) { press(key); advance(FRAME); },
+    dismissKeyboard() { blur(); advance(FRAME); },
+    openLink({url}) { emit('url', {url}); flush(); advance(FRAME); },
+    back() { if (ios) fail('UNSUPPORTED', 'iOS has no back button'); emit('hardwareBackPress'); flush(); advance(FRAME); },
+    advance({ms}) { advance(ms); },
+    screenshot(path) { host.takeScreenshot(surface).saveToFile(path); },
+  };
+  globalThis.$$petasos = (name, arg) => {
+    const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now}));
+    try {
+      if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
+      const value = commands[name](arg) ?? {};
+      if (crash) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? crash}`);
+      reply({ok: true, value});
+    } catch (e) {
+      reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e), stack: String((crash ?? e)?.stack).slice(0, 1500)});
+    }
+  };
+})();
