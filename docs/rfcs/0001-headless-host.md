@@ -5,7 +5,7 @@
 
 ## Summary
 
-lightcamel builds its own host from Fantom, the test host in React Native's repository. Fantom already runs the real Hermes, Fabric and Yoga from the command line. lightcamel adds a driver that operates an app the way a user would.
+petasos builds its own host from Fantom, the test host in React Native's repository. Fantom already runs the real Hermes, Fabric and Yoga from the command line. petasos adds a driver that operates an app the way a user would.
 
 No pull requests go to React Native for now, because this project is still an experiment.
 

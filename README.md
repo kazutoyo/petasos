@@ -1,8 +1,10 @@
-# lightcamel
+<img src="docs/logo.png" alt="petasos logo: a hat with wings" width="160">
+
+# petasos
 
 [日本語](README.ja.md)
 
-lightcamel runs end-to-end tests for React Native apps without a simulator, an emulator or a phone.
+petasos runs end-to-end tests for React Native apps without a simulator, an emulator or a phone.
 
 It loads your app's JavaScript bundle into a small command-line host built from React Native's own C++ code. The app runs on the real Hermes engine, the real Fabric renderer and real Yoga layout. Tests tap, type and scroll through React Native's own hit testing and events, so a button covered by another view cannot be tapped, just as on a device.
 
@@ -13,13 +15,15 @@ It has two goals, in this order:
 
 ![The sample app, step by step](docs/flow.png)
 
+The name comes from the petasos, the winged hat of the Greek god Hermes.
+
 ## Status
 
 This is an early experiment. It runs the sample app in this repository. It does not run most real apps yet, because native modules written in Kotlin or Swift need a stand-in. Stand-ins for Expo modules are being built now.
 
-The plan is to use lightcamel as an engine for the [e2e](https://github.com/e2e-inc/e2e) test framework. The step format below is temporary.
+The plan is to use petasos as an engine for the [e2e](https://github.com/e2e-inc/e2e) test framework. The step format below is temporary.
 
-lightcamel does not replace testing on devices. It does not reproduce UI drawn by the operating system, such as Liquid Glass.
+petasos does not replace testing on devices. It does not reproduce UI drawn by the operating system, such as Liquid Glass.
 
 ## Try it
 
