@@ -147,6 +147,15 @@ e2e sends anonymous usage data after a run. `E2E_TELEMETRY_DISABLED=1` turns tha
 
 ## Run it in CI or in the cloud
 
+Use it to run the app on every pull request and find a broken change before it is merged. It needs no simulator, so an ordinary Linux job is enough. What it finds depends on the command:
+
+| Command | What it finds |
+|---|---|
+| `npx petasos open` | A change or a library update that keeps the app from starting, or makes it use native code without a mock |
+| `npx e2e run --target petasos` | The same, and steps or screens in your tests that no longer work as expected |
+
+`open` does not know what should be on screen, so it only checks that the app starts. To check flows such as signing in, use [e2e tests](#end-to-end-tests-with-e2e).
+
 Commit `petasos/`, `package.json` and the lockfile. The rest is an ordinary Linux job, for example on GitHub Actions:
 
 ```yaml
@@ -158,10 +167,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: npx petasos open   # or: npx e2e run --target petasos
+      - run: npx petasos open   # with tests: npx e2e run --target petasos
 ```
-
-`open` fails when the app does not open or uses native code without a mock. It does not know what should be on screen. Use tests for that.
 
 For a cloud environment of a coding agent, use Ubuntu 24.04 and put this in its setup script, while it can still reach npm and GitHub:
 
