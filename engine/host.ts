@@ -1,9 +1,27 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
 import { answer, type Network } from './network.ts'
 
 type Reply = { ok: true, value: unknown } | { ok: false, code: string, error: string }
+
+// Phones keep downloaded images on disk. These stay for as long as the worker runs, also when an app starts again.
+// The host reads the files itself: passing a megabyte of images through its JavaScript takes half a second.
+let imageDir: string | undefined
+const images = new Map<string, object>()
+function saveImage(response: { body?: string | null }) {
+  if (!imageDir) {
+    const dir = imageDir = mkdtempSync(join(tmpdir(), 'petasos-images-'))
+    process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
+  }
+  const file = join(imageDir, randomUUID())
+  writeFileSync(file, Buffer.from(response.body ?? '', 'base64'))
+  return { ...response, body: null, file }
+}
 
 export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'device') {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
@@ -47,9 +65,14 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       const controller = new AbortController()
       if (!transfers.size) idle = Promise.withResolvers<void>()
       transfers.set(id, controller)
-      answer(network, message, controller.signal).then(async response => {
+      const image = network === 'device' && message.image ? JSON.stringify([message.url, message.headers]) : undefined
+      const known = image && images.get(image)
+      const response: Promise<{ id?: number, error?: string, status?: number }> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
+      response.then(async response => {
         if (controller.signal.aborted || failure) return
-        if ('error' in response && typeof network === 'function') log(response.error)
+        if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
+        if (image && 'status' in response && response.status === 200) images.set(image, response)
+        if (response.error && typeof network === 'function') log(response.error)
         await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 })
       }).catch(error => fail(error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {

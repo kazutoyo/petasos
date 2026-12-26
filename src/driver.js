@@ -44,6 +44,8 @@
   }
   let recording = null; // {dir, next}: every second frame is saved as dir/<next>.png
   function screenshot(path) {
+    const drawing = (globalThis.__petasosDrawing = ios ? {layerShadows: true} : {});
+    for (const [tag, f] of byTag ?? []) { const operations = draws[f.type]?.(f); if (operations?.length) drawing[tag] = operations; }
     globalThis.__petasosHidden = [...byTag?.values() ?? []].flatMap(f => [...covers[f.type]?.(f) ?? []]);
     host.takeScreenshot(surface).saveToFile(path);
   }
@@ -142,7 +144,12 @@
   const behaviors = (petasos.views = Object.create(null)), covers = (petasos.covers = Object.create(null));
   // petasos.commands handles a view's commands. petasos.pans lets a view follow the finger, see src/modules/pager.js.
   const viewCommands = (petasos.commands = Object.create(null)), pans = (petasos.pans = Object.create(null));
+  // petasos.draws maps a component name to a function that says what the native view draws: a list of paths, images, texts
+  // and gradients in the view's own coordinates. native/Drawing.inc has their fields.
+  const draws = (petasos.draws = Object.create(null));
   petasos.now = () => now;
+  // What users see and press although React has no view for it: id -> {config, screen, node, press}. Header titles, back
+  // buttons and tabs. `node` belongs to the view `config` and is on screen where `screen` is.
   const headerItems = petasos.headerItems = new Map();
   let committed = false;
   function nativeViews() {
@@ -203,13 +210,11 @@
   // Views without meaning for a user or a test are left out, and their children move up. An accessible view
   // speaks for the plain text inside it, as VoiceOver and TalkBack treat it.
   function describe(fiber, clip, insideAccessible, out) {
-    if (fiber?.type === 'RNSScreenStackHeaderConfig') {
-      if (propsOf(fiber).hidden) return out;
-      for (const {config, node} of headerItems.values()) if (config === fiber) {
-        const seen = intersect(node.rect, clip);
-        node.states.hidden = !(seen.width && seen.height);
-        out.push(node);
-      }
+    if (fiber?.type === 'RNSScreenStackHeaderConfig' && propsOf(fiber).hidden) return out;
+    for (const {config, node} of headerItems.values()) if (config === fiber) {
+      const seen = intersect(node.rect, clip);
+      node.states.hidden = !(seen.width && seen.height);
+      out.push(node);
     }
     const covered = covers[fiber?.type]?.(fiber);
     for (const f of children(fiber)) {
@@ -253,11 +258,18 @@
     flush();
     return find(tag);
   }
-  petasos.view = {style: styleOf, find: tag => find(tag), children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
+  petasos.view = {style: styleOf, find: tag => find(tag), within, children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
   petasos.frame = FRAME;
   const hidden = f => { const p = parentView(f); return p && covers[p.type]?.(p)?.has(tagOf(f)); };
   petasos.hidden = f => { for (; f; f = parentView(f)) if (hidden(f)) return true; return false; };
-  function hit(point, tops = [...children(fiberRoot?.current)]) {
+  // petasos.presented answers the view that the platform shows above the whole app, such as a sheet on iOS. Nothing else can
+  // be found or touched then. petasos.outside handles a touch next to a sheet and answers true when it did.
+  function hit(point, tops) {
+    if (!tops) {
+      const sheet = petasos.presented?.();
+      tops = sheet ? [sheet] : [...children(fiberRoot?.current)];
+      if (sheet) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
+    }
     let found = null;
     for (const top of tops.reverse()) {
       fabric.findNodeAtPoint(top.stateNode.node, point.x, point.y, handle => { found = handle; });
@@ -307,11 +319,13 @@
   }
   function tapAt(point, ms = 48) {
     let f = hit(point);
+    if (petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
     for (const item of headerItems.values()) {
+      if (!item.press) continue;
       const r = item.node.rect;
       if (within(f, item.screen) && point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height) {
-        petasos.pressHeader(item);
+        item.press();
         committed = true;
         flush();
         advance(FRAME);
@@ -408,17 +422,34 @@
   }
 
   // --- Scrolling ---
+  // iOS keeps the ends of an adjusted scroll view clear of the bars: it rests at a negative offset. src/modules/tabs.js adds
+  // the tab bar and the scroll views that it adjusts itself.
+  petasos.safeBottom = () => device.height - device.insets.bottom;
+  petasos.adjusts = f => propsOf(f).contentInsetAdjustmentBehavior === 'automatic';
+  function insetOf(f, frame) {
+    if (!ios || propsOf(f).horizontal || !petasos.adjusts(f)) return {top: 0, bottom: 0};
+    return {top: Math.max(0, device.insets.top - frame.y), bottom: Math.max(0, frame.y + frame.height - petasos.safeBottom(f))};
+  }
+  const rested = new Map(); // tag -> inset at the top that the resting offset includes
+  if (ios) behaviors.RCTScrollView = f => {
+    const s = scrollInfo(f), tag = tagOf(f), old = rested.get(tag) ?? 0;
+    if (!s?.frame.height || old === s.inset.top) return false;
+    rested.set(tag, s.inset.top);
+    if (Math.abs(s.y + old) > 0.5) return false;
+    host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1});
+    return true;
+  };
   function scrollInfo(f) {
     const frame = rectOf(f), content = children(f).at(-1); // iOS puts a RefreshControl before the content
     if (!content) return null;
-    const c = rectOf(content);
-    return {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), maxY: Math.max(0, c.height - frame.height)};
+    const c = rectOf(content), inset = insetOf(f, frame);
+    return {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), minY: -inset.top, maxY: Math.max(-inset.top, c.height - frame.height + inset.bottom), inset};
   }
-  const clamp = (v, max) => Math.min(Math.max(0, v), max);
+  const clamp = (v, max, min = 0) => Math.min(Math.max(min, v), max);
   function scrollTo(f, x, y) {
     const s = scrollInfo(f);
     // Fantom defaults zoomScale to 0, which makes VirtualizedList jump to the end. Devices send 1.
-    host.enqueueScrollEvent(f.stateNode.node, {x: clamp(x, s.maxX), y: clamp(y, s.maxY), zoomScale: 1});
+    host.enqueueScrollEvent(f.stateNode.node, {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY), zoomScale: 1});
     flush();
   }
   function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra) {
@@ -471,7 +502,7 @@
       if (pans[scroller.type]?.accepts(scroller, axis, delta)) { pan = pans[scroller.type]; break; }
       if (!isScroll(scroller) || propsOf(scroller).scrollEnabled === false) continue;
       const s = scrollInfo(scroller);
-      if (s && (axis === 'x' ? s.maxX : s.maxY) > 0) break;
+      if (s && (axis === 'x' ? s.maxX : s.maxY - s.minY) > 0) break;
     }
     const SLOP = 10; // a scroll view takes over after about 10 points
     const tag = scroller && tagOf(scroller), start = scroller && !pan && scrollInfo(scroller), t0 = now;
@@ -495,7 +526,7 @@
     if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return; }
     // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond.
     const rate = 0.998, speed = momentum ? -delta / ms : 0, info = scrollInfo(s), pos = info[axis], max = axis === 'x' ? info.maxX : info.maxY;
-    const end = clamp(snap(s, axis, start[axis], pos + speed / (1 - rate)), max), velocity = {x: 0, y: 0, [axis]: speed};
+    const end = clamp(snap(s, axis, start[axis], pos + speed / (1 - rate)), max, axis === 'x' ? 0 : info.minY), velocity = {x: 0, y: 0, [axis]: speed};
     const offset = v => (axis === 'x' ? {x: v, y: info.y} : {x: info.x, y: v});
     scrollEvent(s, 'scrollEndDrag', velocity, {targetContentOffset: offset(end)});
     if (Math.abs(end - pos) < 1) return;
@@ -520,7 +551,7 @@
       const s = scrollInfo(f);
       if (!s || !['scrollTo', 'scrollToEnd'].includes(name)) return;
       const horizontal = propsOf(f).horizontal === true;
-      const to = name === 'scrollTo' ? {x: clamp(args[0], s.maxX), y: clamp(args[1], s.maxY)} : {x: horizontal ? s.maxX : s.x, y: horizontal ? s.y : s.maxY};
+      const to = name === 'scrollTo' ? {x: clamp(args[0], s.maxX), y: clamp(args[1], s.maxY, s.minY)} : {x: horizontal ? s.maxX : s.x, y: horizontal ? s.y : s.maxY};
       if (args[name === 'scrollTo' ? 2 : 0]) animateScroll(tagOf(f), to); else { moving.delete(tagOf(f)); scrollTo(f, to.x, to.y); }
     }
   }
@@ -549,11 +580,14 @@
       if (!s) continue;
       const r = rectOf(get(id));
       const move = (a, size, start, length) => (a < start || a + size > start + length ? a + size / 2 - (start + length / 2) : 0);
-      const x = move(r.x, r.width, s.frame.x, s.frame.width), y = move(r.y, r.height, s.frame.y, s.frame.height);
+      const x = move(r.x, r.width, s.frame.x, s.frame.width), y = move(r.y, r.height, s.frame.y + s.inset.top, s.frame.height - s.inset.top - s.inset.bottom);
       if (x || y) { scrollTo(p, s.x + x, s.y + y); advance(FRAME); }
     }
   }
   const assets = config.assets ?? {};
+  // Tells an image view that its image is there: the pixel size of a file that came with the app, or null.
+  petasos.imageSize = uri => { if (!assets[uri]) return null; host.registerAsset(uri, '?'); const [width, height] = globalThis.__petasosImageSize; return width ? {width, height} : null; };
+  petasos.addImage = (uri, base64, file) => { assets[uri] = file ?? 'data:;base64,' + base64; host.registerAsset(uri, assets[uri]); return petasos.imageSize(uri); };
   // Loads a font file of the app under the family name that the app uses for it.
   petasos.loadFont = (family, uri) => { if (assets[uri]) host.registerFont(`${family}\n${assets[uri]}`); };
   const commands = {
@@ -582,7 +616,7 @@
       advance(ms);
       if (focused != null && !find(focused)) { focused = null; if (keyboard) showKeyboard(false); }
       return {viewport: {width: device.width, height: device.height}, keyboardVisible: keyboard,
-        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
+        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
     },
     perform({id, kind, ms}) {
       const item = headerItems.get(String(id));

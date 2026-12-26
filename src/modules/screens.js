@@ -1,14 +1,14 @@
 // The native half of react-native-safe-area-context's provider and of react-native-screens' stack.
 // ponytail: every transition takes the same time.
 (() => {
-  const p = globalThis.__petasos, {device, view, views, covers} = p;
+  const p = globalThis.__petasos, {device, view, views, covers, draws} = p;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   const measured = new Map(); // provider tag -> what it was told last
   views.RNCSafeAreaProvider = f => {
     const {x, y, width, height} = view.rect(f), tag = view.tag(f);
     if (!width) return false;
-    const insets = {top: Math.max(0, device.insets.top - y), left: 0, right: 0, bottom: Math.max(0, y + height - (device.height - device.insets.bottom))};
+    const insets = {top: Math.max(0, device.insets.top - y), left: 0, right: 0, bottom: Math.max(0, y + height - p.safeBottom(f))};
     const payload = {insets, verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets, frame: {x, y, width, height}};
     if (same(measured.get(tag), payload)) return false;
     measured.set(tag, payload);
@@ -77,11 +77,11 @@
       if (right) layout(right, {position: 'absolute', right: 16});
       if (center) layout(center, {position: 'absolute', left: titleX(view.rect(center).width), maxWidth: Math.max(0, end - titleStart)});
       const frame = view.rect(config);
-      const add = (id, role, name, x, width) => {
+      const add = (id, role, name, x, width, press = () => {}) => {
         const rect = {...frame, x: frame.x + x, width};
-        items.set(id, {config, screen, node: {id, role, name, rect, states: {hidden: false}, children: []}});
+        items.set(id, {config, screen, press, node: {id, role, name, rect, states: {hidden: false}, children: []}});
       };
-      if (back) add(String(-view.tag(config)), 'button', label, 0, buttonWidth);
+      if (back) add(String(-view.tag(config)), 'button', label, 0, buttonWidth, pressBack.bind(null, screen));
       if (props.title && !center && (ios || !left)) {
         const w = Math.min(props.title.length * 10, Math.max(0, end - titleStart));
         add(String(-view.tag(screen)), 'heading', props.title, titleX(w), w);
@@ -94,13 +94,12 @@
     layout(screen, {display: 'none'});
     view.emit(screen, 'dismissed', {dismissCount: 1});
   }
-  p.pressHeader = ({screen, node}) => {
-    if (node.role !== 'button') return;
+  function pressBack(screen) {
     const props = view.props(screen);
     if (!ios && props.nativeBackButtonDismissalEnabled === false) view.emit(screen, 'headerBackButtonClicked');
     else if (ios && props.preventNativeDismiss) view.emit(screen, 'nativeDismissCancelled', {dismissCount: 1});
     else dismiss(screen);
-  };
+  }
   // iOS: a swipe from the left edge pops the innermost stack on screen. Answers false when nothing can be popped.
   p.swipeBack = () => {
     const f = [...stacks.keys()].map(view.find).filter(s => s && !p.hidden(s) && screensOf(s).filter(c => !dismissed.has(c.stateNode)).length > 1).at(-1);
@@ -114,10 +113,55 @@
   const TRANSITION_MS = 350;
   const stacks = new Map(); // stack tag -> {top, moving}
   const screensOf = f => view.children(f).filter(c => c.type === 'RNSScreen' || c.type === 'RNSModalScreen');
+  // --- Sheets. The sizes on iOS were measured on an iPhone 17 simulator with iOS 27.2: the sheet is laid out as wide as the screen and
+  // then scaled down to leave 8 points around it, and a detent is a share of the safe area's height. ---
+  // ponytail: a sheet stays at its first detent, does not move up for the keyboard and cannot be dragged.
+  const GAP = 8, isSheet = f => view.props(f).stackPresentation === 'formSheet';
+  function sheet(stack, screen) {
+    const props = view.props(screen), {width, height} = view.rect(stack), detents = props.sheetAllowedDetents ?? [1];
+    const last = props.sheetInitialDetent === -1, detent = detents.at(last ? -1 : props.sheetInitialDetent ?? 0) ?? 1;
+    const {top, bottom} = device.insets, full = ios && detent === 1, scale = ios && !full ? (width - 2 * GAP) / width : 1;
+    const content = view.children(screen).reduce((most, c) => Math.max(most, view.rect(c).height), 0) / scale;
+    const own = detent < 0 ? content : ios ? detent * (height - top - bottom) : detent * height, tall = own + (ios ? bottom : 0);
+    const corner = props.sheetCornerRadius >= 0 ? props.sheetCornerRadius : ios ? 38 : 0, below = !ios || full ? 0 : 47 / scale;
+    layout(screen, {top: height - (full || !ios ? 0 : GAP) - tall * (1 + scale) / 2, bottom: 'auto', ...(detent >= 0 && {height: tall}), overflow: 'hidden', transform: [{scale}],
+      borderTopLeftRadius: corner, borderTopRightRadius: corner, borderBottomLeftRadius: below, borderBottomRightRadius: below});
+    if (!ios || !props.sheetGrabberVisible) return;
+    const at = view.rect(screen);
+    items.set(`grabber${view.tag(screen)}`, {config: screen, screen, press() {}, node: {id: String(-view.tag(screen)), role: 'button', name: 'Sheet Grabber',
+      rect: {x: at.x + at.width / 2 - 48, y: at.y - 4, width: 96, height: 23}, states: {hidden: false}, children: []}});
+  }
+  // ponytail: a dark app is recognised by the hex colour of the sheet, until the host knows the app's userInterfaceStyle.
+  const colorOf = f => view.style(view.props(f)).backgroundColor ?? view.children(f).map(colorOf).find(Boolean);
+  const isDark = f => { const hex = /^#(..)(..)(..)$/.exec(colorOf(f)); return !!hex && hex.slice(1).every(c => parseInt(c, 16) < 96); };
+  draws.RNSScreen = draws.RNSModalScreen = f => {
+    const modal = ios && MODAL.includes(view.props(f).stackPresentation);
+    if (!isSheet(f)) return modal ? [{scrim: 0, raise: 1}] : null;
+    const dark = isDark(f), {width} = view.rect(f), dims = (view.props(f).sheetLargestUndimmedDetent ?? -1) < 0;
+    return [{scrim: !dims ? 0 : !ios ? 0x4d000000 : dark ? 0x7a000000 : 0x33000000, raise: Number(ios)},
+      ...(ios && view.props(f).sheetGrabberVisible ? [{path: p.box(width / 2 - 28, 5, 59, 4.5, 2.25), fill: dark ? 0xff54545b : 0xffc4c4c7, over: 1}] : [])];
+  };
+  // UIKit presents these above everything else in the app, also above views next to the stack.
+  const MODAL = ['formSheet', 'pageSheet', 'modal', 'fullScreenModal'];
+  const tops = () => [...stacks.keys()].map(view.find).filter(s => s && !p.hidden(s)).map(s => [s, screensOf(s).filter(c => !dismissed.has(c.stateNode)).at(-1)]).filter(([, top]) => top);
+  if (ios) p.presented = () => tops().map(([, top]) => top).filter(top => MODAL.includes(view.props(top).stackPresentation)).at(-1);
+  p.outside = (f, {x, y}) => {
+    const [stack, top] = tops().filter(([, top]) => isSheet(top)).at(-1) ?? [];
+    if (!top || (ios ? p.presented() !== top : !f || !view.within(f, stack))) return false;
+    const r = view.rect(top);
+    if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) return false;
+    const props = view.props(top);
+    if ((props.sheetLargestUndimmedDetent ?? -1) >= 0) return true;
+    if (props.preventNativeDismiss) view.emit(top, 'nativeDismissCancelled', {dismissCount: 1});
+    else if (props.gestureEnabled !== false) dismiss(top);
+    return true;
+  };
+
   const seeThrough = f => !['push', 'fullScreenModal', undefined].includes(view.props(f).stackPresentation);
   views.RNSScreenStack = f => {
     const tag = view.tag(f), screens = screensOf(f).filter(s => !dismissed.has(s.stateNode)), top = screens.at(-1), old = stacks.get(tag);
     const changed = headers(screens);
+    for (const s of screens) if (isSheet(s)) sheet(f, s);
     if (!top || old?.top === view.tag(top)) return changed;
     const next = view.tag(top), last = old?.top, forward = old == null || screens.some(s => view.tag(s) === last);
     const state = {top: next, moving: true};

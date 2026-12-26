@@ -40,3 +40,22 @@ function App() {
   </ScreenStack>;
 }
 AppRegistry.registerComponent('example', () => App);
+
+function Sheet() {
+  const [open, setOpen] = useState(true), [presses, setPresses] = useState(0);
+  return <View style={{flex: 1}}>
+    <ScreenStack style={{flex: 1}}>
+      <Screen style={StyleSheet.absoluteFill} activityState={2}>
+        <Text testID="home">{open ? '' : 'dismissed'}</Text>
+        <ScreenStackHeaderConfig hidden />
+      </Screen>
+      {open && <Screen style={StyleSheet.absoluteFill} activityState={2} stackPresentation="formSheet"
+        sheetAllowedDetents={[0.5]} sheetGrabberVisible onDismissed={() => setOpen(false)}>
+        <Pressable testID="sheet" style={{flex: 1}} onPress={() => setPresses(presses + 1)}><Text /></Pressable>
+        <Text testID="pressed" style={{position: 'absolute'}}>{presses}</Text>
+      </Screen>}
+    </ScreenStack>
+    <View testID="beside" style={{position: 'absolute', bottom: 0, left: 0, right: 0, height: 60}} />
+  </View>;
+}
+AppRegistry.registerComponent('sheet', () => Sheet);

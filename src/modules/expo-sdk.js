@@ -9,6 +9,8 @@
   module('ExpoSplashScreen', {preventAutoHideAsync: later(true), setOptions() {}, hide() {}, hideAsync: later(true), internalPreventAutoHideAsync: later(true), internalMaybeHideAsync: later(true)});
   const fonts = new Set();
   module('ExpoFontLoader', {getLoadedFonts: () => [...fonts], loadAsync: async (name, uri) => { p.loadFont(name, uri); fonts.add(name); }});
+  // An address that tabs draw as text.
+  module('ExpoFontUtils', {renderToImageAsync: async (glyphs, {fontFamily = '', size = 24}) => ({uri: `glyph:${fontFamily}:${size}:${glyphs}`, width: size, height: size, scale: 1})});
   // Not secure randomness. Nothing here protects real data.
   const fill = array => { const view = new Uint8Array(array.buffer, array.byteOffset, array.byteLength); for (let i = 0; i < view.length; i++) view[i] = Math.random() * 256; return array; };
   const uuid = () => { const h = [...fill(new Uint8Array(16))].map((b, i) => (i === 6 ? (b & 15) | 64 : i === 8 ? (b & 63) | 128 : b).toString(16).padStart(2, '0')).join(''); return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-'); };

@@ -35,6 +35,9 @@ No pull requests go to React Native for now, because this project is still an ex
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
+- While iOS shows a sheet, tests cannot find anything behind it, on a simulator and here. The driver starts its search for elements and touches at the sheet (`petasos.presented`), and the host paints the sheet above views next to the stack.
+- Hermes is built with `Intl`, as in the builds for devices. It uses `en-US` unless the environment sets `_HERMES_TEST_LOCALE`. The time zone is that of the Mac.
+- `native/Drawing.inc` paints what stand-ins put on a view (`petasos.draws`): paths, gradients, images, text and blurred backgrounds.
 - `scripts/build-native.sh <app directory>` adds Nitro Modules and MMKV to the host. It compiles the C++ sources installed in that app, so the native code matches the app's JavaScript, plus Tencent's MMKV core pinned by commit. `native/Host.cpp` holds the small platform part. The step is optional.
 - When the app has Worklets and Reanimated installed, the same build links their shared C++ and generates the Fabric props for Reanimated. The UI Hermes runtime drains its queue on the host thread. Each virtual frame takes one batch of animation callbacks. Fabric sends events to Reanimated and mounts its updates, including exiting views after React removes their fibers.
 - Run `node test/worklets.mjs <app directory> 50` after building to bundle a test app for iOS and Android with the installed Worklets plugin and compare repeated runs. Tested with Worklets 0.13.0 and Reanimated 4.7.1 using their default feature flags.
@@ -58,6 +61,8 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 | The same test file on an Android emulator (Pixel 9, release build, e2e's mobile engine with its defaults, 3 runs) | 24.3 to 26.6 s, 0 failures |
 | The three locator tests of e2e's `with-expo` example, unchanged (Expo SDK 57, React Native 0.86.3; 5 runs each) | median 0.34 s with iOS settings, 0.34 s with Android settings, 0 failures |
 | The same test file on an iPhone 17 simulator (iOS 27.2, release build, 3 runs) | 14.8 to 16.5 s, 0 failures |
+| Seven tests of e2e's podcast demo app (`e2e-inc/e2e-react-native`: native tabs, form sheets, remote images; 5 runs each) | median 2.13 s with iOS settings (the first run took 4.0 s), 2.12 s with Android settings, 0 failures |
+| The same test file on an iPhone 17 simulator (iOS 27.2, release build, 3 runs) | 70.9 to 71.5 s, 0 failures |
 | 25-step sample flow (5 runs each) | iOS settings median 1.24 s, Android settings median 1.61 s |
 | Time to first screen (same runs) | about 20 ms |
 | Five e2e tests of a production app, network answered by the test (1 run each) | 3.6 s with iOS settings, 4.1 s with Android settings |
@@ -75,7 +80,13 @@ The production app has not been compared with a device yet.
 
 Drawing
 
-- Only PNG images that come with the app are drawn. Remote images, other formats and SVG leave their place empty. OS-drawn UI is missing: alerts, action sheets, permission dialogs, menus, Liquid Glass. Permission requests are always refused.
+- Images are drawn with macOS's decoder, so a format that only Android supports stays empty. Animated images show their first frame. In SVG, fills with gradients and patterns, clip paths, masks, text and filters are missing.
+- Tab bars, sheets, blur and Liquid Glass are approximations. The positions of the iOS tab bar and sheet were compared with an iPhone 17 simulator. The Android ones come from the libraries' sources and Material's sizes, and were not compared with a device.
+- Alerts, action sheets, permission dialogs, menus, the status bar and the keyboard are not drawn. Permission requests are always refused.
+- Screens and sheets appear without sliding in, although their events take as long as on a device.
+- The iOS tab bar never minimizes while scrolling, and pressing the current tab does not scroll to the top or go back.
+- A sheet stays at its first detent, cannot be dragged and does not move up for the keyboard. `modal` and `pageSheet` screens fill the whole screen.
+- Android's `elevation` shadows and inset `boxShadow` are missing.
 - Bold Japanese text on iOS is drawn in the regular weight.
 - The device model, its size and its insets are fixed values.
 

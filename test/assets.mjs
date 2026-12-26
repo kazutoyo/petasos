@@ -26,6 +26,8 @@ try {
       assert.equal(replies.length, 3, stderr.slice(-800));
       for (const m of replies) assert.ok(m.ok, m.error);
       const width = Object.fromEntries(replies[1].value.root.children.map(n => [n.testId, n.rect.width]));
+      // Intl formats as on a device in English, whatever the Mac's own language is.
+      assert.equal(replies[1].value.root.children.find(n => n.testId === 'intl').text, 'Dec 11 1,234.5');
       return {width, picture: readFileSync(shot, 'base64')};
     };
     const without = run(), withFiles = run('--assets=' + files);

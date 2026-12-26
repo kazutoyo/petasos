@@ -9,13 +9,7 @@ const app = resolve(process.argv[2]);
 const fantom = resolve(process.env.PETASOS_RN ?? '.rn', 'private/react-native-fantom');
 const tester = join(fantom, 'build/tester-opt/fantom_tester');
 const dir = mkdtempSync(join(fantom, 'screens-'));
-async function exercise(hbc, platform) {
-  const ios = platform === 'ios';
-  const observe = ['observe', {advance: 400}];
-  const tap = ['tapAt', {x: 180, y: 400}];
-  const back = ['tapAt', {x: 28, y: ios ? 85 : 50}];
-  const steps = [['launch'], observe, tap, observe, tap, observe, tap, observe, back, observe,
-    ['back'], observe];
+async function run(hbc, steps) {
   const input = steps.map(([name, arg]) => {
     const js = `$$petasos("${name}", ${JSON.stringify(arg)})`;
     return Buffer.byteLength(js) + '\n' + js;
@@ -30,11 +24,20 @@ async function exercise(hbc, platform) {
   const replies = out.trim().split('\n').map(line => JSON.parse(line)).filter(m => m.type === 'lc');
   assert.equal(replies.length, steps.length, out.slice(-800));
   for (const m of replies) assert.ok(m.ok, m.error);
-  const [shown, hidden, translucent, titled, after, last] = replies.filter(m => m.value.root).map(m =>
-    Object.fromEntries(m.value.root.children.map(n => [n.testId ?? n.role, n])));
+  return replies.filter(m => m.value.root).map(m => Object.fromEntries(m.value.root.children.map(n => [n.testId ?? n.name ?? n.role, n])));
+}
+const near = (value, expected) => assert.ok(Math.abs(value - expected) < 0.5, `${value} vs ${expected}`);
+async function exercise(hbc, platform) {
+  const ios = platform === 'ios';
+  const observe = ['observe', {advance: 400}];
+  const tap = ['tapAt', {x: 180, y: 400}];
+  const back = ['tapAt', {x: 28, y: ios ? 85 : 50}];
+  const steps = [['launch'], observe, tap, observe, tap, observe, tap, observe, back, observe,
+    ['back'], observe];
+  const [shown, hidden, translucent, titled, after, last] = (await run(hbc, steps)).map(shot =>
+    Object.fromEntries(Object.values(shot).map(n => [n.testId ?? n.role, n])));
   const height = ios ? 116 : 80;
   const full = hidden.body.rect;
-  const near = (value, expected) => assert.ok(Math.abs(value - expected) < 0.5, `${value} vs ${expected}`);
   near(shown.body.rect.y, height);
   near(shown.body.rect.height, full.height - height);
   assert.equal(shown.body.children[0].text, String(height));
@@ -57,6 +60,27 @@ async function exercise(hbc, platform) {
   assert.equal(last.button, undefined);
   console.log(`${platform}: header layout, height events and back passed`);
 }
+// A sheet of half the height, and a view next to the stack that lies above it in the app's own tree.
+async function sheet(hbc, platform) {
+  const ios = platform === 'ios', observe = ['observe', {advance: 400}];
+  const [open, inside, closed] = await run(hbc, [['launch', {width: 402, height: 874, appKey: 'sheet'}], observe,
+    ['tapAt', {x: 200, y: 600}], observe, ['tapAt', {x: 200, y: 200}], observe]);
+  const {rect} = open.sheet;
+  if (ios) {
+    // Only the sheet can be found, as on an iPhone 17. Its size follows from the detents measured there.
+    assert.deepEqual(Object.keys(open).sort(), ['Sheet Grabber', 'pressed', 'sheet']);
+    near(rect.x, 8); near(rect.width, 386); near(rect.y + rect.height, 866);
+    near(rect.height, (0.5 * (874 - 62 - 34) + 34) * 386 / 402);
+  } else {
+    assert.ok(open.beside && open.home);
+    near(rect.y, 437); near(rect.height, 437);
+  }
+  assert.equal(inside.pressed.text, '1');
+  assert.equal(closed.sheet, undefined);
+  assert.equal(closed.home.text, 'dismissed');
+  assert.ok(closed.beside);
+  console.log(`${platform}: a sheet's size, what is behind it, and a tap next to it passed`);
+}
 
 try {
   copyFileSync('src/bundle.js', join(dir, 'bundle.js'));
@@ -67,6 +91,7 @@ try {
       {stdio: 'inherit', env: {...process.env, SCREENS_APP: app, BABEL_ENV: 'production', BABEL_DISABLE_CACHE: '1'}});
     execFileSync(process.execPath, ['src/pack.mjs', platform, bundle, hbc], {stdio: 'inherit'});
     await exercise(hbc, platform);
+    await sheet(hbc, platform);
   }
 } finally {
   rmSync(dir, {recursive: true, force: true});

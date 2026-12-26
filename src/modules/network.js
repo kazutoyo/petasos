@@ -16,6 +16,7 @@
     else receive(answer);
   };
 
+  p.fetchImage = (url, headers, done) => send({method: 'GET', url, headers: Object.entries(headers ?? {}), body: null, image: true}, 0, done);
   function send(request, timeout, done) {
     const id = ++sequence;
     let active = true;
