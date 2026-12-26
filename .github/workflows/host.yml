@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
+        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -35,7 +35,7 @@ jobs:
       - if: ${{ !steps.host.outputs.ready && runner.os == 'macOS' }}
         name: Build on macOS
         run: |
-          export JAVA_HOME=${JAVA_HOME_17_arm64:-$JAVA_HOME_17_X64}
+          export JAVA_HOME=$JAVA_HOME_17_arm64
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5' > /dev/null
           scripts/setup.sh --build
           npm ci --prefix prebuilt --legacy-peer-deps --ignore-scripts

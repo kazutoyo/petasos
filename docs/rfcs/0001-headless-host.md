@@ -53,7 +53,7 @@ These tools check the host:
 
 ### Compiled hosts
 
-`.github/workflows/host.yml` checks every change on macOS and Linux, on arm64 and x86-64, and publishes compiled hosts as GitHub releases.
+`.github/workflows/host.yml` checks every change on macOS (Apple silicon) and Linux (arm64 and x86-64), and publishes compiled hosts as GitHub releases.
 
 - `scripts/host-name.sh` hashes everything that goes into the host. The hash is the name of the release, so a checkout always finds the host that belongs to it, and there is no version to maintain. A push to main compiles and publishes only when the hash is new. Until that has finished, `scripts/setup.sh` finds nothing to download and builds.
 - `scripts/package.sh` keeps the layout of `.rn/`, with the tester, the Hermes compiler, the fonts and the finished bundles of the apps that the checks run. Metro and React Native's sources are left out, so nothing else can be bundled with it. An app brings its own Metro.

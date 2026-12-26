@@ -27,7 +27,7 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 
 ## 試す
 
-Node 22.23 以降と、macOS 14 以降、または glibc 2.39 以降の Linux（Ubuntu 24.04 など）が必要です。
+Node 22.23 以降と、macOS 14 以降の Apple シリコン搭載 Mac、または glibc 2.39 以降の Linux（Ubuntu 24.04 など）が必要です。
 
 ```bash
 scripts/setup.sh                  # ビルド済みのホストを .rn/ にダウンロードする（最大で約 60 MB）

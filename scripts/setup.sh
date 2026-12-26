@@ -17,7 +17,7 @@ if [ "${1:-}" != --build ] && [ ! -d .rn/.git ]; then
   rm -rf .rn.new; echo "There is no host to download for $name. Building it, which takes several minutes."
 fi
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
-unset ANDROID_SDK_ROOT # Hermes' build prefers it
+unset ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_VERSION # the build prefers them, and they may name another version
 [ "$(uname)" != Darwin ] || export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
 [ "$("$java" -version 2>&1 | sed -nE 's/.*version "([0-9]+).*/\1/p')" -ge 17 ] 2> /dev/null || stop "JDK 17 or later is needed. Set JAVA_HOME to it."

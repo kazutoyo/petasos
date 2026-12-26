@@ -24,7 +24,7 @@ Everything below calls it `$PETASOS`. Take the first that exists:
 2. In the app: `realpath .petasos/node_modules/petasos/..` or `realpath node_modules/petasos/..`.
 3. A sibling directory `../petasos`.
 
-If there is none, ask the user where to put it. In a cloud environment without a user to ask, use `../petasos`. It needs macOS 14 or Linux with glibc 2.39 (Ubuntu 24.04), and Node 22.23. Then:
+If there is none, ask the user where to put it. In a cloud environment without a user to ask, use `../petasos`. It needs macOS 14 on Apple silicon or Linux with glibc 2.39 (Ubuntu 24.04), and Node 22.23. Then:
 
 ```sh
 git clone https://github.com/kazutoyo/petasos.git "$PETASOS"

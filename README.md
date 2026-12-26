@@ -27,7 +27,7 @@ This is an early experiment, for iOS and Android apps on macOS, and for Android 
 
 ## Try it
 
-You need Node 22.23 or later, and macOS 14 or later or Linux with glibc 2.39 or later, such as Ubuntu 24.04.
+You need Node 22.23 or later, and macOS 14 or later on Apple silicon or Linux with glibc 2.39 or later, such as Ubuntu 24.04.
 
 ```bash
 scripts/setup.sh                  # downloads the compiled host into .rn/, about 60 MB at most
