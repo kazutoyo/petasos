@@ -13,6 +13,15 @@ function exercise() {
   sheet.init({});
   sheet.configure({breakpoints: {xs: 0, md: 400, lg: 800}});
   const styles = sheet.create({box: {width: {xs: 1, md: 17, lg: 30}}});
+  globalThis.RN$stopSurface = () => {};
+  const tag = nativeModuleProxy.NativeFantomCxx.startSurface(400, 800, 1, 1, 0, 0);
+  const ui = nativeFabricUIManager;
+  if (!nativeModuleProxy.RNGestureHandlerModule) throw Error('Missing Gesture Handler');
+  const child = ui.createNode(2, 'View', tag, {}, {});
+  const fixed = ui.createNode(4, 'View', tag, {collapsable: false}, {});
+  if (_isViewFlatteningDisabled(child) !== false || _isViewFlatteningDisabled(fixed) !== true) {
+    throw Error('Gesture Handler did not read Fabric stacking context traits');
+  }
   nativeLoggingHook('STYLES ' + JSON.stringify([sheet.hairlineWidth, styles.box.width]), 1);
 }
 
@@ -28,7 +37,7 @@ try {
   const row = stdout.split('\n').find(line => line.includes('STYLES '));
   assert.ok(row, stderr.slice(-800));
   assert.deepEqual(JSON.parse(JSON.parse(row).message.slice(7)), [1 / 2.625, 17]);
-  console.log('Unistyles hairline and breakpoint passed');
+  console.log('Unistyles hairline and breakpoint, Gesture Handler flattening passed');
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }

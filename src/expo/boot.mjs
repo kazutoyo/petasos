@@ -55,10 +55,10 @@ if (row) console.log(JSON.parse(row).message);
 if (error || status !== 0 || !row) console.error(error || signal || 'Host failed', stderr.slice(-600));
 if (fatal || status !== 0 || !row) process.exitCode = 1;
 
-if (mode === '--render' && !fatal) {
+if (mode === '--render') {
   const tree = stdout.split('\n').find(line => line.startsWith('{') && line.includes('PETASOS_TREE '));
   if (tree) console.log(JSON.parse(tree).message);
-  else {
+  else if (!fatal) {
     console.error(stdout.split('\n').find(line => line.includes('repl-error')) || 'No rendered output');
     process.exitCode = 1;
   }

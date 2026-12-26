@@ -55,3 +55,16 @@ endif()
 set_source_files_properties(src/stubs/StubQueue.cpp src/TesterAppDelegate.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}"
   COMPILE_DEFINITIONS PETASOS_NATIVE)
+
+if(PETASOS_GESTURES)
+  set(gh "${PETASOS_GESTURES}/shared")
+  set(codegen "${CMAKE_CURRENT_BINARY_DIR}/gesture-codegen/jni")
+  file(GLOB_RECURSE gestureSources "${gh}/shadowNodes/*.cpp" "${gh}/runtime/*.cpp" "${codegen}/*.cpp")
+  list(APPEND gestureSources "${CMAKE_CURRENT_LIST_DIR}/Gestures.cpp")
+  target_sources(fantom_tester PRIVATE ${gestureSources})
+  set_source_files_properties(${gestureSources} PROPERTIES
+    INCLUDE_DIRECTORIES "${gh}/runtime;${gh}/shadowNodes;${codegen}"
+    COMPILE_OPTIONS "-Wno-error")
+  set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/Host.cpp" APPEND PROPERTY COMPILE_DEFINITIONS PETASOS_GESTURES)
+  set_property(SOURCE src/TesterMountingManager.cpp APPEND PROPERTY COMPILE_DEFINITIONS PETASOS_COMPONENTS)
+endif()

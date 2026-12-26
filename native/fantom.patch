@@ -112,3 +112,18 @@ index ae79e5f..c4b84a3 100644
  }
  
  ComponentRegistryFactory TesterMountingManager::getComponentRegistryFactory() {
+diff --git a/private/react-native-fantom/tester/src/stubs/StubComponentRegistryFactory.h b/private/react-native-fantom/tester/src/stubs/StubComponentRegistryFactory.h
+index d4ccd0e..9c5b252 100644
+--- a/private/react-native-fantom/tester/src/stubs/StubComponentRegistryFactory.h
++++ b/private/react-native-fantom/tester/src/stubs/StubComponentRegistryFactory.h
+@@ -31,6 +31,10 @@ inline ComponentRegistryFactory getDefaultComponentRegistryFactory(std::shared_p
+     contextContainer->insert("TextLayoutManager", textLayoutManager);
+     static const auto providerRegistry = []() {
+       auto providerRegistry = std::make_shared<ComponentDescriptorProviderRegistry>();
++#ifdef PETASOS_COMPONENTS
++      extern void registerPetasosComponents(ComponentDescriptorProviderRegistry&);
++      registerPetasosComponents(*providerRegistry);
++#endif
+       providerRegistry->add(concreteComponentDescriptorProvider<ImageComponentDescriptor>());
+       providerRegistry->add(concreteComponentDescriptorProvider<LayoutConformanceComponentDescriptor>());
+       providerRegistry->add(concreteComponentDescriptorProvider<ParagraphComponentDescriptor>());

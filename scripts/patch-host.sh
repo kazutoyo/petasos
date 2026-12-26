@@ -3,4 +3,8 @@
 # usage: scripts/patch-host.sh <React Native checkout>
 set -euo pipefail
 patch=$(cd "$(dirname "$0")/.." && pwd)/native/fantom.patch
-git -C "$1" apply --reverse --check "$patch" 2>/dev/null || git -C "$1" apply "$patch"
+# Older hosts may already have a subset of the patched files.
+while read -r file; do
+  git -C "$1" apply --include="$file" --reverse --check "$patch" 2>/dev/null ||
+    git -C "$1" apply --include="$file" "$patch"
+done < <(sed -n 's|^+++ b/||p' "$patch")

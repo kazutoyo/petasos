@@ -109,6 +109,9 @@ struct NitroModule final : react::TurboModule {
 } // namespace margelo::nitro
 
 namespace facebook::react {
+#ifdef PETASOS_GESTURES
+std::shared_ptr<TurboModule> createGestures(const std::shared_ptr<CallInvoker>&);
+#endif
 TurboModuleProvider TesterTurboModuleProvider::getTurboModuleProvider() {
   using namespace margelo::nitro;
 #ifdef PETASOS_MMKV
@@ -121,6 +124,9 @@ TurboModuleProvider TesterTurboModuleProvider::getTurboModuleProvider() {
 #endif
   return [](const std::string& name, const std::shared_ptr<CallInvoker>& invoker)
       -> std::shared_ptr<TurboModule> {
+#ifdef PETASOS_GESTURES
+    if (name == "RNGestureHandlerModule") return createGestures(invoker);
+#endif
     if (name == "NitroModules") return std::make_shared<NitroModule>(invoker);
     return nullptr;
   };

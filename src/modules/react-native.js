@@ -1,28 +1,16 @@
-// Android AppearanceModule, I18nManagerModule and AccessibilityInfoModule.
-(function ({register}) {
-  register('Appearance', {
-    getColorScheme: () => 'light',
-    addListener() {},
-    removeListeners() {}
-  });
-  register('I18nManager', {
-    getConstants: () => ({
-      isRTL: false, doLeftAndRightSwapInRTL: true, localeIdentifier: 'en_US'
-    })
-  });
-  const disabled = callback => callback(false);
-  register('AccessibilityInfo', {
-    isReduceMotionEnabled: disabled,
-    isInvertColorsEnabled: disabled,
-    isGrayscaleEnabled: disabled,
-    isHighTextContrastEnabled: disabled,
-    isTouchExplorationEnabled: disabled,
-    isAccessibilityServiceEnabled: disabled,
-    getRecommendedTimeoutMillis: (ms, callback) => callback(ms)
-  });
-  // BlobModule.kt without a configured blob provider. Transport lives in RN.
-  register('BlobModule', {
-    getConstants: () => ({}),
-    addNetworkingHandler() {}
-  });
-})(globalThis.__petasos);
+// Stand-ins for React Native's own platform modules: AppearanceModule, I18nManagerModule, AccessibilityInfoModule
+// and AccessibilityManager, and BlobModule without a blob provider.
+(() => {
+  const {modules} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};
+  modules.Appearance = {...emitter, getColorScheme: () => 'light', setColorScheme() {}};
+  modules.I18nManager = {getConstants: () => ({isRTL: false, doLeftAndRightSwapInRTL: true, localeIdentifier: 'en_US'}), allowRTL() {}, forceRTL() {}, swapLeftAndRightInRTL() {}};
+  modules.BlobModule = {getConstants: () => ({}), addNetworkingHandler() {}};
+  const off = done => done(false);
+  if (globalThis.__petasosConfig.platform === 'ios') {
+    modules.AccessibilityManager = {...emitter, setAccessibilityContentSizeMultipliers() {}, setAccessibilityFocus() {}, announceForAccessibility() {}};
+    for (const name of ['BoldText', 'Grayscale', 'InvertColors', 'ReduceMotion', 'ReduceTransparency', 'VoiceOver']) modules.AccessibilityManager[`getCurrent${name}State`] = off;
+  } else {
+    modules.AccessibilityInfo = {isReduceMotionEnabled: off, isInvertColorsEnabled: off, isGrayscaleEnabled: off, isHighTextContrastEnabled: off,
+      isTouchExplorationEnabled: off, isAccessibilityServiceEnabled: off, getRecommendedTimeoutMillis: (ms, done) => done(ms), setAccessibilityFocus() {}, announceForAccessibility() {}};
+  }
+})();
