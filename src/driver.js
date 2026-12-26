@@ -131,10 +131,12 @@
   // petasos.commands handles a view's commands. petasos.pans lets a view follow the finger, see src/modules/pager.js.
   const viewCommands = (petasos.commands = Object.create(null)), pans = (petasos.pans = Object.create(null));
   petasos.now = () => now;
+  const headerItems = petasos.headerItems = new Map();
   let committed = false;
   function nativeViews() {
     if (!committed) return false;
     committed = false;
+    headerItems.clear();
     find(0);
     let answered = false;
     for (const f of byTag.values()) if (behaviors[f.type]?.(f)) answered = true;
@@ -189,6 +191,14 @@
   // Views without meaning for a user or a test are left out, and their children move up. An accessible view
   // speaks for the plain text inside it, as VoiceOver and TalkBack treat it.
   function describe(fiber, clip, insideAccessible, out) {
+    if (fiber?.type === 'RNSScreenStackHeaderConfig') {
+      if (propsOf(fiber).hidden) return out;
+      for (const {config, node} of headerItems.values()) if (config === fiber) {
+        const seen = intersect(node.rect, clip);
+        node.states.hidden = !(seen.width && seen.height);
+        out.push(node);
+      }
+    }
     const covered = covers[fiber?.type]?.(fiber);
     for (const f of children(fiber)) {
       const p = propsOf(f), style = styleOf(p);
@@ -231,7 +241,7 @@
     flush();
     return find(tag);
   }
-  petasos.view = {find: tag => find(tag), children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
+  petasos.view = {style: styleOf, find: tag => find(tag), children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
   petasos.frame = FRAME;
   const hidden = f => { const p = parentView(f); return p && covers[p.type]?.(p)?.has(tagOf(f)); };
   function hit(point, tops = [...children(fiberRoot?.current)]) {
@@ -257,6 +267,16 @@
   function tapAt(point, ms = 48) {
     let f = hit(point);
     if (!f) return;
+    for (const item of headerItems.values()) {
+      const r = item.node.rect;
+      if (within(f, item.screen) && point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height) {
+        petasos.pressHeader(item);
+        committed = true;
+        flush();
+        advance(FRAME);
+        return;
+      }
+    }
     const tag = tagOf(f);
     touch(f, 'touchStart', point, true);
     stopScrolls(find(tag));
@@ -527,6 +547,8 @@
         root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
     },
     perform({id, kind, ms}) {
+      const item = headerItems.get(String(id));
+      if (item && kind === 'tap') return tapAt(center(item.node.rect));
       const f = get(id);
       if (kind === 'scrollIntoView') return scrollIntoView(id);
       if (kind === 'blur') return blur(f);
@@ -551,7 +573,12 @@
     press({key}) { press(key); advance(FRAME); },
     dismissKeyboard() { blur(); advance(FRAME); },
     openLink({url}) { petasos.linkingUrl = url; emit('url', {url}); flush(); advance(FRAME); },
-    back() { if (ios) fail('UNSUPPORTED', 'iOS has no back button'); emit('hardwareBackPress'); flush(); advance(FRAME); },
+    back() {
+      if (ios) fail('UNSUPPORTED', 'iOS has no back button');
+      globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => emit('hardwareBackPress'));
+      flush();
+      advance(FRAME);
+    },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
     report() { return {turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
