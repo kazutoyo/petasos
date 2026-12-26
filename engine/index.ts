@@ -5,12 +5,14 @@ import {
   defineEngine, EngineError, resolveExpression, type EngineAttemptContext, type EngineCleanupContext,
   type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
 } from '@e2e-dev/core/engine'
+import type { Network } from './network.ts'
 import { spawnHost } from './host.ts'
 
 export interface PetasosOptions {
   bundle: string
   platform: 'ios' | 'android'
   tester?: string
+  network?: Network
   device?: { width: number, height: number, scale: number }
   appKey?: string
   env?: Record<string, string>
@@ -62,7 +64,9 @@ export function petasos(options: PetasosOptions) {
     // six chances to see a 3s toast. Keep up with slower real-time polls.
     const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
     if (poll) lastRead = now
-    const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, context) as {
+    const remaining = budget(context)
+    if (advance) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
+    const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }
     nodes.clear()
@@ -81,7 +85,7 @@ export function petasos(options: PetasosOptions) {
     nodes.clear()
     host = spawnHost(tester, resolve(options.bundle), {
       ...process.env, ...options.env, PETASOS_FILES_DIR: files,
-    }, attempt)
+    }, attempt, options.network)
     try {
       await act('launch', { platform, ...device, appKey }, context)
     } catch (error) {

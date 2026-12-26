@@ -24,13 +24,15 @@
   };
   host.setTimerMockEnabled(true);
   const after = (ms, run) => later.push({at: now + ms, run});
+  // Runtime tasks drain Hermes promise jobs before the next command.
+  petasos.after = (ms, run) => after(ms, () => globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, run));
   function advance(ms) {
     // One frame at a time, so timers and animations interleave as on a device.
     for (const end = now + ms; now < end;) {
       now += FRAME;
       host.advanceTimers(FRAME);
       flush();
-      const due = later.filter(t => t.at <= now);
+      const due = later.filter(t => t.at <= now).sort((a, b) => a.at - b.at);
       if (due.length) { later = later.filter(t => t.at > now); due.forEach(t => t.run()); }
       host.produceFramesForDuration(FRAME);
       flush();
@@ -427,6 +429,10 @@
     }
   }
   const commands = {
+    respond(answer) {
+      globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => petasos.respond(answer));
+      flush();
+    },
     launch({width, height, scale, appKey, initialProps = {}, url = null} = {}) {
       const registry = globalThis.RN$AppRegistry;
       if (!registry) fail('APP_CRASHED', 'the bundle did not finish loading');
@@ -480,11 +486,11 @@
     screenshot(path) { host.takeScreenshot(surface).saveToFile(path); },
   };
   globalThis.$$petasos = (name, arg) => {
-    const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now}));
+    const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now, inFlight: petasos.inFlight ?? 0}));
     try {
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
       const value = commands[name](arg) ?? {};
-      if (crash) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? crash}`);
+      if (crash && name !== 'report') fail('APP_CRASHED', `the app crashed: ${crash?.message ?? crash}`);
       reply({ok: true, value});
     } catch (e) {
       reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e), stack: String((crash ?? e)?.stack).slice(0, 1500)});

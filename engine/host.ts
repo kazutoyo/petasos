@@ -1,15 +1,31 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
+import { answer, type Network } from './network.ts'
 
 type Reply = { ok: true, value: unknown } | { ok: false, code: string, error: string }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext) {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'device') {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
   let pending: PromiseWithResolvers<unknown> | undefined
   let reply: Reply | undefined
+
+  const transfers = new Map<number, AbortController>()
+  let idle = Promise.withResolvers<void>()
+  function finish(id: number) {
+    transfers.delete(id)
+    if (!transfers.size) idle.resolve()
+  }
+
+  async function waitForNetwork(ms: number) {
+    if (!transfers.size) return
+    const expired = Promise.withResolvers<void>()
+    const timer = setTimeout(expired.resolve, ms)
+    await Promise.race([expired.promise, idle.promise])
+    clearTimeout(timer)
+  }
 
   function log(text: string) {
     tail.push(text.slice(-1024))
@@ -26,7 +42,20 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   createInterface({ input: child.stdout }).on('line', line => {
     let message
     try { message = JSON.parse(line) } catch { return log(line) }
-    if (message?.type === 'lc') reply = message
+    if (message?.type === 'request') {
+      const { id } = message
+      const controller = new AbortController()
+      if (!transfers.size) idle = Promise.withResolvers<void>()
+      transfers.set(id, controller)
+      answer(network, message, controller.signal).then(async response => {
+        if (controller.signal.aborted || failure) return
+        if ('error' in response && typeof network === 'function') log(response.error)
+        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 })
+      }).catch(error => fail(error.message)).finally(() => finish(id))
+    } else if (message?.type === 'abort') {
+      transfers.get(message.id)?.abort()
+      finish(message.id)
+    } else if (message?.type === 'lc') reply = message
     else if (message?.type === 'repl-eval-complete') {
       if (!reply) fail('Petasos host returned no result')
       else if (reply.ok) pending?.resolve(reply.value)
@@ -83,10 +112,13 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }
 
   async function stop() {
+    for (const controller of transfers.values()) controller.abort()
+    transfers.clear()
+    idle.resolve()
     child.stdin.end()
     const timer = setTimeout(kill, 150)
     await closed
     clearTimeout(timer)
   }
-  return { request, stop }
+  return { request, waitForNetwork, stop }
 }

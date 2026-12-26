@@ -7,6 +7,7 @@ report() { for name; do if [ "$(cat "$log/$name.status")" = 0 ]; then echo "ok  
 run ios scripts/test.sh ios & run android scripts/test.sh android & wait
 report ios android
 run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run nitro node test/nitro.mjs & run modules node test/modules.mjs &
-run engine npm test --prefix engine & run e2e sh -c 'cd engine/example && ../node_modules/.bin/e2e run' & wait
-report keyboard expo nitro modules engine e2e
+run engine npm test --prefix engine & run e2e sh -c 'cd engine/example && ../node_modules/.bin/e2e run' &
+run network node test/network.mjs & run e2e-network sh -c 'cd engine/example && ../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & wait
+report keyboard expo nitro modules network engine e2e e2e-network
 exit $failed

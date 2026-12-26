@@ -1,5 +1,6 @@
 // Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through engine/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
+import {answer} from '../engine/network.ts';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -9,12 +10,22 @@ import {pathToFileURL} from 'node:url';
 const [tester, bundle, flowPath, ...flags] = process.argv.slice(2);
 const quiet = flags.includes('--quiet');
 const shots = flags.find(f => f.startsWith('--shots='))?.slice(8);
-const {default: flow} = await import(pathToFileURL(resolve(flowPath)));
+const {default: flow, network = 'none'} = await import(pathToFileURL(resolve(flowPath)));
 const t0 = performance.now();
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0;
+const pending = new Map();
 async function call(name, arg) {
+  const value = await command(name, arg);
+  while (pending.size) {
+    const result = await Promise.race([...pending.values()].map(item => item.result));
+    pending.delete(result.id);
+    await command('respond', result);
+  }
+  return value;
+}
+async function command(name, arg) {
   const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
   child.stdin.write(Buffer.byteLength(source) + '\n' + source);
   for (let result; ;) {
@@ -22,7 +33,13 @@ async function call(name, arg) {
     if (done) throw new Error('the host exited');
     let message;
     try { message = JSON.parse(line); } catch { message = {line}; }
-    if (message.type === 'lc') { result = message; virtualMs = message.virtualMs; }
+    if (message.type === 'request') {
+      const controller = new AbortController();
+      pending.set(message.id, {controller, result: answer(typeof network === 'function' ? network : 'none', message, controller.signal)});
+    } else if (message.type === 'abort') {
+      pending.get(message.id)?.controller.abort();
+      pending.delete(message.id);
+    } else if (message.type === 'lc') { result = message; virtualMs = message.virtualMs; }
     else if (message.type !== 'repl-eval-complete') { if (!quiet) console.log('  ', line.slice(0, 400)); }
     else if (result?.ok) return result.value;
     else throw new Error(`${result?.code}: ${result?.error}\n${result?.stack}`);
@@ -56,13 +73,17 @@ const steps = {
 let failed = 0, first, shot = 0;
 if (shots) mkdirSync(shots, {recursive: true});
 for (const [name, arg] of flow) {
+  if (failed && name !== 'report') continue;
   const t = performance.now();
   let error;
-  try { await (steps[name] ? steps[name](arg) : call(name, arg)); } catch (e) { error = e; failed++; }
+  try {
+    const value = await (steps[name] ? steps[name](arg) : call(name, arg));
+    if (name === 'report') console.log(JSON.stringify(value));
+  } catch (e) { error = e; failed++; }
   first ??= performance.now() - t0;
   if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name} ${JSON.stringify(arg) ?? ''}${error ? '\n' + error.message : ''}`);
   if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`));
-  if (error) break;
+  if (error && child.exitCode != null) break;
 }
 const totalMs = performance.now() - t0;
 child.stdin.end();
