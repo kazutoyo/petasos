@@ -39,7 +39,13 @@
       host.produceFramesForDuration(FRAME);
       globalThis.__petasosUI?.(perfStart + now, true);
       flush();
+      if (recording && surface != null && now % (2 * FRAME) === 0) screenshot(`${recording.dir}/${String(recording.next++).padStart(6, '0')}.png`);
     }
+  }
+  let recording = null; // {dir, next}: every second frame is saved as dir/<next>.png
+  function screenshot(path) {
+    globalThis.__petasosHidden = [...byTag?.values() ?? []].flatMap(f => [...covers[f.type]?.(f) ?? []]);
+    host.takeScreenshot(surface).saveToFile(path);
   }
   function flush() {
     // Handling a command can make the app issue another one.
@@ -588,10 +594,9 @@
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
     report() { return {turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
-    screenshot(path) {
-      globalThis.__petasosHidden = [...byTag.values()].flatMap(f => [...covers[f.type]?.(f) ?? []]);
-      host.takeScreenshot(surface).saveToFile(path);
-    },
+    screenshot,
+    // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
+    record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },
   };
   globalThis.$$petasos = (name, arg) => {
     const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now, inFlight: petasos.inFlight ?? 0}));

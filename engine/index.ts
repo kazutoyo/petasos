@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import {
   defineEngine, EngineError, resolveExpression, type EngineAttemptContext, type EngineCleanupContext,
   type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
@@ -41,6 +43,7 @@ export function petasos(options: PetasosOptions) {
   let files: string | undefined
   let host: ReturnType<typeof spawnHost>
   let lastRead: number | undefined
+  let video: { frames: string, startedAt: string } | undefined
   let snapshot: EngineSnapshot | undefined
   const nodes = new Map<string, SemanticNode>()
 
@@ -87,6 +90,7 @@ export function petasos(options: PetasosOptions) {
       ...process.env, ...options.env, PETASOS_FILES_DIR: files,
     }, attempt, options.network)
     try {
+      if (video) await record(context)
       await act('launch', { platform, ...device, appKey }, context)
     } catch (error) {
       await host.stop()
@@ -94,8 +98,15 @@ export function petasos(options: PetasosOptions) {
     }
   }
 
+  // A relaunched app goes on in the same video.
+  function record(context: Context) {
+    return host.request('record', { dir: video!.frames, next: readdirSync(video!.frames).length }, context)
+  }
+
   async function cleanup() {
     await host?.stop()
+    if (video) rmSync(video.frames, { recursive: true, force: true })
+    video = undefined
     if (files) rmSync(files, { recursive: true, force: true })
     files = undefined
   }
@@ -193,6 +204,25 @@ export function petasos(options: PetasosOptions) {
         mkdirSync(attempt.artifactsDir, { recursive: true })
         await host.request('screenshot', resolve(attempt.artifactsDir, file), context)
         return file
+      },
+      // The video plays in the app's time, as it would look on a phone, and not in the shorter time the test took.
+      async startVideo(context) {
+        video = { frames: mkdtempSync(join(tmpdir(), 'petasos-video-')), startedAt: new Date().toISOString() }
+        await record(context)
+      },
+      async stopVideo(context) {
+        const { frames, startedAt } = video!
+        await host.request('record', undefined, context)
+        video = undefined
+        try {
+          if (!readdirSync(frames).length) return []
+          const path = `video/${crypto.randomUUID()}.mp4`
+          mkdirSync(resolve(attempt.artifactsDir, 'video'), { recursive: true })
+          await promisify(execFile)('ffmpeg', ['-v', 'error', '-framerate', String(1000 / 32), '-i', join(frames, '%06d.png'),
+            '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-pix_fmt', 'yuv420p', resolve(attempt.artifactsDir, path)], { signal: context.signal })
+            .catch(error => { throw new EngineError('ENGINE_FAILURE', error.code === 'ENOENT' ? 'Recording a video needs ffmpeg on the PATH' : error.message, { retryable: false }) })
+          return [{ path, startedAt }]
+        } finally { rmSync(frames, { recursive: true, force: true }) }
       },
     },
   })

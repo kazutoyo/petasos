@@ -855,3 +855,18 @@ index 33620e4..84973cc 100644
 +    return constraints.clamp(size);
    }
  };
+diff --git a/private/react-native-fantom/tester/src/render/Screenshot.cpp b/private/react-native-fantom/tester/src/render/Screenshot.cpp
+index 970f0f4..d9c4f63 100644
+--- a/private/react-native-fantom/tester/src/render/Screenshot.cpp
++++ b/private/react-native-fantom/tester/src/render/Screenshot.cpp
+@@ -117,7 +117,9 @@ bool Screenshot::isEqual(const Screenshot& other) const {
+ const std::vector<unsigned char>& Screenshot::getPNG() {
+   if (!png_) {
+     SkDynamicMemoryWStream stream;
+-    if (!SkPngEncoder::Encode(&stream, surface_.pixmap(), {})) {
++    // petasos: trying every filter at the default level took most of a screenshot's time.
++    const SkPngEncoder::Options fast{.fFilterFlags = SkPngEncoder::FilterFlag::kUp, .fZLibLevel = 1};
++    if (!SkPngEncoder::Encode(&stream, surface_.pixmap(), fast)) {
+       throw std::runtime_error("Cannot encode Fantom screenshot PNG");
+     }
+     const auto bytes = stream.detachAsData();
