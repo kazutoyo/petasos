@@ -81,7 +81,7 @@ jobs:
           path: out
           merge-multiple: true
       - run: |
-          files=$(find out -name '*.tar.gz' 2> /dev/null); [ -n "$files" ] || { echo "Nothing new."; exit; }
+          mkdir -p out; files=$(find out -name '*.tar.gz'); [ -n "$files" ] || { echo "Nothing new."; exit; }
           tag=$(scripts/host-name.sh | cut -d- -f1,2)
           gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Host ${tag#host-}" \
             --notes 'The compiled host for macOS and Linux. `scripts/setup.sh` downloads the one that belongs to your checkout. The licenses of what it contains are in `licenses/` in each archive.'
