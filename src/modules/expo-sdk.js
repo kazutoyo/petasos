@@ -17,7 +17,7 @@
   module('ExpoAsset', {downloadAsync: async url => url});
   module('ExpoHaptics', {impactAsync: later(), notificationAsync: later(), selectionAsync: later(), performHapticsAsync: later()});
   module('ExpoStatusBar', {getVerticalBarEdge: () => null, setVerticalBarBehavior() {}});
-  module('ExpoLinking', {getLinkingURL: () => null, clearInitialURL() {}});
+  module('ExpoLinking', {getLinkingURL: () => p.linkingUrl ?? null, clearInitialURL() { p.linkingUrl = null; }});
   module('ExpoDevice', {isDevice: true, brand: ios ? 'Apple' : 'google', manufacturer: ios ? 'Apple' : 'Google', modelId: ios ? 'iPhone18,3' : null, modelName: ios ? 'iPhone 17' : 'Pixel 9', designName: ios ? null : 'tokay', productName: ios ? null : 'tokay',
     deviceName: ios ? 'iPhone' : 'Pixel 9', deviceType: 1, deviceYearClass: 2025, totalMemory: 8e9, supportedCpuArchitectures: ['arm64'], osName: ios ? 'iOS' : 'Android', osVersion: ios ? '27.2' : '15', osBuildId: 'petasos', osInternalBuildId: 'petasos',
     osBuildFingerprint: ios ? null : 'petasos', platformApiLevel: ios ? null : 35, getDeviceTypeAsync: later(1), isRootedExperimentalAsync: later(false)});

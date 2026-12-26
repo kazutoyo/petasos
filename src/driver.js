@@ -128,6 +128,9 @@
   // What the native half of a library does when React changes its views. petasos.views maps a component name to a function
   // that gets the view after each commit, and says with petasos.covers which of its children a user cannot see.
   const behaviors = (petasos.views = Object.create(null)), covers = (petasos.covers = Object.create(null));
+  // petasos.commands handles a view's commands. petasos.pans lets a view follow the finger, see src/modules/pager.js.
+  const viewCommands = (petasos.commands = Object.create(null)), pans = (petasos.pans = Object.create(null));
+  petasos.now = () => now;
   let committed = false;
   function nativeViews() {
     if (!committed) return false;
@@ -230,14 +233,21 @@
   }
   petasos.view = {find: tag => find(tag), children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
   petasos.frame = FRAME;
-  function hit(point) {
+  const hidden = f => { const p = parentView(f); return p && covers[p.type]?.(p)?.has(tagOf(f)); };
+  function hit(point, tops = [...children(fiberRoot?.current)]) {
     let found = null;
-    for (const top of [...children(fiberRoot?.current)].reverse()) {
+    for (const top of tops.reverse()) {
       fabric.findNodeAtPoint(top.stateNode.node, point.x, point.y, handle => { found = handle; });
       if (found) break;
     }
     // The handle can be React's alternate fiber. Look the view up in the current tree.
-    return found && find(tagOf(found));
+    found = found && find(tagOf(found));
+    // Fabric also finds screens that the platform has taken off the window. Look again without them.
+    let covered = null;
+    for (let f = found; f; f = parentView(f)) if (hidden(f)) covered = f;
+    if (!covered) return found;
+    const parent = parentView(covered), r = rectOf(parent);
+    return hit({x: point.x - r.x, y: point.y - r.y}, [...children(parent)].filter(f => !hidden(f))) ?? parent;
   }
   function touch(f, type, {x, y}, active) {
     const r = rectOf(f);
@@ -361,20 +371,22 @@
   }
   // Each scroll view runs one movement at a time. A finger or a new command stops the old one.
   const moving = new Map();
-  function move(tag, step) {
+  const glided = tag => scrollEvent(find(tag), 'momentumScrollEnd');
+  function move(tag, step, done = glided) {
     const run = () => {
       if (moving.get(tag) !== run) return;
       const f = find(tag);
       if (!f) { moving.delete(tag); return; }
       if (!step(f)) return after(FRAME, run);
       moving.delete(tag);
-      scrollEvent(find(tag), 'momentumScrollEnd');
+      done(tag);
     };
     moving.set(tag, run);
     after(FRAME, run);
   }
+  petasos.move = move;
   function stopScrolls(f) {
-    for (const tag of touchedTags(f)) if (moving.delete(tag)) scrollEvent(find(tag), 'momentumScrollEnd');
+    for (const tag of touchedTags(f)) if (isScroll(find(tag)) && moving.delete(tag)) glided(tag);
   }
   const touchedTags = f => { const tags = []; for (; f; f = parentView(f)) tags.push(tagOf(f)); return tags; };
   function animateScroll(tag, to, ms = 300) {
@@ -398,14 +410,15 @@
     if (!target) return;
     const dx = to.x - from.x, dy = to.y - from.y, axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', delta = axis === 'x' ? dx : dy;
     const targetTag = tagOf(target);
-    let scroller = target;
+    let scroller = target, pan = null;
     for (; scroller; scroller = parentView(scroller)) {
+      if (pans[scroller.type]?.accepts(scroller, axis, delta)) { pan = pans[scroller.type]; break; }
       if (!isScroll(scroller) || propsOf(scroller).scrollEnabled === false) continue;
       const s = scrollInfo(scroller);
       if (s && (axis === 'x' ? s.maxX : s.maxY) > 0) break;
     }
     const SLOP = 10; // a scroll view takes over after about 10 points
-    const tag = scroller && tagOf(scroller), start = scroller && scrollInfo(scroller), t0 = now;
+    const tag = scroller && tagOf(scroller), start = scroller && !pan && scrollInfo(scroller), t0 = now;
     let dragging = false;
     touch(target, 'touchStart', from, true);
     stopScrolls(find(targetTag));
@@ -416,15 +429,16 @@
       if (s && !dragging && Math.abs(delta * k) > SLOP) {
         dragging = true;
         if (live) touch(live, 'touchCancel', point, false);
-        scrollEvent(find(tag), 'scrollBeginDrag');
+        if (pan) { if (find(tag)) pan.begin(find(tag)); } else scrollEvent(find(tag), 'scrollBeginDrag');
         s = find(tag);
       }
-      if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
+      if (dragging && s && pan) { pan.move(s, (delta * k) / pan.size(s, axis)); flush(); } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
       else if (!dragging && live) touch(live, 'touchMove', point, true);
     }
     const live = find(targetTag), s = tag != null && find(tag);
     if (!dragging) { if (live) touch(live, 'touchEnd', to, false); return; }
     if (!s) return;
+    if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return; }
     // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond.
     const rate = 0.998, speed = momentum ? -delta / ms : 0, info = scrollInfo(s), pos = info[axis], max = axis === 'x' ? info.maxX : info.maxY;
     const end = clamp(snap(s, axis, start[axis], pos + speed / (1 - rate)), max), velocity = {x: 0, y: 0, [axis]: speed};
@@ -443,6 +457,7 @@
 
   function onCommand(f, name, args) {
     if (!f) return;
+    if (viewCommands[f.type]) return viewCommands[f.type](f, name, args);
     if (isInput(f)) {
       if (name === 'focus') focus(f);
       else if (name === 'blur') blur(f);
@@ -496,7 +511,7 @@
       // A release build ends the app on a fatal error.
       ErrorUtils.setGlobalHandler((error, fatal) => { if (fatal) crash ??= error; previous?.(error, fatal); });
       for (const font of config.fonts) host.registerFont(font);
-      initialUrl = url;
+      initialUrl = petasos.linkingUrl = url;
       if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
       const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);
       if (!keys.includes(key)) fail('APP_CRASHED', key ? `no app is registered as "${key}"` : 'the bundle failed before it registered an app, see the log');
@@ -535,12 +550,15 @@
     type({text, replace}) { if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
     press({key}) { press(key); advance(FRAME); },
     dismissKeyboard() { blur(); advance(FRAME); },
-    openLink({url}) { emit('url', {url}); flush(); advance(FRAME); },
+    openLink({url}) { petasos.linkingUrl = url; emit('url', {url}); flush(); advance(FRAME); },
     back() { if (ios) fail('UNSUPPORTED', 'iOS has no back button'); emit('hardwareBackPress'); flush(); advance(FRAME); },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
     report() { return {turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
-    screenshot(path) { host.takeScreenshot(surface).saveToFile(path); },
+    screenshot(path) {
+      globalThis.__petasosHidden = [...byTag.values()].flatMap(f => [...covers[f.type]?.(f) ?? []]);
+      host.takeScreenshot(surface).saveToFile(path);
+    },
   };
   globalThis.$$petasos = (name, arg) => {
     const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now, inFlight: petasos.inFlight ?? 0}));

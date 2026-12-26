@@ -158,10 +158,18 @@ index b8a8e50..3a22d90 100644
    StubViewTree getViewTree(SurfaceId surfaceId);
    void initViewTree(SurfaceId surfaceId, const StubViewTree &viewTree)
 diff --git a/private/react-native-fantom/tester/src/NativeFantom.cpp b/private/react-native-fantom/tester/src/NativeFantom.cpp
-index 46c1b22..49eddca 100644
+index 46c1b22..5440beb 100644
 --- a/private/react-native-fantom/tester/src/NativeFantom.cpp
 +++ b/private/react-native-fantom/tester/src/NativeFantom.cpp
-@@ -49,6 +49,11 @@ SurfaceId NativeFantom::startSurface(
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "NativeFantom.h"
++#include <folly/ScopeGuard.h>
+ 
+ #include <hermes/hermes.h>
+ #include <jsi/JSIDynamic.h>
+@@ -49,6 +50,11 @@ SurfaceId NativeFantom::startSurface(
      double fontScale,
      double viewportOffsetX,
      double viewportOffsetY) {
@@ -173,7 +181,35 @@ index 46c1b22..49eddca 100644
    SurfaceId surfaceId = nextSurfaceId_;
    nextSurfaceId_ += 10;
    appDelegate_.startSurface(
-@@ -192,4 +197,8 @@ jsi::Object NativeFantom::getFabricUpdateProps(
+@@ -141,8 +147,24 @@ jsi::Object NativeFantom::takeScreenshot(
+     jsi::Runtime& runtime,
+     SurfaceId surfaceId) {
+   try {
+-    auto screenshot = ImageRenderer{}.capture(
+-        appDelegate_.mountingManager_->getViewTree(surfaceId), assetPaths_);
++    // petasos: leaves out the views that the driver lists as covered, such as the other tabs' screens.
++    auto tree = appDelegate_.mountingManager_->getViewTree(surfaceId);
++    std::vector<std::pair<StubView*, DisplayType>> hidden;
++    auto tags = runtime.global().getProperty(runtime, "__petasosHidden");
++    if (tags.isObject()) {
++      auto list = tags.asObject(runtime).asArray(runtime);
++      for (size_t i = 0; i < list.size(runtime); i++) {
++        auto tag = static_cast<Tag>(list.getValueAtIndex(runtime, i).asNumber());
++        if (!tree.hasTag(tag)) continue;
++        auto& view = const_cast<StubView&>(tree.getStubView(tag));
++        hidden.emplace_back(&view, view.layoutMetrics.displayType);
++        view.layoutMetrics.displayType = DisplayType::None;
++      }
++    }
++    auto restore = folly::makeGuard([&] {
++      for (auto& [view, type] : hidden) view->layoutMetrics.displayType = type;
++    });
++    auto screenshot = ImageRenderer{}.capture(tree, assetPaths_);
+     auto object = jsi::Object::createFromHostObject(runtime, screenshot);
+     object.setExternalMemoryPressure(runtime, screenshot->getMemorySize());
+     return object;
+@@ -191,6 +213,10 @@ jsi::Object NativeFantom::getFabricUpdateProps(
+     const std::shared_ptr<const ShadowNode>& shadowNode) {
    auto props = appDelegate_.mountingManager_->getViewFabricUpdateProps(
        shadowNode->getTag());
 +#ifdef PETASOS_REANIMATED
@@ -182,6 +218,7 @@ index 46c1b22..49eddca 100644
 +#endif
    return facebook::jsi::valueFromDynamic(runtime, props).asObject(runtime);
  }
+ 
 diff --git a/private/react-native-fantom/tester/src/render/TextLayout.cpp b/private/react-native-fantom/tester/src/render/TextLayout.cpp
 index 89e3c13..6803894 100644
 --- a/private/react-native-fantom/tester/src/render/TextLayout.cpp
