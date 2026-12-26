@@ -10,6 +10,10 @@
   const fonts = new Set();
   // ponytail: loaded fonts are accepted and not used to measure text.
   module('ExpoFontLoader', {getLoadedFonts: () => [...fonts], loadAsync: async name => void fonts.add(name)});
+  // Not secure randomness. Nothing here protects real data.
+  const fill = array => { const view = new Uint8Array(array.buffer, array.byteOffset, array.byteLength); for (let i = 0; i < view.length; i++) view[i] = Math.random() * 256; return array; };
+  const uuid = () => { const h = [...fill(new Uint8Array(16))].map((b, i) => (i === 6 ? (b & 15) | 64 : i === 8 ? (b & 63) | 128 : b).toString(16).padStart(2, '0')).join(''); return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-'); };
+  module('ExpoCrypto', {randomUUID: uuid, getRandomValues: fill, getRandomBytes: n => fill(new Uint8Array(n)), getRandomBytesAsync: async n => fill(new Uint8Array(n))});
   module('ExpoAsset', {downloadAsync: async url => url});
   module('ExpoHaptics', {impactAsync: later(), notificationAsync: later(), selectionAsync: later(), performHapticsAsync: later()});
   module('ExpoStatusBar', {getVerticalBarEdge: () => null, setVerticalBarBehavior() {}});
@@ -26,6 +30,38 @@
   module('ExpoTrackingTransparency', {getAdvertisingId: () => null, getPermissionsAsync: later(permission), requestPermissionsAsync: later(refused)});
   module('ExponentImagePicker', {getCameraPermissionsAsync: later(permission), getMediaLibraryPermissionsAsync: later(permission), requestCameraPermissionsAsync: later(refused), requestMediaLibraryPermissionsAsync: later(refused), getPendingResultAsync: later([])});
   module('ExpoImage', {prefetch: later(true), clearDiskCache: later(true), clearMemoryCache: later(true), configureCache() {}, getCachePathAsync: later(null)});
+
+  // Media never loads, as without a network, so nothing plays.
+  const {SharedObject} = globalThis.expo;
+  class Player extends SharedObject {
+    constructor(source) { super(); Object.assign(this, {source, playing: false, muted: false, loop: false, volume: 1, playbackRate: 1, currentTime: 0, duration: 0}); }
+    play() {} pause() {} remove() {} seekBy() {} replay() {} setPlaybackRate(rate) { this.playbackRate = rate; }
+    replace(source) { this.source = source; }
+    async replaceAsync(source) { this.replace(source); }
+    async seekTo() {}
+  }
+  let players = 0;
+  class AudioPlayer extends Player {
+    constructor(source) { super(source); Object.assign(this, {id: String(++players), paused: true, isLoaded: false, isBuffering: false, isAudioSamplingSupported: false, shouldCorrectPitch: false}); }
+    get currentStatus() {
+      const {id, currentTime, duration, playing, muted, loop, isBuffering, isLoaded, playbackRate, shouldCorrectPitch} = this;
+      return {id, currentTime, duration, playing, mute: muted, loop, isBuffering, isLoaded, playbackRate, shouldCorrectPitch, playbackState: 'idle', timeControlStatus: 'paused', reasonForWaitingToPlay: '', didJustFinish: false};
+    }
+    setAudioSamplingEnabled() {} setActiveForLockScreen() {} updateLockScreenMetadata() {} clearLockScreenControls() {}
+  }
+  const unusable = name => { const c = class extends SharedObject { constructor() { super(); throw new Error('petasos has no ' + name); } }; return c; };
+  module('ExpoAudio', {AudioPlayer, AudioRecorder: unusable('AudioRecorder'), AudioPlaylist: unusable('AudioPlaylist'), AudioStream: unusable('AudioStream'), setAudioModeAsync: later(), setIsAudioActiveAsync: later(),
+    getRecordingPermissionsAsync: later(permission), requestRecordingPermissionsAsync: later(refused), preload() {}, preloadAsync: later()});
+  class VideoPlayer extends Player {
+    constructor(source) { super(source); Object.assign(this, {status: 'loading', isLive: false, bufferedPosition: -1, currentLiveTimestamp: null, currentOffsetFromLive: null, timeUpdateEventInterval: 0, preservesPitch: true, keepScreenOnWhilePlaying: true,
+      subtitleTrack: null, audioTrack: null, videoTrack: null, availableAudioTracks: [], availableSubtitleTracks: [], availableVideoTracks: [], maxResolution: null, isExternalPlaybackActive: false}); }
+  }
+  module('ExpoVideo', {VideoPlayer, VideoThumbnail: unusable('VideoThumbnail'), isPictureInPictureSupported: () => false});
+  module('ExpoWebBrowser', {coolDownAsync: later({}), warmUpAsync: later({}), mayInitWithUrlAsync: later({}), getCustomTabsSupportingBrowsersAsync: later({browserPackages: [], servicePackages: []})});
+  module('ExponentFileSystem', {documentDirectory: 'file:///petasos/documents/', cacheDirectory: 'file:///petasos/cache/', bundleDirectory: null});
+  class ObservableState extends SharedObject { constructor(value) { super(); this.value = value; } }
+  class WorkletCallback extends SharedObject {}
+  module('ExpoUI', {ObservableState, WorkletCallback});
 
   // expo-notifications
   let badge = 0, response = null;

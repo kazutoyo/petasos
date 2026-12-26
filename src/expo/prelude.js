@@ -48,8 +48,11 @@
     throw new Error('Unimplemented Expo function ' + id);
   }
 
+  const targets = Object.create(null);
+  // Registering a name again adds to it, so an app can change single entries.
   function register(name, entries) {
-    const target = Object.assign(new NativeModule(), entries);
+    if (targets[name]) return void Object.assign(targets[name], entries);
+    const target = (targets[name] = Object.assign(new NativeModule(), entries));
     Object.defineProperty(target, '__expo_module_name__', {value: name});
     modules[name] = new Proxy(target, {
       get(obj, key) {
@@ -102,5 +105,4 @@
     }
   });
   if (globalThis.__petasosConfig.platform === 'ios') register('ExpoGlassEffect', {isLiquidGlassAvailable: true, isGlassEffectAPIAvailable: true});
-  register('ExpoCrypto', {});
 })();

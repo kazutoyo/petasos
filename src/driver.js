@@ -52,9 +52,10 @@
         if (!mounted) exiting.delete(view);
         else node.states.hidden = opacity === 0;
       }
+      const answered = nativeViews();
       const logs = surface == null ? [] : host.takeMountingManagerLogs(surface);
       const commands = logs.map(l => /^Command \{.*? tag: (\d+), .*?name: "(\w+)(?:, args: (.*))?"\}$/s.exec(l)).filter(Boolean);
-      if (!pending && !commands.length) return;
+      if (!pending && !answered && !commands.length) return;
       for (const [, tag, name, args] of commands) onCommand(find(tag), name, args ? JSON.parse(args) : []);
     }
   }
@@ -70,6 +71,7 @@
   modules.NativePerformanceCxx = new Proxy({}, {get: (_, name) => (name === 'now' ? () => perfStart + now : performance[name])});
   modules.DeviceInfo = {...emitterMethods, getConstants: () => ({Dimensions: {window: metrics(), screen: metrics()}, isEdgeToEdge: !ios})};
   if (ios) {
+    modules.NativeAnimatedTurboModule = nativeModules.NativeAnimatedModule; // the name on iOS
     const {reactNativeVersion} = nativeModules.PlatformConstants.getConstants();
     modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: '27.2', systemName: 'iOS', interfaceIdiom: 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
     modules.KeyboardObserver = emitterMethods;
@@ -78,14 +80,13 @@
     modules.IntentAndroid = linking;
   }
   // TurboModuleRegistry asks this function first, and `NativeModules.X` reads the proxy.
-  // ponytail: libraries that read `NativeModules.X` directly only see the host's modules.
   const missing = new Set();
-  // For analytics and ads SDKs that only send. Every function does nothing, and the report lists the ones the app called.
+  // For analytics and ads SDKs that only send. Every function does nothing and returns a promise, and the report lists the ones the app called.
   petasos.ignored = new Set();
   petasos.ignore = (name, entries = {}) => {
     modules[name] = new Proxy({getConstants: () => ({}), ...entries}, {get(target, key) {
       if (key in target || typeof key !== 'string' || key === 'then') return target[key];
-      return () => void petasos.ignored.add(`${name}.${key}`);
+      return () => { petasos.ignored.add(`${name}.${key}`); return Promise.resolve(null); };
     }});
   };
   globalThis.__turboModuleProxy = name => modules[name] ?? nativeModules[name] ?? (missing.add(name), null);
@@ -98,7 +99,7 @@
     renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {}, inject() { return this.renderers.size; },
     onCommitFiberRoot(_, root) {
       const tag = root.containerInfo?.containerTag ?? root.containerInfo;
-      if (tag === surface) { fiberRoot = root; byTag = null; }
+      if (tag === surface) { fiberRoot = root; byTag = null; committed = true; }
     },
     onCommitFiberUnmount(_, f) {
       if (!globalThis.__petasosUI || f.tag !== HOST || !f.stateNode) return;
@@ -124,6 +125,18 @@
   const propsOf = f => f.stateNode.canonical.currentProps;
   let byTag = null; // built once per commit
   const find = tag => { byTag ??= new Map([...views()].map(f => [tagOf(f), f])); return byTag.get(Number(tag)) ?? null; };
+  // What the native half of a library does when React changes its views. petasos.views maps a component name to a function
+  // that gets the view after each commit, and says with petasos.covers which of its children a user cannot see.
+  const behaviors = (petasos.views = Object.create(null)), covers = (petasos.covers = Object.create(null));
+  let committed = false;
+  function nativeViews() {
+    if (!committed) return false;
+    committed = false;
+    find(0);
+    let answered = false;
+    for (const f of byTag.values()) if (behaviors[f.type]?.(f)) answered = true;
+    return answered;
+  }
   const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
   const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
   function rectOf(f, updates) {
@@ -171,8 +184,10 @@
   // Views without meaning for a user or a test are left out, and their children move up. An accessible view
   // speaks for the plain text inside it, as VoiceOver and TalkBack treat it.
   function describe(fiber, clip, insideAccessible, out) {
+    const covered = covers[fiber?.type]?.(fiber);
     for (const f of children(fiber)) {
       const p = propsOf(f), style = styleOf(p);
+      if (covered?.has(tagOf(f))) continue;
       if (style.display === 'none' || p.accessibilityElementsHidden || p.importantForAccessibility === 'no-hide-descendants' || p['aria-hidden']) continue;
       const updates = host.getFabricUpdateProps(f.stateNode.node);
       const rect = rectOf(f, updates), seen = intersect(rect, clip);
@@ -211,6 +226,8 @@
     flush();
     return find(tag);
   }
+  petasos.view = {find: tag => find(tag), children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
+  petasos.frame = FRAME;
   function hit(point) {
     let found = null;
     for (const top of [...children(fiberRoot?.current)].reverse()) {
@@ -519,7 +536,7 @@
     back() { if (ios) fail('UNSUPPORTED', 'iOS has no back button'); emit('hardwareBackPress'); flush(); advance(FRAME); },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {turboModules: [...missing], expo: petasos.expo}; },
+    report() { return {turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
     screenshot(path) { host.takeScreenshot(surface).saveToFile(path); },
   };
   globalThis.$$petasos = (name, arg) => {

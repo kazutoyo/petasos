@@ -70,6 +70,11 @@ const steps = {
     throw new Error(`not found by scrolling: ${id}`);
   },
 };
+function print(n, indent = '') {
+  const {x, y, width, height} = n.rect, label = n.text ?? n.name;
+  console.log(`${indent}${n.role} ${[x, y, width, height].map(Math.round)}${n.testId ? ' #' + n.testId : ''}${label ? ' ' + JSON.stringify(label.slice(0, 80)) : ''}${n.states.hidden ? ' hidden' : ''}`);
+  for (const child of n.children) print(child, indent + '  ');
+}
 let failed = 0, first, shot = 0;
 if (shots) mkdirSync(shots, {recursive: true});
 for (const [name, arg] of flow) {
@@ -79,6 +84,7 @@ for (const [name, arg] of flow) {
   try {
     const value = await (steps[name] ? steps[name](arg) : call(name, arg));
     if (name === 'report') console.log(JSON.stringify(value));
+    if (name === 'observe') print(value.root);
   } catch (e) { error = e; failed++; }
   first ??= performance.now() - t0;
   if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name} ${JSON.stringify(arg) ?? ''}${error ? '\n' + error.message : ''}`);

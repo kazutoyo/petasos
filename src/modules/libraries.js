@@ -16,4 +16,15 @@
     getConstants: () => ({keyboardBorderRadius: 0}), dismiss: () => globalThis.__petasos.dismissKeyboard()};
   modules.StatusBarManagerCompat = nothing(['setColor', 'setTranslucent', 'setHidden', 'setStyle']);
   if (globalThis.__petasosConfig.platform === 'android') modules.RNEdgeToEdge = nothing(['onColorSchemeChange', 'setStatusBarStyle', 'setNavigationBarStyle', 'setStatusBarHidden', 'setNavigationBarHidden', 'setNavigationBarContrastEnforced']);
+
+  // react-native-device-info reads most values as constants and the rest through a method and its ...Sync twin.
+  const ios = globalThis.__petasosConfig.platform === 'ios', info = {getUniqueId: 'petasos', getInstanceId: 'petasos', getAndroidId: 'petasos', getSerialNumber: 'unknown', getDeviceName: ios ? 'iPhone' : 'Pixel 9', getManufacturer: ios ? 'Apple' : 'Google',
+    getUserAgent: 'petasos', getFontScale: 1, isEmulator: false, getCarrier: 'unknown', getIpAddress: '0.0.0.0', getMacAddress: '02:00:00:00:00:00', getTotalMemory: 8e9, getUsedMemory: 2e8, getTotalDiskCapacity: 128e9, getFreeDiskStorage: 64e9,
+    getBatteryLevel: 1, isBatteryCharging: false, isPinOrFingerprintSet: true, isLandscape: false, isAirplaneMode: false, getInstallerPackageName: '', getInstallReferrer: '', getApiLevel: 35, getBuildId: 'petasos', getFirstInstallTime: Date.now(),
+    getLastUpdateTime: Date.now(), getPowerState: {batteryLevel: 1, batteryState: 'full', lowPowerMode: false}, isHeadphonesConnected: false, isLocationEnabled: false, getSupportedAbis: ['arm64-v8a']};
+  modules.RNDeviceInfo = {...emitter, getConstants: () => ({deviceId: ios ? 'iPhone18,3' : 'tokay', bundleId: 'test.petasos', appName: 'petasos', appVersion: '1.0.0', buildNumber: '1', brand: ios ? 'Apple' : 'google', model: ios ? 'iPhone 17' : 'Pixel 9',
+    systemName: ios ? 'iOS' : 'Android', systemVersion: ios ? '27.2' : '15', isTablet: false, isLowRamDevice: false, isDisplayZoomed: false, deviceType: 'Handset'})};
+  Object.assign(modules.RNDeviceInfo, modules.RNDeviceInfo.getConstants());
+  // A callback, because Hermes gives closures in a for loop one shared variable.
+  Object.entries(info).forEach(([name, value]) => Object.assign(modules.RNDeviceInfo, {[name]: async () => value, [name + 'Sync']: () => value}));
 })();
