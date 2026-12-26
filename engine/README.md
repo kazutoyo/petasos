@@ -1,7 +1,7 @@
 # petasos for e2e
 
-Use Node 22.23 or later. Install petasos from GitHub, because it is not on npm yet,
-and let it download the compiled host for your computer.
+Use Node 22.23 or later. Install petasos from GitHub, because it is not on npm yet
+(npm needs `git` for this), and let it download the compiled host for your computer.
 
 ```sh
 npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos

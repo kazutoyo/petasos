@@ -48,7 +48,7 @@ async function build(project, platform, {optimize, bundled} = {}) {
   if (!bundled) {
     rmSync(js, {force: true}); // so that a bundle.sh that writes somewhere else is noticed
     const metro = await child('bash', [join(project, 'bundle.sh'), platform, js, assets], {quiet: true, cwd: app});
-    if (metro.code || !existsSync(js)) throw new Error(`The app could not be bundled for ${platform} with ${relative(app, join(project, 'bundle.sh'))}:\n${metro.out.trim().split('\n').slice(-40).join('\n')}`);
+    if (metro.code || !existsSync(js)) throw new Error(`The app could not be bundled for ${platform} with ${relative(app, join(project, 'bundle.sh'))}:\n${metro.out.trim().split('\n').filter(l => !/^ +at /.test(l)).slice(-40).join('\n')}`);
     times.push(`bundled in ${seconds(start)}`);
   } else if (!existsSync(js)) throw new Error(`There is no bundle for ${platform} yet. Run petasos without --no-build.`);
   start = performance.now();

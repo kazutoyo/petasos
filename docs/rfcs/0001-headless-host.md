@@ -139,6 +139,8 @@ Where the time goes from a change in the app to a result, on the same machine:
 
 `test/clean.sh` follows the README on a plain Ubuntu 24.04 with 1 CPU and 2 GB of memory, limited by Docker on the same machine. For that app `npm install` took 11 s, `init` with the download of the host 11 s, of which Metro's first run was 8.2 s, and `run` without a network 1 to 2 s. At most 0.8 GB of memory was used.
 
+The podcast app in the same container, with 4 GB: Metro's first run 33.6 s, later ones 2.2 s, and packing 1.3 s. `run` without a network took 5 to 6 s for 8 tests when the app had not changed. A changed screen failed its test 10 s after the command, 5 s of which e2e waited for the element.
+
 ## Known differences from a device
 
 Drawing
