@@ -4,6 +4,7 @@
 #include <CallInvokerDispatcher.hpp>
 #include <HybridObjectRegistry.hpp>
 #include <InstallNitro.hpp>
+#include <NitroLogger.hpp>
 #include <ThreadUtils.hpp>
 #ifdef PETASOS_MMKV
 #include <HybridMMKVFactory.hpp>
@@ -19,6 +20,8 @@ namespace fs = std::filesystem;
 
 // Fantom runs JS and UI ticks on the main thread. It never pumps GCD.
 static std::shared_ptr<Dispatcher> mainDispatcher;
+
+void Logger::nativeLog(LogLevel, const char*, const std::string&) {} // only debug builds log
 
 bool ThreadUtils::isUIThread() { return pthread_main_np() != 0; }
 

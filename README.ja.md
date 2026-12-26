@@ -19,7 +19,7 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 
 ## 現在の状態
 
-初期の実験段階です。macOS 上で、iOS と Android のアプリを対象にしています。
+初期の実験段階です。macOS では iOS と Android のアプリ、Linux では Android のアプリを対象にしています。
 
 - このリポジトリのサンプルアプリと、Expo Router、Reanimated、Gesture Handler、Nitro Modules を使った大きな製品アプリ 1 つの E2E テスト 5 本が動きます。
 - ほかのアプリでは、手を加える必要があるかもしれません。Kotlin、Swift、Objective-C で書かれたネイティブモジュールには、JavaScript で書いた代わりの実装が要ります。よく使われる Expo とコミュニティのモジュールの分は用意してあり、自分で足すこともできます。
@@ -33,6 +33,13 @@ macOS、Android SDK（platform 37、NDK 28.2、CMake 3.30.5）、Node 22.23 以�
 scripts/setup.sh                  # 固定した版の React Native を .rn/ に取得し、ホストをビルドする
 scripts/test.sh                   # example/App.js に example/flow.mjs を流す
 scripts/test.sh --shots=/tmp/out  # 手順ごとの画面を PNG でも保存する
+```
+
+Linux では Docker を使います。イメージは 4.2 GB で、作るのに約 7 分かかります。ほかに用意するものはありません。設定は Android にしてください。iOS の設定には、macOS にしか付いてこないフォントが必要です。
+
+```bash
+docker build -t petasos .
+docker run --rm petasos scripts/test.sh android
 ```
 
 テストは E2E フレームワーク [e2e](https://github.com/e2e-inc/e2e) で書きます。同じファイルをシミュレータや実機でも動かせます。

@@ -36,7 +36,7 @@ No pull requests go to React Native for now, because this project is still an ex
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
 - While iOS shows a sheet, tests cannot find anything behind it, on a simulator and here. The driver starts its search for elements and touches at the sheet (`petasos.presented`), and the host paints the sheet above views next to the stack.
-- Hermes is built with `Intl`, as in the builds for devices. It uses `en-US` unless the environment sets `_HERMES_TEST_LOCALE`. The time zone is that of the Mac.
+- Hermes is built with `Intl`, as in the builds for devices. It uses `en-US` unless the environment sets `_HERMES_TEST_LOCALE`. The time zone is that of the computer, which is UTC in most containers. Set `TZ` to change it.
 - `native/Drawing.inc` paints what stand-ins put on a view (`petasos.draws`): paths, gradients, images, text and blurred backgrounds.
 - `scripts/build-native.sh <app directory>` adds Nitro Modules and MMKV to the host. It compiles the C++ sources installed in that app, so the native code matches the app's JavaScript, plus Tencent's MMKV core pinned by commit. `native/Host.cpp` holds the small platform part. The step is optional.
 - When the app has Worklets and Reanimated installed, the same build links their shared C++ and generates the Fabric props for Reanimated. The UI Hermes runtime drains its queue on the host thread. Each virtual frame takes one batch of animation callbacks. Fabric sends events to Reanimated and mounts its updates, including exiting views after React removes their fibers.
@@ -50,6 +50,17 @@ These tools check the host:
 - The `report` step of `src/run.mjs` lists the native modules an app asked for and did not get.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
+
+### Linux
+
+`Dockerfile` builds the host on Ubuntu, for x86-64 and arm64 in principle. Only arm64 has been tried. For an app with native C++ packages, start from that image, copy the app in, and run `scripts/build-native.sh <app directory>`.
+
+- Everything is compiled with libc++, the C++ library of Android and iOS. Packages such as Reanimated do not compile with the usual one of Linux.
+- iOS settings run too, with Android's fonts in place of San Francisco. Only 171 of 248 recorded texts then have the right width.
+- Skia decodes images, with the system's libjpeg-turbo and libwebp. macOS decodes them itself.
+- Hermes only has stand-ins for `Intl.NumberFormat` and `formatToParts` on Linux. `native/NumberFormatICU.inc` replaces them and follows what Hermes does on Android. It was written from that code, not compared with a device.
+- `native/Linux.h` supplies the few names that native packages only find on Android or a Mac.
+- The build needs no Android SDK. Google has none for Linux on arm64, so the image has placeholders where Gradle looks for it.
 
 ### Finding differences automatically
 
@@ -78,6 +89,10 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 | 25-step sample flow (5 runs each) | iOS settings median 1.24 s, Android settings median 1.61 s |
 | Time to first screen (same runs) | about 20 ms |
 | Five e2e tests of a production app, network answered by the test (1 run each) | 3.6 s with iOS settings, 4.1 s with Android settings |
+| Linux: Ubuntu 24.04 on arm64, in Docker on the same machine, Android settings | All checks pass. 26 screenshots, 25 of the sample app and one of the podcast app, have the same pixels as on macOS. The trees of the podcast tests are the same after all 42 steps |
+| Podcast tests on Linux and macOS without network images, Android settings (5 runs each) | 1.8 s on Linux, 2.0 s on macOS, 0 failures. With the images Linux took 3.0 to 3.1 s, because the container downloads them more slowly |
+| Five e2e tests of the production app on Linux (3 runs) | 4.0 s with Android settings, 0 failures |
+| Building the Docker image from nothing | 6.7 minutes, 4.2 GB |
 | Text sizes and line breaks compared with an iPhone and a Pixel | 248 of 248 cases match on both, after tuning against the same recordings |
 | 100 runs, 8 in parallel (before the driver was optimized) | 11.3 s, 0 failures |
 | Official examples rendered | 608 of 627 without an error. Their behavior was not checked |
@@ -93,7 +108,7 @@ The production app has not been compared with a device yet.
 
 Drawing
 
-- Images are drawn with macOS's decoder, so a format that only Android supports stays empty. Animated images show their first frame. In SVG, fills with gradients and patterns, clip paths, masks, text and filters are missing.
+- Images are drawn with macOS's decoder, or on Linux with one for PNG, JPEG and WebP only. Other formats, such as GIF on Linux, stay empty. Animated images show their first frame. In SVG, fills with gradients and patterns, clip paths, masks, text and filters are missing.
 - Tab bars, sheets, blur and Liquid Glass are approximations. The positions of the iOS tab bar and sheet were compared with an iPhone 17 simulator. The Android ones come from the libraries' sources and Material's sizes, and were not compared with a device.
 - Alerts, action sheets, permission dialogs, menus, the status bar and the keyboard are not drawn. Permission requests are always refused.
 - Screens and sheets appear without sliding in, although their events take as long as on a device.
@@ -113,6 +128,7 @@ Input and views
 
 System
 
+- On macOS, `Intl` formats numbers as on iOS even with Android settings. For example `notation: 'compact'` gives `1,234` and not `1.2K`, and halves are rounded to even digits.
 - WebSocket, uploads from a file URI, cookies and the HTTP cache are missing.
 - Background threads run in real time while the clock is virtual. A step can use up its virtual timeout before slow background work finishes.
 - MMKV uses its POSIX backend, without file locking or migration of old data.

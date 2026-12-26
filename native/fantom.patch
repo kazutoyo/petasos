@@ -14,21 +14,23 @@ index 53c2e40..f338b2c 100644
    if (!args.empty()) {
      stream << ", args: " << folly::toJson(args);
 diff --git a/private/react-native-fantom/tester/CMakeLists.txt b/private/react-native-fantom/tester/CMakeLists.txt
-index 166147b..23e4ecf 100644
+index 166147b..e6256ac 100644
 --- a/private/react-native-fantom/tester/CMakeLists.txt
 +++ b/private/react-native-fantom/tester/CMakeLists.txt
-@@ -266,3 +266,9 @@ target_compile_options(fantom_tester
+@@ -266,3 +266,11 @@ target_compile_options(fantom_tester
      -std=c++20)
  
  add_subdirectory(react-common-tests)
 +
-+target_link_libraries(fantom_tester PRIVATE "-framework CoreFoundation" "-framework CoreGraphics" "-framework ImageIO" objc)
++if(APPLE)
++  target_link_libraries(fantom_tester PRIVATE "-framework CoreFoundation" "-framework CoreGraphics" "-framework ImageIO" objc)
++endif()
 +
 +if(PETASOS_NATIVE)
 +  include("${PETASOS_NATIVE}/CMakeLists.txt")
 +endif()
 diff --git a/private/react-native-fantom/tester/src/TesterAppDelegate.cpp b/private/react-native-fantom/tester/src/TesterAppDelegate.cpp
-index 49acb0e..18dce3d 100644
+index 49acb0e..7e6169e 100644
 --- a/private/react-native-fantom/tester/src/TesterAppDelegate.cpp
 +++ b/private/react-native-fantom/tester/src/TesterAppDelegate.cpp
 @@ -39,6 +39,11 @@
@@ -43,16 +45,19 @@ index 49acb0e..18dce3d 100644
  namespace facebook::react {
  
  namespace {
-@@ -122,6 +127,8 @@ jsi::Array TesterAppDelegate::captureNativeErrors(
+@@ -122,6 +127,11 @@ jsi::Array TesterAppDelegate::captureNativeErrors(
  TesterAppDelegate::TesterAppDelegate(
      const ReactInstanceConfig& reactInstanceConfig) {
    LOG(INFO) << "Creating AppDelegate and Reacthost instances";
 +  // petasos: Hermes' Intl takes the locale of the Mac otherwise, and tests would depend on it.
 +  setenv("_HERMES_TEST_LOCALE", "en-US", 0);
++#ifndef __APPLE__
++  setenv("LC_ALL", getenv("_HERMES_TEST_LOCALE"), 1); // read by ICU
++#endif
  
    mountingManager_ =
        std::make_shared<TesterMountingManager>([this](SurfaceId surfaceId) {
-@@ -271,7 +278,14 @@ void TesterAppDelegate::runInteractiveLoop() {
+@@ -271,7 +281,14 @@ void TesterAppDelegate::runInteractiveLoop() {
    std::string countLine;
    int evalId = 0;
  
@@ -1269,10 +1274,26 @@ index 68f6387..17f2d82 100644
  // The encoded bytes can also be retained by a mount transaction recorder.
  class ImageRenderer {
 diff --git a/packages/react-native/ReactAndroid/hermes-engine/build.gradle.kts b/packages/react-native/ReactAndroid/hermes-engine/build.gradle.kts
-index 41a9bd1..3175a06 100644
+index 41a9bd1..41bea61 100644
 --- a/packages/react-native/ReactAndroid/hermes-engine/build.gradle.kts
 +++ b/packages/react-native/ReactAndroid/hermes-engine/build.gradle.kts
-@@ -174,6 +174,7 @@ fun configureBuildForHermesCommandLineArgs(
+@@ -141,6 +141,15 @@ val unzipHermes by
+         includeEmptyDirs = false
+       }
+       into(hermesDir)
++      // petasos: Hermes only has stand-ins for number formats and formatToParts on Linux.
++      val numbers = File(projectDir, "NumberFormatICU.inc")
++      inputs.file(numbers)
++      doLast {
++        val intl = File(hermesDir, "lib/Platform/Intl/PlatformIntlICU.cpp")
++        val stubs = intl.readText().split("std::vector<std::unordered_map<std::u16string, std::u16string>>\nDateTimeFormat::formatToParts")
++        check(stubs.size == 2) { "Hermes changed its formats for ICU" }
++        intl.writeText(stubs[0].replace(" private:\n  UDateFormat *", " public:\n  UDateFormat *") + numbers.readText())
++      }
+     }
+ 
+ // NOTE: ideally, we would like CMake to be installed automatically by the `externalNativeBuild`
+@@ -174,6 +183,7 @@ fun configureBuildForHermesCommandLineArgs(
        hermesBuildDir.toString(),
        "-DJSI_DIR=" + jsiDir.invariantSeparatorsPath,
        "-DCMAKE_BUILD_TYPE=Release",
@@ -1280,3 +1301,31 @@ index 41a9bd1..3175a06 100644
    )
    if (enableDebugger) {
      cmakeCommandLine = cmakeCommandLine + "-DHERMES_ENABLE_DEBUGGER=True"
+diff --git a/private/react-native-fantom/tester/third-party/skia/CMakeLists.txt b/private/react-native-fantom/tester/third-party/skia/CMakeLists.txt
+index 1dbd1b7..4dc6220 100644
+--- a/private/react-native-fantom/tester/third-party/skia/CMakeLists.txt
++++ b/private/react-native-fantom/tester/third-party/skia/CMakeLists.txt
+@@ -40,6 +40,15 @@ set(SKIA_GN_ARGS
+   "skia_use_system_freetype2=false skia_use_system_libpng=false skia_use_system_zlib=false"
+   "cc=\"${CMAKE_C_COMPILER}\" cxx=\"${CMAKE_CXX_COMPILER}\""
+ )
++if(NOT APPLE)
++  # petasos: macOS decodes images itself.
++  string(REPLACE "_decode=false" "_decode=true" SKIA_GN_ARGS "${SKIA_GN_ARGS}")
++  list(APPEND SKIA_GN_ARGS "skia_use_system_libjpeg_turbo=true skia_use_system_libwebp=true")
++  set(SKIA_CODEC_LIBS ";jpeg;webp;webpdemux")
++endif()
++if(CMAKE_CXX_FLAGS MATCHES "-stdlib=libc[+][+]")
++  list(APPEND SKIA_GN_ARGS "extra_cflags_cc=[\"-stdlib=libc++\"]")
++endif()
+ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+   list(APPEND SKIA_GN_ARGS "is_clang=true")
+ else()
+@@ -61,6 +70,6 @@ set_target_properties(fantom_skia PROPERTIES
+   IMPORTED_LOCATION "${SKIA_BUILD_DIR}/libskia.a"
+   INTERFACE_INCLUDE_DIRECTORIES "${SKIA_SOURCE_DIR}"
+   INTERFACE_COMPILE_DEFINITIONS FANTOM_SKIA_FACTORY_PROVIDED
+-  INTERFACE_LINK_LIBRARIES "Threads::Threads;harfbuzz"
++  INTERFACE_LINK_LIBRARIES "Threads::Threads;harfbuzz${SKIA_CODEC_LIBS}"
+ )
+ add_dependencies(fantom_skia fantom_skia_build)

@@ -19,7 +19,7 @@ The name comes from the petasos, the winged hat of the Greek god Hermes.
 
 ## Status
 
-This is an early experiment, for iOS and Android apps on macOS.
+This is an early experiment, for iOS and Android apps on macOS, and for Android apps on Linux.
 
 - It runs the sample app in this repository, and five end-to-end tests of one large production app built with Expo Router, Reanimated, Gesture Handler and Nitro Modules.
 - Your app may still need work. Native modules written in Kotlin, Swift or Objective-C need a stand-in in JavaScript. petasos has them for common Expo and community modules, and you can add your own.
@@ -33,6 +33,13 @@ You need macOS, the Android SDK (platform 37, NDK 28.2, CMake 3.30.5), Node 22.2
 scripts/setup.sh                  # fetches a pinned React Native into .rn/ and builds the host
 scripts/test.sh                   # runs example/flow.mjs against example/App.js
 scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
+```
+
+On Linux, use Docker. The image takes 4.2 GB and about 7 minutes to build, and nothing else has to be installed. Use it with Android settings: iOS settings need fonts that only come with macOS.
+
+```bash
+docker build -t petasos .
+docker run --rm petasos scripts/test.sh android
 ```
 
 Tests are written with the [e2e](https://github.com/e2e-inc/e2e) framework. The same file can also run on a simulator or a phone.

@@ -1,19 +1,41 @@
-// Draws what the stand-ins put on a view, see petasos.draws in src/driver.js, and decodes images with macOS.
+// Draws what the stand-ins put on a view, see petasos.draws in src/driver.js, and decodes images,
+// with macOS or with Skia.
 // Included by ImageRenderer.cpp.
-#include <CoreGraphics/CoreGraphics.h>
-#include <ImageIO/ImageIO.h>
-#include <dlfcn.h>
 #include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkGradientShader.h>
 #include <include/effects/SkImageFilters.h>
 #include <include/utils/SkParsePath.h>
+#ifdef __APPLE__
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#else
+#include <include/codec/SkCodec.h>
+#endif
 
 namespace facebook::react {
 namespace {
 folly::dynamic drawing = nullptr; // view tag -> operations
 
+// The content of a file or of a data: URI.
+sk_sp<SkData> content(const std::string& path) {
+  auto bytes = sk_sp<SkData>();
+  if (path.starts_with("data:")) {
+    const auto encoded = std::string_view(path).substr(path.find(',') + 1);
+    size_t size = 0;
+    if (SkBase64::Decode(encoded.data(), encoded.size(), nullptr, &size) == SkBase64::kNoError) {
+      bytes = SkData::MakeUninitialized(size);
+      if (SkBase64::Decode(encoded.data(), encoded.size(), bytes->writable_data(), &size) != SkBase64::kNoError) bytes = nullptr;
+    }
+  } else {
+    bytes = SkData::MakeFromFileName((path.starts_with("file://") ? path.substr(7) : path).c_str());
+  }
+  return bytes;
+}
+
+#ifdef __APPLE__
 template <typename T>
 using Owned = std::unique_ptr<std::remove_pointer_t<T>, decltype(&CFRelease)>;
 template <typename T>
@@ -33,17 +55,7 @@ sk_sp<SkImage> toSkia(CGImageRef image) {
 }
 
 Owned<CGImageSourceRef> imageSource(const std::string& path) {
-  auto bytes = sk_sp<SkData>();
-  if (path.starts_with("data:")) {
-    const auto encoded = std::string_view(path).substr(path.find(',') + 1);
-    size_t size = 0;
-    if (SkBase64::Decode(encoded.data(), encoded.size(), nullptr, &size) == SkBase64::kNoError) {
-      bytes = SkData::MakeUninitialized(size);
-      if (SkBase64::Decode(encoded.data(), encoded.size(), bytes->writable_data(), &size) != SkBase64::kNoError) bytes = nullptr;
-    }
-  } else {
-    bytes = SkData::MakeFromFileName((path.starts_with("file://") ? path.substr(7) : path).c_str());
-  }
+  const auto bytes = content(path);
   if (!bytes) return owned<CGImageSourceRef>(nullptr);
   auto data = owned(CFDataCreate(nullptr, static_cast<const UInt8*>(bytes->data()), static_cast<CFIndex>(bytes->size())));
   return owned(CGImageSourceCreateWithData(data.get(), nullptr));
@@ -94,6 +106,36 @@ sk_sp<SkImage> symbol(const std::string& uri) {
   bitmap.setImmutable();
   return SkImage::MakeFromBitmap(bitmap);
 }
+#else
+// The first frame, turned as its EXIF data says.
+sk_sp<SkImage> decode(const std::string& path) {
+  const auto codec = SkCodec::MakeFromData(content(path));
+  if (!codec) return nullptr;
+  SkBitmap bitmap;
+  if (!bitmap.tryAllocPixels(codec->getInfo().makeColorType(kBGRA_8888_SkColorType).makeAlphaType(kPremul_SkAlphaType).makeColorSpace(SkColorSpace::MakeSRGB()))) throw std::bad_alloc();
+  bitmap.eraseColor(SK_ColorTRANSPARENT);
+  const auto result = codec->getPixels(bitmap.pixmap());
+  if (result != SkCodec::kSuccess && result != SkCodec::kIncompleteInput) return nullptr;
+  // The same limit as on macOS.
+  const auto origin = codec->getOrigin();
+  const bool turned = SkEncodedOriginSwapsWidthHeight(origin);
+  const int width = turned ? bitmap.height() : bitmap.width(), height = turned ? bitmap.width() : bitmap.height();
+  const float scale = std::min(1.0F, 2000.0F / static_cast<float>(std::max(width, height)));
+  SkBitmap upright;
+  upright.allocPixels(SkImageInfo::Make(std::max(1, static_cast<int>(std::lround(width * scale))), std::max(1, static_cast<int>(std::lround(height * scale))), kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+  upright.eraseColor(SK_ColorTRANSPARENT);
+  SkCanvas canvas(upright);
+  canvas.scale(static_cast<float>(upright.width()) / static_cast<float>(width), static_cast<float>(upright.height()) / static_cast<float>(height));
+  canvas.concat(SkEncodedOriginToMatrix(origin, width, height));
+  bitmap.setImmutable();
+  canvas.drawImage(SkImage::MakeFromBitmap(bitmap), 0, 0, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
+  upright.setImmutable();
+  return SkImage::MakeFromBitmap(upright);
+}
+
+// SF Symbols only exist on macOS.
+sk_sp<SkImage> symbol(const std::string& /*uri*/) { return nullptr; }
+#endif
 
 // Decoding is slow and a video draws the same image many times.
 sk_sp<SkImage> cached(const std::string& uri, const AssetPathMap& assets, float blur = 0) {
@@ -247,6 +289,7 @@ void paintDrawing(SkCanvas& canvas, Tag tag, const SkRRect& bounds, const AssetP
 
 void setDrawing(folly::dynamic operations) { drawing = std::move(operations); }
 
+#ifdef __APPLE__
 std::pair<int, int> imageSize(const std::string& path) {
   const auto source = imageSource(path);
   const auto properties = owned(source ? CGImageSourceCopyPropertiesAtIndex(source.get(), 0, nullptr) : nullptr);
@@ -260,4 +303,12 @@ std::pair<int, int> imageSize(const std::string& path) {
   const int width = read(kCGImagePropertyPixelWidth), height = read(kCGImagePropertyPixelHeight);
   return read(kCGImagePropertyOrientation) > 4 ? std::pair{height, width} : std::pair{width, height};
 }
+#else
+std::pair<int, int> imageSize(const std::string& path) {
+  const auto codec = SkCodec::MakeFromData(content(path));
+  if (!codec) return {0, 0};
+  const auto size = codec->dimensions();
+  return SkEncodedOriginSwapsWidthHeight(codec->getOrigin()) ? std::pair{size.height(), size.width()} : std::pair{size.width(), size.height()};
+}
+#endif
 } // namespace facebook::react

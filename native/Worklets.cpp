@@ -63,8 +63,10 @@ struct Module final : TurboModule {
         reanimated::PlatformDepMethodsHolder methods{};
         methods.requestRender = [p = s.get()](auto fn) { p->frames.push_back(std::move(fn)); };
         methods.getAnimationTimestamp = [p = s.get()] { return p->now; };
+#ifdef __APPLE__
         methods.forceScreenSnapshotFunction = [](int) { return false; };
         methods.readMountedViewPropsFunction = [](int) { return nullptr; };
+#endif
         methods.synchronouslyUpdateUIPropsFunction = [&manager](int tag, const folly::dynamic& props) {
           manager.synchronouslyUpdateViewOnUIThread(tag, props);
         };

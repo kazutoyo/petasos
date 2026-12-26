@@ -1,3 +1,6 @@
+if(NOT APPLE)
+  target_compile_options(fantom_tester PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/Linux.h")
+endif()
 set_source_files_properties(src/platform/oss/TesterTurboModuleProvider.cpp PROPERTIES HEADER_FILE_ONLY TRUE)
 if(PETASOS_NITRO)
 set(nitro "${PETASOS_NITRO}/cpp")
@@ -34,7 +37,7 @@ if(PETASOS_UNISTYLES)
     "${uni}/core" "${uni}/hybridObjects" "${uni}/parser" "${uni}/shadowTree")
   list(APPEND defines PETASOS_UNISTYLES)
 endif()
-list(APPEND sources "${PETASOS_NITRO}/ios/platform/NitroLogger.cpp" "${CMAKE_CURRENT_LIST_DIR}/Host.cpp")
+list(APPEND sources "${CMAKE_CURRENT_LIST_DIR}/Host.cpp")
 target_sources(fantom_tester PRIVATE ${sources})
 set_source_files_properties(${sources} PROPERTIES
   INCLUDE_DIRECTORIES "${include};${dirs};${CMAKE_CURRENT_LIST_DIR}"
@@ -71,7 +74,6 @@ if(PETASOS_GESTURES)
 endif()
 
 if(PETASOS_WORKLETS)
-  target_link_libraries(fantom_tester PRIVATE objc)
   if(PETASOS_GESTURES)
     set_property(SOURCE ${gestureSources} APPEND PROPERTY INCLUDE_DIRECTORIES "${PETASOS_WORKLETS}/Common/cpp")
     set_property(SOURCE ${gestureSources} APPEND PROPERTY COMPILE_DEFINITIONS RNGH_USE_WORKLETS=1)
