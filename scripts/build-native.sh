@@ -7,14 +7,17 @@ tester=$rn/private/react-native-fantom/tester
 build=$rn/private/react-native-fantom/build/tester-opt
 cmake=$(sed -n 's/^CMAKE_COMMAND:INTERNAL=//p' "$build/CMakeCache.txt")
 package() {
-  node -e 'console.log(require("path").dirname(require.resolve(process.argv[1]+"/package.json",{paths:[process.argv[2]]})))' "$1" "$app"
+  node -e 'try {
+    console.log(require("path").dirname(require.resolve(process.argv[1]+"/package.json",{paths:[process.argv[2]]})))
+  } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e }' "$1" "$app"
 }
 nitro=$(package react-native-nitro-modules)
 mmkv=$(package react-native-mmkv)
+uni=$(package react-native-unistyles)
 # Tencent MMKV v2.4.1
 sha=6ad828c3507a941f9692affdd283a5c968bf71b8
 core=$rn/mmkv-$sha
-if [[ ! -d $core ]]; then
+if [[ -n $mmkv && ! -d $core ]]; then
   tmp=$(mktemp -d "$rn/mmkv.XXXXXXXX")
   curl -fsSL "https://codeload.github.com/Tencent/MMKV/tar.gz/$sha" | tar -xz -C "$tmp" --strip-components=1
   mv "$tmp" "$core"
@@ -22,7 +25,7 @@ fi
 "$root/scripts/patch-host.sh" "$rn"
 # Make regenerates on changes to CMake inputs. Reconfigure explicitly when
 # switching apps or enabling the native build for the first time.
-args=("PETASOS_NATIVE=$root/native" "PETASOS_NITRO=$nitro" "PETASOS_MMKV=$mmkv" "PETASOS_CORE=$core")
+args=("PETASOS_UNISTYLES=$uni" "PETASOS_NATIVE=$root/native" "PETASOS_NITRO=$nitro" "PETASOS_MMKV=$mmkv" "PETASOS_CORE=$core")
 for arg in "${args[@]}"; do
   if ! grep -Fqx "${arg%%=*}:UNINITIALIZED=${arg#*=}" "$build/CMakeCache.txt"; then
     "$cmake" -S "$tester" -B "$build" "${args[@]/#/-D}"

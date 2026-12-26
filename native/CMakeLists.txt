@@ -1,9 +1,9 @@
-add_subdirectory("${PETASOS_CORE}/Core" "${CMAKE_CURRENT_BINARY_DIR}/mmkv-core")
+if(NOT PETASOS_NITRO)
+  return()
+endif()
 set(nitro "${PETASOS_NITRO}/cpp")
-set(specs "${PETASOS_MMKV}/nitrogen/generated/shared/c++")
 file(GLOB_RECURSE headers "${nitro}/*.hpp")
 file(GLOB_RECURSE sources "${nitro}/*.cpp")
-file(GLOB storage "${PETASOS_MMKV}/cpp/*.cpp" "${specs}/*.cpp")
 # Nitrogen includes <NitroModules/...> while Nitro uses bare header names.
 # Recreate the public header links when changing package versions.
 set(include "${CMAKE_CURRENT_BINARY_DIR}/native-headers")
@@ -17,13 +17,41 @@ foreach(header IN LISTS headers)
 endforeach()
 list(REMOVE_DUPLICATES dirs)
 set_source_files_properties(src/platform/oss/TesterTurboModuleProvider.cpp PROPERTIES HEADER_FILE_ONLY TRUE)
-list(APPEND sources "${PETASOS_NITRO}/ios/platform/NitroLogger.cpp" ${storage} "${CMAKE_CURRENT_LIST_DIR}/Host.cpp")
+set(defines FORCE_POSIX)
+if(PETASOS_MMKV)
+  add_subdirectory("${PETASOS_CORE}/Core" "${CMAKE_CURRENT_BINARY_DIR}/mmkv-core")
+  set(specs "${PETASOS_MMKV}/nitrogen/generated/shared/c++")
+  file(GLOB storage "${PETASOS_MMKV}/cpp/*.cpp" "${specs}/*.cpp")
+  list(APPEND sources ${storage})
+  list(APPEND dirs "${specs}" "${PETASOS_MMKV}/cpp" "${PETASOS_CORE}/Core/include")
+  list(APPEND defines PETASOS_MMKV)
+  target_link_libraries(fantom_tester PRIVATE $<LINK_ONLY:core>)
+endif()
+if(PETASOS_UNISTYLES)
+  set(uni "${PETASOS_UNISTYLES}/cxx")
+  set(generated "${PETASOS_UNISTYLES}/nitrogen/generated/shared/c++")
+  file(GLOB_RECURSE styles "${uni}/*.cpp" "${generated}/*.cpp")
+  list(APPEND sources ${styles} "${CMAKE_CURRENT_LIST_DIR}/Unistyles.cpp")
+  list(APPEND dirs "${generated}" "${uni}" "${uni}/common" "${uni}/converters"
+    "${uni}/core" "${uni}/hybridObjects" "${uni}/parser" "${uni}/shadowTree")
+  list(APPEND defines PETASOS_UNISTYLES)
+endif()
+list(APPEND sources "${PETASOS_NITRO}/ios/platform/NitroLogger.cpp" "${CMAKE_CURRENT_LIST_DIR}/Host.cpp")
 target_sources(fantom_tester PRIVATE ${sources})
 set_source_files_properties(${sources} PROPERTIES
-  INCLUDE_DIRECTORIES "${include};${dirs};${specs};${PETASOS_MMKV}/cpp;${CMAKE_CURRENT_LIST_DIR};${PETASOS_CORE}/Core/include"
-  COMPILE_DEFINITIONS FORCE_POSIX
+  INCLUDE_DIRECTORIES "${include};${dirs};${CMAKE_CURRENT_LIST_DIR}"
+  COMPILE_DEFINITIONS "${defines}"
   COMPILE_OPTIONS "-Wno-pedantic;-Wno-error=#warnings")
-target_link_libraries(fantom_tester PRIVATE $<LINK_ONLY:core>)
+if(PETASOS_UNISTYLES)
+  # Quoted sibling includes take precedence over -I. Substitute only the
+  # Fabric platform adapter, including when pulled in by ShadowTreeManager.h.
+  set(overlay "${include}/unistyles.yaml")
+  file(WRITE "${overlay}" "{ 'version': 0, 'roots': [
+    { 'type': 'file', 'name': '${uni}/shadowTree/NativeProps.h',
+      'external-contents': '${CMAKE_CURRENT_LIST_DIR}/NativeProps.h' }] }")
+  set_property(SOURCE ${styles} "${CMAKE_CURRENT_LIST_DIR}/Unistyles.cpp" APPEND PROPERTY
+    COMPILE_OPTIONS -ivfsoverlay "${overlay}" -Wno-error)
+endif()
 set_source_files_properties(src/stubs/StubQueue.cpp src/TesterAppDelegate.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}"
   COMPILE_DEFINITIONS PETASOS_NATIVE)

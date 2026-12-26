@@ -4,8 +4,10 @@
 #include <HybridObjectRegistry.hpp>
 #include <InstallNitro.hpp>
 #include <ThreadUtils.hpp>
+#ifdef PETASOS_MMKV
 #include <HybridMMKVFactory.hpp>
 #include <HybridMMKVPlatformContextSpec.hpp>
+#endif
 #include <JSIConverter+Promise.hpp>
 #include <filesystem>
 #include <pthread.h>
@@ -33,6 +35,7 @@ std::shared_ptr<Dispatcher> ThreadUtils::createUIThreadDispatcher() {
   return mainDispatcher;
 }
 
+#ifdef PETASOS_MMKV
 struct Files {
   fs::path path;
   bool temporary = false;
@@ -67,6 +70,14 @@ struct PlatformContext final : mmkv::HybridMMKVPlatformContextSpec {
   }
 };
 
+#endif
+
+#ifdef PETASOS_UNISTYLES
+namespace unistyles {
+void install(jsi::Runtime&, const std::shared_ptr<react::CallInvoker>&);
+}
+#endif
+
 struct NitroModule final : react::TurboModule {
   explicit NitroModule(const std::shared_ptr<react::CallInvoker>& invoker)
       : TurboModule("NitroModules", invoker) {
@@ -74,6 +85,9 @@ struct NitroModule final : react::TurboModule {
       try {
         mainDispatcher = std::make_shared<CallInvokerDispatcher>(static_cast<NitroModule&>(mod).jsInvoker_);
         install(rt, mainDispatcher);
+#ifdef PETASOS_UNISTYLES
+        unistyles::install(rt, static_cast<NitroModule&>(mod).jsInvoker_);
+#endif
         return jsi::Value::null();
       } catch (const std::exception& e) {
         return jsi::Value(jsi::String::createFromUtf8(rt, e.what()));
@@ -97,12 +111,14 @@ struct NitroModule final : react::TurboModule {
 namespace facebook::react {
 TurboModuleProvider TesterTurboModuleProvider::getTurboModuleProvider() {
   using namespace margelo::nitro;
+#ifdef PETASOS_MMKV
   HybridObjectRegistry::registerHybridObjectConstructor("MMKVFactory", [] {
     return std::make_shared<margelo::nitro::mmkv::HybridMMKVFactory>();
   });
   HybridObjectRegistry::registerHybridObjectConstructor("MMKVPlatformContext", [] {
     return std::make_shared<PlatformContext>();
   });
+#endif
   return [](const std::string& name, const std::shared_ptr<CallInvoker>& invoker)
       -> std::shared_ptr<TurboModule> {
     if (name == "NitroModules") return std::make_shared<NitroModule>(invoker);
