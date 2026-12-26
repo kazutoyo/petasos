@@ -61,14 +61,16 @@ struct Files {
 struct PlatformContext final : mmkv::HybridMMKVPlatformContextSpec {
   PlatformContext() : HybridObject(TAG) {}
 
-  std::string getBaseDirectory() override {
+  static const fs::path& root() {
     static Files files;
-    return (files.path / "mmkv").string();
+    return files.path;
   }
+
+  std::string getBaseDirectory() override { return (root() / "mmkv").string(); }
 
   std::optional<std::string> getAppGroupDirectory() override {
     // Only the iOS JavaScript of MMKV asks for it. The app shares it with extensions, which do not run here.
-    return (files.path / "app-group").string();
+    return (root() / "app-group").string();
   }
 };
 

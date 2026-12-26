@@ -36,8 +36,8 @@ try {
     check(requireOptionalNativeModule('Absent') === null, 'repeat lookup');
     check(Array.isArray(expo.modules.ExpoFontLoader.getLoadedFonts()), 'sync fonts');
     let message = '';
-    try { expo.modules.ExpoAsset.downloadAsync(); } catch (e) { message = e.message; }
-    check(message.includes('ExpoAsset') && message.includes('downloadAsync'), 'missing method');
+    try { expo.modules.ExpoClipboard.getUrlAsync(); } catch (e) { message = e.message; }
+    check(message.includes('ExpoClipboard') && message.includes('getUrlAsync'), 'missing method');
     const agent = expo.modules.ExponentConstants.getWebViewUserAgentAsync();
     check(agent instanceof Promise, 'async user agent');
     agent.then(value => {
@@ -52,8 +52,8 @@ try {
   const report = JSON.parse(output.split('\n').find(l => l.includes('"type":"lc"'))).value.expo;
   assert.deepEqual(report, {
     missingModules: ['Absent', 'Absent', 'AsyncCheckPassed'],
-    unimplemented: ['ExpoAsset.downloadAsync'],
-    simulated: ['ExpoFontLoader.getLoadedFonts', 'ExponentConstants.getWebViewUserAgentAsync']
+    unimplemented: ['ExpoClipboard.getUrlAsync'],
+    simulated: ['ExponentConstants.getWebViewUserAgentAsync']
   });
   console.log('PASS Expo events, optional lookup, sync/async calls, missing method and report');
 } finally {

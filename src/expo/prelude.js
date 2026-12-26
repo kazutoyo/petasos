@@ -88,7 +88,6 @@
       return Promise.resolve('Dalvik/2.1.0 (Linux; U; Android 15; Pixel 9 Build/AP3A.241105.008)');
     }
   });
-  register('ExpoAsset', {});
   // The JS API subclasses both native types at import time.
   register('ExpoCryptoAES', {
     EncryptionKey: class extends SharedObject {
@@ -104,10 +103,4 @@
   });
   if (globalThis.__petasosConfig.platform === 'ios') register('ExpoGlassEffect', {isLiquidGlassAvailable: true, isGlassEffectAPIAvailable: true});
   register('ExpoCrypto', {});
-  register('ExpoFontLoader', {
-    getLoadedFonts() {
-      report.simulated.push('ExpoFontLoader.getLoadedFonts');
-      return [];
-    }
-  });
 })();

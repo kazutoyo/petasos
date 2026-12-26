@@ -32,7 +32,7 @@ function setup() {
 function exercise(owner) {
   let missing, group;
   try { proxy.createHybridObject('MissingForTest'); } catch (e) { missing = e.message; }
-  try { context.getAppGroupDirectory(); } catch (e) { group = e.message; }
+  group = context.getAppGroupDirectory();
   db.set('owner', owner);
   db.set('number', -2.75);
   db.set('flag', true);
@@ -90,7 +90,7 @@ try {
     ['changed', 'a', -2.75, true, [0, 128, 255], ['bytes', 'changed', 'flag', 'number', 'owner'],
       false, true, 'private value']);
   assert.match(missing, /MissingForTest.*not yet been registered.*HybridObjectRegistry/);
-  assert.match(group, /getAppGroupDirectory\(\) is not supported on Android! It's iOS only\./);
+  assert.match(group, /\/app-group$/);
   console.log('ok MMKV types, delete, keys, listener, encryption and Nitro errors');
   assert.deepEqual(await b.result('send(db.getAllKeys()); db.set("owner","b")'), []);
   assert.equal(await a.result('send(db.getString("owner"))'), 'a');
