@@ -21,12 +21,12 @@ petasos runs a React Native app's production bundle in a command-line host with 
 
 It needs macOS 14 on Apple silicon or Linux with glibc 2.39 (Ubuntu 24.04), Node 22.23 or later, and an app whose packages are installed. Run everything in the directory of the app. In a monorepo that is not the root.
 
-If the user wants petasos in the project, run `npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos` with the app's package manager, and use `npx petasos`. Otherwise keep it out of git, with an e2e of its own:
+If the user wants petasos in the project, run `npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 petasos@alpha` with the app's package manager, and use `npx petasos`. Otherwise keep it out of git, with an e2e of its own:
 
 ```sh
 echo '.petasos/' >> "$(git rev-parse --git-path info/exclude)"
 mkdir -p .petasos && echo '{"private":true,"type":"module"}' > .petasos/package.json
-(cd .petasos && npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos)
+(cd .petasos && npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 petasos@alpha)
 .petasos/node_modules/.bin/petasos init
 ```
 

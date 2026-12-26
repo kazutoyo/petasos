@@ -30,7 +30,7 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 Node 22.23 以降と、macOS 14 以降の Apple シリコン搭載 Mac、または glibc 2.39 以降の Linux（Ubuntu 24.04 など）が必要です。パッケージをインストール済みの Expo または React Native アプリのディレクトリで実行します。
 
 ```bash
-npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 petasos@alpha
 npx petasos init   # アプリを確認し、ビルド済みのホスト（最大で約 60 MB）を取得し、petasos/ を作ってアプリを一度開く
 npx petasos run    # アプリをバンドルし、petasos/tests のテストを動かす
 ```
@@ -42,6 +42,29 @@ npx petasos run    # アプリをバンドルし、petasos/tests のテストを
 Linux で正確なのは Android の設定だけです。iOS のフォントは macOS にしか付いてこないため、`init` は Linux では iOS を外します。
 
 ホストには、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが、[host.json](host.json) に書いた版で入っています。自分のアプリに合うかどうかは `npx petasos doctor` で分かります。合わない場合は、このリポジトリをクローンしてアプリ用のホストをビルドします。
+
+## テストを書く
+
+テストは E2E フレームワーク [e2e](https://github.com/e2e-inc/e2e) で書きます。同じファイルをシミュレータや実機でも動かせます。
+
+```ts
+import { test, expect } from 'e2e'
+
+test('ログインできる', async ({ screen }) => {
+  await screen.getByTestId('email').fill('me@example.com')
+  await screen.getByTestId('password').fill('hunter2')
+  await screen.getByTestId('login').tap()
+  await expect(screen.getByText('Cart: 0')).toBeVisible()
+})
+```
+
+`init` が作る設定では、アプリの通信がコンピューターの外に出ることはありません。応答は `petasos/network.ts` に書きます。通信のほか、ほかの版のライブラリ、動画の録画、実機との比較は [engine/README.md](engine/README.md)（英語）で説明しています。
+
+Claude Code や Codex などのコーディングエージェント向けのスキルもあります。アプリへの導入、ネイティブのソースを読んで代わりの実装を埋める作業、テストの実行、失敗の調査を任せられます。
+
+```bash
+npx skills add kazutoyo/petasos
+```
 
 ## petasos を開発する
 
@@ -66,29 +89,6 @@ scripts/build-native.sh <アプリのディレクトリ>    # アプリが使う
 ```
 
 Linux では `docker build --build-arg SETUP=--build -t petasos .` が最初の 2 つを行います。Android SDK は要りません。イメージは 4.2 GB です。
-
-## テストを書く
-
-テストは E2E フレームワーク [e2e](https://github.com/e2e-inc/e2e) で書きます。同じファイルをシミュレータや実機でも動かせます。
-
-```ts
-import { test, expect } from 'e2e'
-
-test('ログインできる', async ({ screen }) => {
-  await screen.getByTestId('email').fill('me@example.com')
-  await screen.getByTestId('password').fill('hunter2')
-  await screen.getByTestId('login').tap()
-  await expect(screen.getByText('Cart: 0')).toBeVisible()
-})
-```
-
-`init` が作る設定では、アプリの通信がコンピューターの外に出ることはありません。応答は `petasos/network.ts` に書きます。通信のほか、ほかの版のライブラリ、動画の録画、実機との比較は [engine/README.md](engine/README.md)（英語）で説明しています。
-
-Claude Code や Codex などのコーディングエージェント向けのスキルもあります。アプリへの導入、ネイティブのソースを読んで代わりの実装を埋める作業、テストの実行、失敗の調査を任せられます。
-
-```bash
-npx skills add kazutoyo/petasos
-```
 
 ## 詳しい資料
 

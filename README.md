@@ -19,7 +19,7 @@ The name comes from the petasos, the winged hat of the Greek god Hermes.
 
 ## Status
 
-Petasos is in alpha: commands and settings can still change. It is for iOS and Android apps on macOS, and for Android apps on Linux.
+petasos is in alpha: commands and settings can still change. It is for iOS and Android apps on macOS, and for Android apps on Linux.
 
 - It runs the sample app in this repository, and five end-to-end tests of one large production app built with Expo Router, Reanimated, Gesture Handler and Nitro Modules.
 - Your app may still need work. Native modules written in Kotlin, Swift or Objective-C need a stand-in in JavaScript. petasos has them for common Expo and community modules, and you can add your own.
@@ -30,7 +30,7 @@ Petasos is in alpha: commands and settings can still change. It is for iOS and A
 You need Node 22.23 or later, and macOS 14 or later on Apple silicon or Linux with glibc 2.39 or later, such as Ubuntu 24.04. In the directory of an Expo or React Native app whose packages are installed:
 
 ```bash
-npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 github:kazutoyo/petasos
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 petasos@alpha
 npx petasos init   # checks the app, downloads the compiled host (up to 60 MB), writes petasos/ and opens the app once
 npx petasos run    # bundles the app and runs the tests in petasos/tests
 ```
@@ -42,6 +42,29 @@ npx petasos run    # bundles the app and runs the tests in petasos/tests
 On Linux only Android settings are accurate, because the fonts of iOS only come with macOS. `init` leaves iOS out there.
 
 The host contains the C++ code of fixed versions of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, listed in [host.json](host.json). `npx petasos doctor` says whether they fit your app. If they do not, build a host for it in a checkout of this repository.
+
+## Write tests
+
+Tests are written with the [e2e](https://github.com/e2e-inc/e2e) framework. The same file can also run on a simulator or a phone.
+
+```ts
+import { test, expect } from 'e2e'
+
+test('sign in', async ({ screen }) => {
+  await screen.getByTestId('email').fill('me@example.com')
+  await screen.getByTestId('password').fill('hunter2')
+  await screen.getByTestId('login').tap()
+  await expect(screen.getByText('Cart: 0')).toBeVisible()
+})
+```
+
+In the setup that `init` writes, requests of the app never leave your computer. You answer them in `petasos/network.ts`. [engine/README.md](engine/README.md) explains this, other library versions, videos, and comparing with a device.
+
+There is also a skill for coding agents such as Claude Code and Codex. It sets petasos up in an app, fills in stand-ins from the native source, runs tests and fixes failures:
+
+```bash
+npx skills add kazutoyo/petasos
+```
 
 ## Work on petasos
 
@@ -66,29 +89,6 @@ scripts/build-native.sh <app directory>     # adds the C++ code of your app's pa
 ```
 
 On Linux, `docker build --build-arg SETUP=--build -t petasos .` does the first two steps without an Android SDK. The image takes 4.2 GB.
-
-## Write tests
-
-Tests are written with the [e2e](https://github.com/e2e-inc/e2e) framework. The same file can also run on a simulator or a phone.
-
-```ts
-import { test, expect } from 'e2e'
-
-test('sign in', async ({ screen }) => {
-  await screen.getByTestId('email').fill('me@example.com')
-  await screen.getByTestId('password').fill('hunter2')
-  await screen.getByTestId('login').tap()
-  await expect(screen.getByText('Cart: 0')).toBeVisible()
-})
-```
-
-In the setup that `init` writes, requests of the app never leave your computer. You answer them in `petasos/network.ts`. [engine/README.md](engine/README.md) explains this, other library versions, videos, and comparing with a device.
-
-There is also a skill for coding agents such as Claude Code and Codex. It sets petasos up in an app, fills in stand-ins from the native source, runs tests and fixes failures:
-
-```bash
-npx skills add kazutoyo/petasos
-```
 
 ## Learn more
 
