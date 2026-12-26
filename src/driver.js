@@ -77,9 +77,9 @@
   const modules = (petasos.modules ??= Object.create(null));
 
   // A release build ends the app on a fatal error. These two are where native code learns of one, while the bundle loads and
-  // later. An app with an error handler of its own that does not pass the error on goes on, as on a device.
+  // later. React Native decides whether an error counts. An app with an error handler of its own that does not pass the error on goes on, as on a device.
   const exception = ({isFatal, message, stack = []}) => {
-    if (isFatal) crash ??= {message, stack: [message, ...stack.map(f => `    at ${f.methodName} (${f.file}:${f.lineNumber}:${f.column})`)].join('\n')};
+    if (isFatal) crash = {message, stack: [message, ...stack.map(f => `    at ${f.methodName} (${f.file}:${f.lineNumber}:${f.column})`)].join('\n')};
   };
   globalThis.RN$registerExceptionListener(exception);
   modules.ExceptionsManager = {reportException: exception, dismissRedbox() {}};
@@ -742,7 +742,7 @@
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
       const value = commands[name](arg) ?? {};
       if (name !== 'report' && name !== 'screenshot') {
-        if (crash) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? crash}`);
+        if (globalThis.RN$hasHandledFatalException()) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? 'see the log'}`);
         if (lacking.size && !exploring) fail('UNSUPPORTED_NATIVE', 'the app used native code that petasos has no stand-in for. Add one, or test this on a device');
       }
       reply({ok: true, value});

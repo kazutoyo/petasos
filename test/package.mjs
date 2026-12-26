@@ -20,7 +20,7 @@ try {
   const bin = join(install, JSON.parse(readFileSync(join(install, 'package.json'), 'utf8')).bin);
   const env = {...process.env, PETASOS_CACHE: join(dir, 'cache'), E2E_TELEMETRY_DISABLED: '1'};
   delete env.PETASOS_RN;
-  const petasos = (args, more) => spawnSync(process.execPath, [bin, ...args], {cwd: dir, encoding: 'utf8', env: {...env, ...more}});
+  const petasos = (args, more) => spawnSync(process.execPath, [bin, ...args], {cwd: dir, encoding: 'utf8', env: {...env, ...more}}), output = r => r.stdout + r.stderr;
 
   // A small archive in the place of the real one.
   const system = `${process.platform}-${process.arch}`, manifest = join(install, 'host.json'), pinned = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -82,6 +82,7 @@ try {
   write('package.json', '{"private": true, "type": "module", "dependencies": {"react-native": "*"}}');
   writeFileSync(manifest, JSON.stringify(pinned));
   write('petasos/bundle.sh', 'cp app.js "$2"\n');
+  write('.petasos/unrelated', '');
   const real = {PETASOS_RN: rn}, target = ['--target', 'android'], init = petasos(['init'], real), test = join(dir, 'petasos/tests/opens.e2e.ts');
   assert.equal(init.status, 0, init.stdout + init.stderr);
   assert.match(init.stdout, /kept {2}petasos\/bundle\.sh/);
@@ -92,10 +93,31 @@ try {
   assert.equal(petasos(['init'], real).status, 0);
   assert.match(readFileSync(test, 'utf8'), /\/\/ edited/); // a second init keeps what is there
   assert.doesNotMatch(petasos(['run', ...target], real).stdout, /packed in/); // nothing changed
-  writeFileSync(join(dir, 'app.js'), readFileSync(join(dir, 'app.js'), 'utf8') + "\nErrorUtils.reportFatalError(new Error('the app has changed'));"); // as Metro does when a module throws
+  const source = readFileSync(join(dir, 'app.js'), 'utf8'), change = code => writeFileSync(join(dir, 'app.js'), `${source}\n${code}`);
+  // What is not on the screen fails as such, also on a loaded machine and with the retries of CI.
+  writeFileSync(test, readFileSync(test, 'utf8').replace(/screen\.[^]*?\.first\(\)/, "screen.getByText('not there')").replace('toBeVisible()', 'toBeVisible({timeout: 300})'));
+  const absent = petasos(['run', '--no-build', ...target], {...real, CI: '1'});
+  assert.notEqual(absent.status, 0);
+  assert.match(output(absent), /toBeVisible failed/);
+  assert.doesNotMatch(output(absent), /retr/i);
+  change("RN$registerExceptionListener(e => e.preventDefault()); RN$handleException(new Error('kept quiet'), true, false);");
+  writeFileSync(test, "import {test} from 'e2e';\ntest('opens', async ({app}) => { await app.open(); });");
+  const quiet = petasos(['run', ...target], real);
+  assert.equal(quiet.status, 0, output(quiet));
+  change("ErrorUtils.reportFatalError(new Error('the app has changed'));"); // as Metro does when a module throws
   const changed = petasos(['run', ...target], real);
   assert.notEqual(changed.status, 0);
   assert.match(changed.stdout + changed.stderr, /the app has changed/);
+  const report = petasos(['report', ...target], real);
+  assert.equal(report.status, 1);
+  assert.match(report.stdout, /the app has changed[^]*did not open/);
+  writeFileSync(join(dir, 'petasos/bundle.sh'), 'cp app.js elsewhere.js\n'); // the bundle from before must not run
+  assert.match(petasos(['run', ...target], real).stderr, /could not be bundled/);
+  assert.match(petasos(['run', '--no-build', ...target], real).stderr, /no bundle for android yet/);
+  writeFileSync(join(dir, 'petasos/bundle.sh'), 'cp app.js "$2"\n');
+  const config = join(dir, 'petasos/e2e.config.ts');
+  writeFileSync(config, readFileSync(config, 'utf8').replace('./build/', './old/'));
+  assert.match(output(petasos(['run', ...target], real)), /but petasos run built/);
   writeFileSync(join(dir, 'petasos/bundle.sh'), 'echo no entry; exit 3\n');
   const broken = petasos(['run', ...target], real);
   assert.equal(broken.status, 1);

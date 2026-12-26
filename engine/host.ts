@@ -116,7 +116,11 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     }
     // Reserve time to deliver the failure before the runner expires the step.
     // OPERATION_TIMEOUT loses the log tail and implies a still-usable host.
+    // A last look shortly before the deadline of an assertion is the exception: with this code e2e reports what the
+    // assertion was about. The host goes on, and the queue waits for its answer.
+    const short = command === 'observe' && context.timeoutMs < 1000
     const timer = setTimeout(() => {
+      if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
       fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
       kill()
       result.reject(failure)
@@ -125,10 +129,11 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
       if (failure) return result.reject(failure)
-      pending = result
+      const answered = pending = Promise.withResolvers<unknown>()
+      answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
       child.stdin.write(Buffer.byteLength(source) + '\n' + source)
-      await result.promise
+      await answered.promise
     }).catch(result.reject)
     return result.promise.finally(() => {
       clearTimeout(timer)

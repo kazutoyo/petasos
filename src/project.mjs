@@ -3,7 +3,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {availableParallelism} from 'node:os';
-import {join, relative, resolve} from 'node:path';
+import {join, relative, resolve, sep} from 'node:path';
 import {fetchHost, hostDir, hostProblem, installed, pinned, testerIn} from './host.mjs';
 
 const src = import.meta.dirname, app = process.cwd(), e2eVersion = '0.26.1';
@@ -18,16 +18,18 @@ function options(args, flags, values) {
   }
   return found;
 }
-const projectIn = given => {
-  const dir = given ?? ['petasos', '.petasos'].find(d => existsSync(join(app, d, 'e2e.config.ts')));
+// An install inside .petasos belongs to the tests there.
+const defaultDir = src.startsWith(join(app, '.petasos') + sep) ? '.petasos' : ['petasos', '.petasos'].find(d => existsSync(join(app, d, 'e2e.config.ts')));
+const projectIn = (dir = defaultDir) => {
   if (!dir) throw new Error(`There are no petasos tests in ${app}. Go to the directory of the app, or run: npx petasos init`);
   return resolve(dir);
 };
 const child = (command, args, {quiet, ...more} = {}) => new Promise((done, fail) => {
   const p = spawn(command, args, {stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit', ...more});
-  let out = '';
-  for (const stream of [p.stdout, p.stderr]) stream?.on('data', data => out += data);
-  p.on('error', fail).on('close', (code, signal) => done({code: code ?? 1, signal, out}));
+  let out = '', stdout = '';
+  p.stdout?.on('data', data => { out += data; stdout += data; });
+  p.stderr?.on('data', data => out += data);
+  p.on('error', fail).on('close', (code, signal) => done({code: code ?? 1, out, stdout}));
 });
 const seconds = start => `${((performance.now() - start) / 1000).toFixed(1)} s`;
 async function host() {
@@ -36,15 +38,19 @@ async function host() {
   return testerIn(hostDir());
 }
 
-// Metro always runs, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
+// Metro runs unless told not to, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
 // packed again when it, a stand-in or petasos is another one.
-async function build(project, platform, optimize) {
+async function build(project, platform, {optimize, bundled} = {}) {
   const out = join(project, 'build'), js = join(out, platform + '.js'), hbc = join(out, platform + '.hbc'), assets = join(out, 'assets-' + platform), stamp = join(out, platform + '.key');
   mkdirSync(out, {recursive: true});
   let start = performance.now();
-  const bundled = await child('bash', [join(project, 'bundle.sh'), platform, js, assets], {quiet: true, cwd: app});
-  if (bundled.code || !existsSync(js)) throw new Error(`The app could not be bundled for ${platform} with ${relative(app, join(project, 'bundle.sh'))}:\n${bundled.out.trim().split('\n').slice(-40).join('\n')}`);
-  const times = [`bundled in ${seconds(start)}`], standIns = join(project, 'stand-ins.js');
+  const times = [], standIns = join(project, 'stand-ins.js');
+  if (!bundled) {
+    rmSync(js, {force: true}); // so that a bundle.sh that writes somewhere else is noticed
+    const metro = await child('bash', [join(project, 'bundle.sh'), platform, js, assets], {quiet: true, cwd: app});
+    if (metro.code || !existsSync(js)) throw new Error(`The app could not be bundled for ${platform} with ${relative(app, join(project, 'bundle.sh'))}:\n${metro.out.trim().split('\n').slice(-40).join('\n')}`);
+    times.push(`bundled in ${seconds(start)}`);
+  } else if (!existsSync(js)) throw new Error(`There is no bundle for ${platform} yet. Run petasos without --no-build.`);
   start = performance.now();
   const files = d => readdirSync(d, {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name)).sort();
   const hash = createHash('sha256').update(JSON.stringify([hostDir(), pinned.tag, !!optimize, existsSync(assets) ? files(assets) : []]));
@@ -58,12 +64,14 @@ async function build(project, platform, optimize) {
     writeFileSync(stamp, key);
     times.push(`packed in ${seconds(start)}`);
   }
-  console.log(`${platform}: ${times.join(', ')}`);
+  if (times.length) console.log(`${platform}: ${times.join(', ')}`);
   return hbc;
 }
-async function buildAll(project, platforms, optimize) {
-  if (availableParallelism() > 4) return Promise.all(platforms.map(p => build(project, p, optimize)));
-  for (const p of platforms) await build(project, p, optimize); // two Metros need twice the memory
+async function buildAll(project, platforms, how) {
+  if (availableParallelism() > 4) return Promise.all(platforms.map(p => build(project, p, how)));
+  const built = [];
+  for (const p of platforms) built.push(await build(project, p, how)); // two Metros need twice the memory
+  return built;
 }
 
 function e2eBin(from) {
@@ -74,27 +82,30 @@ function e2eBin(from) {
 }
 
 export async function run(...args) {
-  const {rest, dir, target, optimize, 'no-build': skip} = options(args, ['--optimize', '--no-build'], ['--dir', '--target']), project = projectIn(dir), bin = e2eBin(project);
+  const {rest, dir, target, optimize, 'no-build': bundled} = options(args, ['--optimize', '--no-build'], ['--dir', '--target']), project = projectIn(dir), bin = e2eBin(project);
   // The names of the targets that init writes are the platforms.
   const platforms = target ? [target] : process.platform === 'darwin' ? ['ios', 'android'] : ['android'];
   if (!platforms.every(p => ['ios', 'android'].includes(p))) throw new Error('--target is ios or android');
   await host();
-  if (!skip) await buildAll(project, platforms, optimize);
+  const built = await buildAll(project, platforms, {optimize, bundled});
   const files = rest.map(a => (!a.startsWith('-') && existsSync(a) ? relative(project, resolve(a)) : a));
-  const {code} = await child(process.execPath, [bin, 'run', ...platforms.flatMap(p => ['--target', p]), ...files], {cwd: project});
+  const {code} = await child(process.execPath, [bin, 'run', ...platforms.flatMap(p => ['--target', p]), ...files], {cwd: project, env: {...process.env, PETASOS_BUILT: built.join('\n')}});
   process.exitCode = code;
 }
 
 // Opens the app offline, and goes on where a test would fail.
 async function explore(project, platform) {
-  const {out} = await child(process.execPath, [join(src, 'run.mjs'), testerIn(hostDir()), join(project, 'build', platform + '.hbc'), join(src, 'report.mjs'), '--quiet', '--shots=' + join(project, 'build/shots')], {quiet: true});
+  rmSync(join(project, 'build/shots'), {recursive: true, force: true});
+  const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), testerIn(hostDir()), join(project, 'build', platform + '.hbc'), join(src, 'report.mjs'), '--quiet', '--shots=' + join(project, 'build/shots')], {quiet: true});
   const line = out.split('\n').find(l => l.startsWith('{"unsupported"'));
-  return {out, ...(line && JSON.parse(line)), failed: /^FAIL/m.test(out)};
+  return {out, ...(line && JSON.parse(line)), failed: !!code || !line};
 }
 function tell(project, platform, {out, unsupported = [], empty = [], failed}) {
   console.log(`\nWhat is on the ${platform} screen without a network:\n`);
   console.log(out.split('\n').filter(l => l && !l.startsWith('{')).slice(0, 60).map(l => '  ' + l).join('\n'));
-  console.log(`\nPicture: ${relative(app, join(project, 'build/shots/03-observe.png'))}`);
+  if (failed) console.log('\nThe app did not open. The reason is above.');
+  const picture = join(project, 'build/shots/03-observe.png');
+  if (existsSync(picture)) console.log(`\nPicture: ${relative(app, picture)}`);
   if (empty.length) console.log(`\nAccepted as empty boxes: ${empty.join(', ')}`);
   if (unsupported.length) console.log(`\nThe app used this, and petasos has no stand-in for it. Tests fail until ${relative(app, join(project, 'stand-ins.js'))} has one:\n${unsupported.map(u => '  ' + u).join('\n')}`);
   if (failed) process.exitCode = 1;
@@ -112,7 +123,7 @@ const templates = {
 # Bundles the app for petasos, which runs this in the directory of the app. Set the app's test environment here if it has one.
 # usage: bundle.sh <ios|android> <out.js> <assets directory>
 set -euo pipefail
-entry=$(node -p "require.resolve(require('./package.json').main ?? './index.js', {paths: [process.cwd()]})")
+${expo ? `entry=$(node -e "require('expo/scripts/resolveAppEntry')" "$PWD" "$1" absolute | tail -1)` : 'entry=index.js; [ ! -f "index.$1.js" ] || entry=index.$1.js'}
 npx --no-install ${expo ? 'expo export:embed' : 'react-native bundle'} --platform "$1" --dev false --minify false \\
   --entry-file "$entry" --bundle-output "$2" --assets-dest "$3"
 `,
@@ -127,6 +138,7 @@ const target = (platform: 'ios' | 'android', device: { width: number, height: nu
 
 export default {
   tests: 'tests/*.e2e.ts',
+  retries: 0, // the same input gives the same result here, so a second try would only hide a problem
   targets: [
     // The fonts of iOS only come with macOS.
     ...(process.platform === 'darwin' ? [target('ios', { width: 402, height: 874, scale: 3 })] : []),
@@ -155,11 +167,13 @@ ${found ? `  await expect(screen.${found}.first()).toBeVisible()\n` : '  // Chec
 `;
 
 export async function init(...args) {
-  const {dir = existsSync(join(app, '.petasos')) ? '.petasos' : 'petasos'} = options(args, [], ['--dir']), project = resolve(dir);
+  const {dir = defaultDir ?? 'petasos'} = options(args, [], ['--dir']), project = resolve(dir);
   const doctor = spawnSync(process.execPath, [join(src, 'cli.mjs'), 'doctor'], {stdio: 'inherit'});
   if (doctor.status) { process.exitCode = 1; return; }
-  const {dependencies} = readJson(join(app, 'package.json')), config = existsSync(join(app, 'app.json')) ? readJson(join(app, 'app.json')) : {}, {scheme} = config.expo ?? {};
-  const facts = {expo: 'expo' in dependencies, scheme: [scheme].flat()[0]};
+  const {dependencies, devDependencies} = readJson(join(app, 'package.json')), expo = 'expo' in {...dependencies, ...devDependencies};
+  // Expo works out the configuration, which may be a program.
+  const shown = expo && await child('npx', ['--no-install', 'expo', 'config', '--json'], {quiet: true, cwd: app});
+  const {scheme} = shown && !shown.code ? JSON.parse(shown.stdout.slice(shown.stdout.indexOf('{'))) : {}, facts = {expo, scheme: [scheme].flat()[0]};
   mkdirSync(join(project, 'tests'), {recursive: true});
   const write = (file, text) => {
     const path = join(project, file), exists = existsSync(path);
@@ -175,17 +189,18 @@ export async function init(...args) {
   let found;
   // An app often stops at the first module that it lacks, so look again after drafting it.
   for (let round = 0; round < 10; round++) {
-    await build(project, platform);
+    await build(project, platform, {bundled: round > 0}); // only the stand-ins changed
     found = await explore(project, platform);
     const names = (found.unsupported ?? []).filter(u => u.startsWith('native module ')).map(u => u.slice(14)).filter(n => !drafted.has(n));
     if (!names.length) break;
     names.forEach(n => drafted.add(n));
     const draft = await child(process.execPath, [join(src, 'draft.mjs'), app, ...names], {quiet: true});
-    appendFileSync(standIns, '\n' + draft.out);
+    if (!draft.stdout.trimEnd().endsWith('})();')) { console.log(`\nNo drafts for ${names.join(', ')}:\n${draft.out.trim().slice(-2000)}`); break; } // it stopped halfway
+    appendFileSync(standIns, '\n' + draft.stdout);
     console.log(`drafted ${names.join(', ')} in ${relative(app, standIns)}`);
   }
   tell(project, platform, found);
-  if (!readdirSync(join(project, 'tests')).length) {
+  if (!found.failed && !readdirSync(join(project, 'tests')).length) {
     const id = /^ *\w+ [\d,-]+ #(\S+)/m.exec(found.out)?.[1], text = /^ *text [\d,-]+ ("(?:[^"\\]|\\.){2,40}")$/m.exec(found.out)?.[1];
     write('tests/opens.e2e.ts', starter(id ? `getByTestId(${JSON.stringify(id)})` : text && `getByText(${text})`));
   }

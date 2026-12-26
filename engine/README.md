@@ -10,11 +10,14 @@ npx petasos init     # downloads the host, writes petasos/ and opens the app onc
 npx petasos run      # bundles the app and runs its tests
 ```
 
+petasos needs the app's packages in `node_modules`, so not Yarn's Plug'n'Play, and
+`npx`.
+
 `init` keeps files that exist, so it can run again. All files in `petasos/` are
 yours to edit. `bundle.sh` is where the app's test environment belongs.
 `npx petasos run --target ios petasos/tests/login.e2e.ts` runs one test on one
-platform, and other options go on to e2e. `--no-build` skips bundling when only
-tests changed. The host is about 60 MB and stays in `~/.cache/petasos` for all
+platform, and other options go on to e2e. `--no-build` skips Metro when no
+app code changed. The host is about 60 MB and stays in `~/.cache/petasos` for all
 your apps. `npx petasos fetch` only downloads it.
 
 `PETASOS_CACHE` names another directory for the host. Prepare that directory in

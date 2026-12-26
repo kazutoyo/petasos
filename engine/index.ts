@@ -87,7 +87,10 @@ export function petasos(options: PetasosOptions) {
     context.signal.throwIfAborted()
     snapshot = undefined
     nodes.clear()
-    host = spawnHost(tester, resolve(options.bundle), {
+    const bundle = resolve(options.bundle), built = process.env.PETASOS_BUILT
+    if (built && !built.split('\n').includes(bundle))
+      throw new EngineError('ENGINE_FAILURE', `The configuration tests ${bundle}, but petasos run built ${built}`, { retryable: false })
+    host = spawnHost(tester, bundle, {
       ...process.env, ...options.env, PETASOS_FILES_DIR: files,
     }, attempt, options.network, error => { unsupported ??= error })
     try {

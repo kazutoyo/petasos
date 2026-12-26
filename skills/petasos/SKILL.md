@@ -69,7 +69,7 @@ petasos run --target ios petasos/tests/login.e2e.ts   # one test on one platform
 petasos run                                           # everything, before saying that a change works
 ```
 
-- `run` bundles the app first, so a change always shows. `--no-build` skips that when only a test, `network.ts` or `e2e.config.ts` changed.
+- `run` bundles the app first, so a change always shows. `--no-build` skips Metro when only a test, `network.ts` or `e2e.config.ts` changed.
 - To see a screen, call `app.screenshot(name)` in the test and open the file that the run prints. `--video on` records a video and is much slower.
 - The clock is virtual. Never add real waits. Assert on what appears.
 
