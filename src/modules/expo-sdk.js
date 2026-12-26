@@ -1,4 +1,4 @@
-// Stand-ins for common Expo SDK 58 modules, on a phone where the user has allowed and stored nothing yet.
+// Mocks for common Expo SDK 58 modules, on a phone where the user has allowed and stored nothing yet.
 // A function without an entry throws an error that names it.
 (() => {
   const p = globalThis.__petasos, ios = globalThis.__petasosConfig.platform === 'ios', module = p.expoModule;

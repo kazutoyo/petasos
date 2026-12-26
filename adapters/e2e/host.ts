@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
-import { answer, type Network } from './network.mjs'
+import { answer, type Network } from '../../src/network.mjs'
 
 type Reply = { ok: true, value: unknown } | { ok: false, code: string, error: string }
 
@@ -23,7 +23,7 @@ function saveImage(response: { body?: string | null }) {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'device', onUnsupported?: (error: EngineError) => void) {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError) => void) {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined

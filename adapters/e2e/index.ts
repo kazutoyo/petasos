@@ -7,13 +7,15 @@ import {
   defineEngine, EngineError, resolveExpression, type EngineAttemptContext, type EngineCleanupContext,
   type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
 } from '@e2e-dev/core/engine'
-import type { Network } from './network.mjs'
+import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
-import { requireHost, testerIn } from '../src/host.mjs'
+import { requireHost, testerIn } from '../../src/host.mjs'
+import { defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
 
 export interface PetasosOptions {
-  bundle: string
-  platform: 'ios' | 'android'
+  bundle?: string
+  optimize?: boolean
+  platform?: 'ios' | 'android'
   tester?: string
   network?: Network
   device?: { width: number, height: number, scale: number }
@@ -36,9 +38,13 @@ function budget(context: Context) {
   }
 }
 
-export function petasos(options: PetasosOptions) {
-  const { platform, device, appKey } = options
-  const tester = options.tester ?? testerIn(requireHost())
+const cli = join(import.meta.dirname, '../../src/cli.mjs')
+
+export function petasos(options: PetasosOptions = {}) {
+  const { platform = defaultPlatform as 'ios' | 'android', device, appKey } = options
+  let tester = options.tester
+  let bundle = options.bundle && resolve(options.bundle)
+  let network = options.network
   let attempt: EngineAttemptContext
   let files: string | undefined
   let host: ReturnType<typeof spawnHost>
@@ -87,12 +93,9 @@ export function petasos(options: PetasosOptions) {
     context.signal.throwIfAborted()
     snapshot = undefined
     nodes.clear()
-    const bundle = resolve(options.bundle), built = process.env.PETASOS_BUILT
-    if (built && !built.split('\n').includes(bundle))
-      throw new EngineError('ENGINE_FAILURE', `The configuration tests ${bundle}, but petasos run built ${built}`, { retryable: false })
-    host = spawnHost(tester, bundle, {
+    host = spawnHost(tester ??= testerIn(requireHost()), bundle!, {
       ...process.env, ...options.env, PETASOS_FILES_DIR: files,
-    }, attempt, options.network, error => { unsupported ??= error })
+    }, attempt, network, error => { unsupported ??= error })
     try {
       if (video) await record(context)
       await act('launch', { platform, ...device, appKey }, context)
@@ -139,6 +142,19 @@ export function petasos(options: PetasosOptions) {
 
   return defineEngine({
     name: 'petasos', version: '0.1.0-alpha.0', spiVersion: 1, platform, isolation: 'attempt',
+    // Once per run, before the first test: Metro alone knows whether the app has changed.
+    async prepare({ projectRoot, env, signal }) {
+      if (options.bundle) return
+      const args = ['build', '--platform', platform, ...(options.optimize ? ['--optimize'] : [])]
+      await promisify(execFile)(process.execPath, [cli, ...args], { cwd: projectRoot, env, signal, maxBuffer: 1 << 28 })
+        .catch(error => { throw new EngineError('ENGINE_FAILURE', (error.stderr || error.message).trim(), { retryable: false }) })
+    },
+    async init({ projectRoot }) {
+      if (options.bundle) return
+      const project = findProject(projectRoot)
+      bundle = join(project, 'build', platform + '.hbc')
+      network ??= await networkOf(project)
+    },
     async startAttempt(context) {
       attempt = context
       unsupported = undefined

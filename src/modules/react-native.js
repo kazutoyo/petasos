@@ -1,4 +1,4 @@
-// Stand-ins for React Native's own platform modules: AppearanceModule, I18nManagerModule, StatusBarModule,
+// Mocks for React Native's own platform modules: AppearanceModule, I18nManagerModule, StatusBarModule,
 // AccessibilityInfoModule and AccessibilityManager.
 (() => {
   const {modules, device} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};

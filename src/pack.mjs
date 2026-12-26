@@ -1,5 +1,5 @@
-// Puts the driver and the native stand-ins in front of an app bundle, and compiles the result to bytecode.
-// usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--assets=<the bundler's assets directory>] [--optimize] [stand-ins.js ...]
+// Puts the driver and the native mocks in front of an app bundle, and compiles the result to bytecode.
+// usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--assets=<the bundler's assets directory>] [--optimize] [mocks.js ...]
 // Hermes takes 6 s to optimize a bundle of 10 MB and 1 s without that, and the app then does the same, a little slower.
 import {execFileSync} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -7,8 +7,8 @@ import {join, resolve} from 'node:path';
 import {requireHost} from './host.mjs';
 
 const args = process.argv.slice(2), assetsFlag = args.find(a => a.startsWith('--assets='));
-const [platform, bundle, out, ...standIns] = args.filter(a => a !== assetsFlag && a !== '--optimize');
-if (!['ios', 'android'].includes(platform) || !bundle || !out) { console.error('usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--assets=<dir>] [--optimize] [stand-ins.js ...]'); process.exit(2); }
+const [platform, bundle, out, ...mocks] = args.filter(a => a !== assetsFlag && a !== '--optimize');
+if (!['ios', 'android'].includes(platform) || !bundle || !out) { console.error('usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--assets=<dir>] [--optimize] [mocks.js ...]'); process.exit(2); }
 const src = import.meta.dirname, rn = requireHost();
 const fonts = ['', '-Bold', '-Oblique', '-BoldOblique'].map(s => join(rn, `node_modules/dejavu-fonts-ttf/ttf/DejaVuSans${s}.ttf`));
 fonts.push(join(rn, 'node_modules/@expo-google-fonts/noto-color-emoji/400Regular/NotoColorEmoji_400Regular.ttf'));
@@ -25,7 +25,7 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
 }
 const modules = existsSync(join(src, 'modules')) ? readdirSync(join(src, 'modules')).filter(f => f.endsWith('.js')).sort().map(f => 'modules/' + f) : [];
-const prelude = [...['driver.js', 'expo/prelude.js', ...modules].map(f => join(src, f)), ...standIns].map(f => readFileSync(f, 'utf8'));
+const prelude = [...['driver.js', 'expo/prelude.js', ...modules].map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
 const assetsDir = assetsFlag && resolve(assetsFlag.slice('--assets='.length));
 const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir, f)]));

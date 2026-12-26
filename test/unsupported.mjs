@@ -30,18 +30,18 @@ const cases = {
   'a caught call, React Native': ["caught(() => getEnforcing('RNSVGSvgViewModule').toDataURL())", 'RNSVGSvgViewModule.toDataURL'],
   'an SDK that only sends': ["getEnforcing('Sender').send(); getEnforcing('Sender').getConstants()", null],
   'another function of that SDK': ["getEnforcing('Sender').send(); caught(() => getEnforcing('Sender').crash())", 'Sender.crash'],
-  'a function that a stand-in does not have': ["caught(() => getEnforcing('Appearance').setAccent())", 'Appearance.setAccent'],
+  'a function that a mock does not have': ["caught(() => getEnforcing('Appearance').setAccent())", 'Appearance.setAccent'],
   'a function that the library does not have either': ["if (getEnforcing('Mine').later) throw new Error('later'); getEnforcing('Mine').now()", null],
   'views that petasos draws': ["show('RCTView'); show('RCTSinglelineTextInputView'); show('RNSVGPath'); show('RNSScreenStack')", null],
-  'a view without a stand-in': ["show('MapView')", 'native view MapView'],
+  'a view without a mock': ["show('MapView')", 'native view MapView'],
   'a view that the app can do without': ["show('AdView')", null],
 };
-writeFileSync(join(dir, 'stand-ins.js'), "__petasos.ignore('Sender', ['send']); __petasos.absent.add('IosOnly'); __petasos.empty.add('AdView'); __petasos.modules.Mine = {now() {}, later: undefined};");
+writeFileSync(join(dir, 'mocks.js'), "__petasos.ignore('Sender', ['send']); __petasos.absent.add('IosOnly'); __petasos.empty.add('AdView'); __petasos.modules.Mine = {now() {}, later: undefined};");
 try {
   await Promise.all(Object.entries(cases).map(async ([name, [code, lacks]], i) => {
     const js = join(dir, `${i}.js`), hbc = join(dir, `${i}.hbc`);
     writeFileSync(js, `${lookups}\n${code};`);
-    execFileSync('node', ['src/pack.mjs', 'android', js, hbc, join(dir, 'stand-ins.js')]);
+    execFileSync('node', ['src/pack.mjs', 'android', js, hbc, join(dir, 'mocks.js')]);
     const input = ['$$petasos("advance", {"ms": 16})', '$$petasos("dismissKeyboard")', '$$petasos("report")'].map(c => c.length + '\n' + c).join('');
     const {stdout, stderr} = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input});
     const [first, second, report] = stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.type === 'lc');

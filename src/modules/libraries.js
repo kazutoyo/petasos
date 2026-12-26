@@ -1,4 +1,4 @@
-// Stand-ins for the platform modules of common UI libraries: react-native-screens, react-native-safe-area-context,
+// Mocks for the platform modules of common UI libraries: react-native-screens, react-native-safe-area-context,
 // react-native-svg, react-native-keyboard-controller and react-native-edge-to-edge.
 (() => {
   const {modules, device} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};

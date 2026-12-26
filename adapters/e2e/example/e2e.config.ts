@@ -1,6 +1,6 @@
 import { petasos } from '../index.ts'
 
-const bundle = (platform: 'ios' | 'android') => new URL(`../../.rn/private/react-native-fantom/petasos-${platform}/app.hbc`, import.meta.url).pathname
+const bundle = (platform: 'ios' | 'android') => new URL(`../../../.rn/private/react-native-fantom/petasos-${platform}/app.hbc`, import.meta.url).pathname
 
 export default {
   tests: '*.e2e.ts',

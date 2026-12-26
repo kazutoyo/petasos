@@ -6,19 +6,19 @@ import {fetchHost, hostDir, hostProblem, installed, packageProblems, pinned, sys
 
 const usage = `usage: petasos <command>
 
-  init                     in the directory of an app: write the files for tests, open the app once, and draft stand-ins
-                           for the native modules that petasos lacks. Keeps files that exist
-  run [--target ios|android] [--no-build] [--optimize] [test files and options of e2e]
-                           bundle the app and run its tests
-  report [--target ios|android]
-                           bundle the app, open it once, and print its screen and what petasos lacks
-  doctor [app directory]   check whether petasos can test the app on this computer. Downloads nothing
+  init                     in the directory of an app: write petasos/, open the app once, and draft mocks for the native
+                           modules that petasos lacks. Keeps files that exist
+  open [link] [--platform ios|android]
+                           bundle the app, open it, print what is on screen, and save a screenshot
+  build [--platform ios|android] [--optimize]
+                           bundle and pack the app into petasos/build, for tests. e2e does this itself
+  doctor [app directory]   check whether petasos can run the app on this computer. Downloads nothing
   fetch                    download the compiled host, about 60 MB, and print where it is
-  pack <ios|android> <bundle.js> <out.hbc> [--assets=<directory>] [--optimize] [stand-ins.js ...]
+  pack <ios|android> <bundle.js> <out.hbc> [--assets=<directory>] [--optimize] [mocks.js ...]
                            put petasos in front of an app bundle and compile it. --optimize takes about six times as
                            long and makes long test runs about a fifth faster
   draft <app directory> [module ...]
-                           draft stand-ins for native modules from their source`;
+                           draft mocks for native modules from their source`;
 
 const script = (name, args) => { process.argv.splice(2, Infinity, ...args); return import(`./${name}.mjs`); };
 const commands = {
@@ -38,7 +38,7 @@ const commands = {
     else {
       const all = packageProblems(app, existsSync(local) ? JSON.parse(readFileSync(local, 'utf8')).packages : undefined), different = all.filter(({id}) => id in declared);
       say(!different.length, 'versions of the libraries with C++', `The host has other versions than the app:\n${different.map(({id, ours, theirs}) => `  ${id}: the app has ${theirs}, the host has ${ours}`).join('\n')}\n` +
-        'Do not change the app for it. Build a host for this app instead: https://github.com/kazutoyo/petasos/blob/main/engine/README.md#other-library-versions');
+        'Do not change the app for it. Build a host for this app instead: https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself');
       // In a monorepo it may belong to another app.
       for (const {id, ours, theirs} of all.filter(({id}) => !(id in declared))) console.log(`note  ${id} ${theirs} is installed, but not in the package.json of the app. If the app uses it, it needs a host with that version instead of ${ours}`);
       if (!missing) console.log(`ok    the host is in ${hostDir()}`); else console.log(`      the host is not downloaded yet. petasos fetch does it (${pinned.tag})`);
@@ -47,8 +47,8 @@ const commands = {
     if (problems.length) { console.log('\n' + problems.join('\n')); process.exitCode = 1; }
   },
   init: async (...args) => (await import('./project.mjs')).init(...args),
-  run: async (...args) => (await import('./project.mjs')).run(...args),
-  report: async (...args) => (await import('./project.mjs')).report(...args),
+  build: async (...args) => (await import('./project.mjs')).build(...args),
+  open: async (...args) => (await import('./project.mjs')).open(...args),
   async fetch() { console.log(await fetchHost(text => console.error(text))); },
   pack: (...args) => script('pack', args),
   draft: (...args) => script('draft', args),

@@ -45,7 +45,7 @@ function run(command, arg) {
         setInterval(() => {}, 1000)
         return
       }
-      if (arg.id === 'Lacking') throw Object.assign(Error('no stand-in\nNot in petasos: Pay.now'), { code: 'UNSUPPORTED_NATIVE' })
+      if (arg.id === 'Lacking') throw Object.assign(Error('no mock\nNot in petasos: Pay.now'), { code: 'UNSUPPORTED_NATIVE' })
       if (arg.id === 'Disabled') throw Object.assign(Error('button is disabled'), { code: 'NOT_ACTIONABLE' })
       timer = virtualMs + 3000
       return {}

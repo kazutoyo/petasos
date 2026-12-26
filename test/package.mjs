@@ -68,59 +68,72 @@ try {
   execFileSync(join(root, 'scripts/bundle.sh'), ['example/index.js', 'android', join(dir, 'app.js')], {cwd: root});
   const packed = petasos(['pack', 'android', 'app.js', 'app.hbc'], {PETASOS_RN: rn});
   assert.equal(packed.status, 0, packed.stderr);
-  write('e2e.config.ts', "import {petasos} from 'petasos';\nexport default {tests: '*.e2e.ts', targets: [{name: 'android', app: {linkBase: 'x://'}, engine: petasos({platform: 'android', network: 'none', bundle: './app.hbc'})}]};");
+  write('e2e.config.ts', "import {petasos} from 'petasos/e2e';\nexport default {tests: '*.e2e.ts', targets: [{name: 'android', app: {linkBase: 'x://'}, engine: petasos({platform: 'android', network: 'none', bundle: './app.hbc'})}]};");
   write('opens.e2e.ts', "import {expect, test} from 'e2e';\ntest('opens', async ({app, screen}) => { await app.open(); await expect(screen.getByTestId('email')).toBeVisible(); });");
-  const e2e = extra => spawnSync(process.execPath, [join(root, 'node_modules/e2e/dist/cli/bin.js'), 'run', '--retries', '0'], {cwd: dir, encoding: 'utf8', env: {...env, ...extra}});
+  const e2e = (extra, args = []) => spawnSync(process.execPath, [join(root, 'node_modules/e2e/dist/cli/bin.js'), 'run', '--retries', '0', ...args], {cwd: dir, encoding: 'utf8', env: {...env, ...extra}});
   const run = e2e({PETASOS_RN: rn});
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const without = e2e({PETASOS_CACHE: join(dir, 'empty')});
   assert.notEqual(without.status, 0);
   assert.match(without.stdout + without.stderr, /npx petasos fetch/);
 
-  // init and run, with a copy in the place of Metro.
+  // init, open and a test, with a copy in the place of Metro. init and open need no e2e.
   rmSync(join(dir, 'node_modules/react-native-worklets'), {recursive: true});
-  write('package.json', '{"private": true, "type": "module", "dependencies": {"react-native": "*"}}');
+  write('package.json', '{"private": true, "dependencies": {"react-native": "*"}}');
   writeFileSync(manifest, JSON.stringify(pinned));
   write('petasos/bundle.sh', 'cp app.js "$2"\n');
   write('.petasos/unrelated', '');
-  const real = {PETASOS_RN: rn}, target = ['--target', 'android'], init = petasos(['init'], real), test = join(dir, 'petasos/tests/opens.e2e.ts');
-  assert.equal(init.status, 0, init.stdout + init.stderr);
+  for (const id of ['e2e', '@e2e-dev']) rmSync(join(dir, 'node_modules', id));
+  const real = {PETASOS_RN: rn}, target = ['--platform', 'android'], init = petasos(['init'], real), mocks = join(dir, 'petasos/mocks.js');
+  assert.equal(init.status, 0, output(init));
   assert.match(init.stdout, /kept {2}petasos\/bundle\.sh/);
-  assert.match(readFileSync(test, 'utf8'), /toBeVisible/);
-  const first = petasos(['run', ...target], real);
-  assert.equal(first.status, 0, first.stdout + first.stderr);
-  writeFileSync(test, readFileSync(test, 'utf8') + '// edited\n');
+  writeFileSync(mocks, readFileSync(mocks, 'utf8') + '// edited\n');
   assert.equal(petasos(['init'], real).status, 0);
-  assert.match(readFileSync(test, 'utf8'), /\/\/ edited/); // a second init keeps what is there
-  assert.doesNotMatch(petasos(['run', ...target], real).stdout, /packed in/); // nothing changed
+  assert.match(readFileSync(mocks, 'utf8'), /\/\/ edited/); // a second init keeps what is there
+  const opened = petasos(['open', ...target], real), picture = join(dir, 'petasos/build/android.png');
+  assert.equal(opened.status, 0, output(opened));
+  assert.match(opened.stdout, /#email[^]*Screenshot: petasos\/build\/android\.png/);
+  assert.equal(readFileSync(picture).toString('hex', 0, 4), '89504e47');
+  assert.doesNotMatch(petasos(['open', ...target], real).stdout, /packed in/); // nothing changed
+  assert.match(petasos(['run'], real).stderr, /no command run/);
   const source = readFileSync(join(dir, 'app.js'), 'utf8'), change = code => writeFileSync(join(dir, 'app.js'), `${source}\n${code}`);
-  // What is not on the screen fails as such, also on a loaded machine and with the retries of CI.
-  writeFileSync(test, readFileSync(test, 'utf8').replace(/screen\.[^]*?\.first\(\)/, "screen.getByText('not there')").replace('toBeVisible()', 'toBeVisible({timeout: 300})'));
-  const absent = petasos(['run', '--no-build', ...target], {...real, CI: '1'});
+  // A link and an answer from network.mts reach the app.
+  change("setTimeout(() => fetch('https://example.test/' + globalThis.__petasos.linkingUrl).then(r => r.text()).then(t => { if (t !== 'x://settings') throw new Error('wrong answer ' + t); globalThis.__petasos.unsupported('answered'); }), 500);");
+  const network = write('petasos/network.mts', "export function network(request: Request) { return new Response(request.url.slice('https://example.test/'.length)) }\n");
+  const linked = petasos(['open', 'x://settings', ...target], real);
+  assert.equal(linked.status, 1, output(linked));
+  assert.match(linked.stdout, /no mock for it[^]*answered/);
+  writeFileSync(network, 'export function network() {}\n');
+  assert.match(petasos(['open', ...target], real).stdout, /has no answer for them:\n {2}GET https:\/\/example\.test\//);
+  assert.match(petasos(['open', '/settings'], real).stderr, /usage/);
+  change('');
+
+  // e2e bundles the app itself, and only for the target that runs.
+  for (const id of ['e2e', '@e2e-dev']) symlinkSync(join(root, 'node_modules', id), join(dir, 'node_modules', id));
+  write('e2e.config.ts', "import {petasos} from 'petasos/e2e';\nexport default {tests: '*.e2e.ts', targets: [{name: 'other', engine: petasos({platform: 'ios', bundle: './missing.hbc'})}, {name: 'petasos', app: {linkBase: 'x://'}, engine: petasos({platform: 'android'})}]};");
+  const opens = join(dir, 'opens.e2e.ts'), test = more => e2e({...real, ...more}, ['--target', 'petasos']);
+  const first = test();
+  assert.equal(first.status, 0, output(first));
+  writeFileSync(opens, "import {expect, test} from 'e2e';\ntest('opens', async ({app, screen}) => { await app.open(); await expect(screen.getByText('not there')).toBeVisible({timeout: 300}); });");
+  const absent = test({CI: '1'}); // what is not on the screen fails as such, also on a loaded machine
   assert.notEqual(absent.status, 0);
   assert.match(output(absent), /toBeVisible failed/);
-  assert.doesNotMatch(output(absent), /retr/i);
   change("RN$registerExceptionListener(e => e.preventDefault()); RN$handleException(new Error('kept quiet'), true, false);");
-  writeFileSync(test, "import {test} from 'e2e';\ntest('opens', async ({app}) => { await app.open(); });");
-  const quiet = petasos(['run', ...target], real);
+  writeFileSync(opens, "import {test} from 'e2e';\ntest('opens', async ({app}) => { await app.open(); });");
+  const quiet = test();
   assert.equal(quiet.status, 0, output(quiet));
   change("ErrorUtils.reportFatalError(new Error('the app has changed'));"); // as Metro does when a module throws
-  const changed = petasos(['run', ...target], real);
+  const changed = test();
   assert.notEqual(changed.status, 0);
-  assert.match(changed.stdout + changed.stderr, /the app has changed/);
-  const report = petasos(['report', ...target], real);
-  assert.equal(report.status, 1);
-  assert.match(report.stdout, /the app has changed[^]*did not open/);
+  assert.match(output(changed), /the app has changed/);
+  const crashed = petasos(['open', ...target], real);
+  assert.equal(crashed.status, 1);
+  assert.match(crashed.stdout, /the app has changed[^]*did not open/);
   writeFileSync(join(dir, 'petasos/bundle.sh'), 'cp app.js elsewhere.js\n'); // the bundle from before must not run
-  assert.match(petasos(['run', ...target], real).stderr, /could not be bundled/);
-  assert.match(petasos(['run', '--no-build', ...target], real).stderr, /no bundle for android yet/);
-  writeFileSync(join(dir, 'petasos/bundle.sh'), 'cp app.js "$2"\n');
-  const config = join(dir, 'petasos/e2e.config.ts');
-  writeFileSync(config, readFileSync(config, 'utf8').replace('./build/', './old/'));
-  assert.match(output(petasos(['run', ...target], real)), /but petasos run built/);
+  assert.match(petasos(['open', ...target], real).stderr, /could not be bundled/);
   writeFileSync(join(dir, 'petasos/bundle.sh'), 'echo no entry; exit 3\n');
-  const broken = petasos(['run', ...target], real);
-  assert.equal(broken.status, 1);
-  assert.match(broken.stderr, /could not be bundled[^]*no entry/);
+  const broken = test();
+  assert.notEqual(broken.status, 0);
+  assert.match(output(broken), /could not be bundled[^]*no entry/);
   console.log('PASS');
 } finally { rmSync(dir, {recursive: true, force: true}); }

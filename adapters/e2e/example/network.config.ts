@@ -6,7 +6,7 @@ export default {
     let calls = 0
     return { name: platform, engine: petasos({
       platform, appKey: 'network',
-      bundle: new URL(`../../.rn/private/react-native-fantom/petasos-${platform}/app.hbc`, import.meta.url).pathname,
+      bundle: new URL(`../../../.rn/private/react-native-fantom/petasos-${platform}/app.hbc`, import.meta.url).pathname,
       network(request) {
         if (request.url !== 'https://example.test/items') return
         const headers = { 'x-petasos-delay': '1500' }

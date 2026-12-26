@@ -1,4 +1,4 @@
-// Drafts stand-ins from the native source that the app links on each platform. It lists what a module has and where,
+// Drafts mocks from the native source that the app links on each platform. It lists what a module has and where,
 // and never makes up an answer: a function left as a comment fails the test and names itself.
 // usage: node src/draft.mjs <app directory> [module ...]   Without a module it lists every module that it finds.
 import {execFile} from 'node:child_process';

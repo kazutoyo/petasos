@@ -1,4 +1,4 @@
-// Stand-in for the native half of React Native Firebase 27: app, auth, remote config, messaging, crashlytics and analytics.
+// Mock for the native half of React Native Firebase 27: app, auth, remote config, messaging, crashlytics and analytics.
 // Auth and Remote Config send the same kind of HTTP requests as the native SDKs, so a test answers them like any other request.
 // The default app uses placeholder keys. An app sets its own with __petasos.firebase, in a file passed to src/pack.mjs.
 // ponytail: a signed-in user is lost when the app restarts. Store it next to MMKV's files when a test needs that.

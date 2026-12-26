@@ -1,6 +1,6 @@
-// Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through engine/.
+// Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through adapters/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
-import {answer} from '../engine/network.mjs';
+import {answer} from './network.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -15,12 +15,13 @@ const t0 = performance.now();
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0;
-const pending = new Map();
+const pending = new Map(), unanswered = new Set();
 async function call(name, arg) {
   const value = await command(name, arg);
   while (pending.size) {
     const result = await Promise.race([...pending.values()].map(item => item.result));
     pending.delete(result.id);
+    if (result.error) unanswered.add(result.error);
     await command('respond', result);
   }
   return value;
@@ -83,7 +84,7 @@ for (const [name, arg] of flow) {
   let error;
   try {
     const value = await (steps[name] ? steps[name](arg) : call(name, arg));
-    if (name === 'report') console.log(JSON.stringify(value));
+    if (name === 'report') console.log(JSON.stringify({...value, unanswered: [...unanswered]}));
     if (name === 'observe') print(value.root);
   } catch (e) { error = e; failed++; }
   first ??= performance.now() - t0;

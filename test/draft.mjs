@@ -57,7 +57,7 @@ class NotLinkedModule : Module() { }`);
   assert.deepEqual(names('RNSign'), ['signIn', 'user (not on Android)']);
   assert.match(stdout, /buy: ShopModule\.swift:5, ShopModule\.kt:4/);
 
-  // The draft is a stand-in file already: a module that a platform lacks is absent there.
+  // The draft is a mock file already: a module that a platform lacks is absent there.
   for (const platform of ['ios', 'android']) {
     const absent = new Set, made = [], add = name => made.push(name);
     new Function('__petasos', '__petasosConfig', stdout)({absent, expoModule: add, ignore: add}, {platform});

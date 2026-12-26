@@ -118,8 +118,8 @@
     const send = key => [key, () => { petasos.ignored.add(`${name}.${key}`); return Promise.resolve(null); }];
     modules[name] = {...emitterMethods, getConstants: () => ({}), ...Object.fromEntries(sends.map(send)), ...entries};
   };
-  // A stand-in may lack a function that the native module has. The app would see `undefined`, as if this version of the library
-  // did not have it, so every name that a stand-in does not mention answers with a function that fails. A stand-in says
+  // A mock may lack a function that the native module has. The app would see `undefined`, as if this version of the library
+  // did not have it, so every name that a mock does not mention answers with a function that fails. A mock says
   // `name: undefined` for what the native module lacks.
   const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx']); // these answer for themselves
   const guarded = name => {
@@ -179,8 +179,8 @@
   // petasos.draws maps a component name to a function that says what the native view draws: a list of paths, images, texts
   // and gradients in the view's own coordinates. native/Drawing.inc has their fields.
   const draws = (petasos.draws = Object.create(null));
-  // The host draws these, or their native half only holds its children, so nothing is missing without a stand-in.
-  // iOS puts RCT in front of some names. The stand-ins in src/modules add those of the libraries.
+  // The host draws these, or their native half only holds its children, so nothing is missing without a mock.
+  // iOS puts RCT in front of some names. The mocks in src/modules add those of the libraries.
   petasos.plain = new Set(['View', 'Text', 'VirtualText', 'SelectableText', 'ScrollView', 'ScrollContentView', 'AndroidHorizontalScrollView', 'AndroidHorizontalScrollContentView',
     'AndroidTextInput', 'SinglelineTextInputView', 'MultilineTextInputView', 'ModalHostView', 'PullToRefreshView', 'AndroidSwipeRefreshLayout', 'ActivityIndicatorView', 'AndroidProgressBar',
     'Switch', 'AndroidSwitch', 'LayoutConformance', 'DebuggingOverlay']);
@@ -252,7 +252,7 @@
     if (isText(f)) return textIn(f);
     return [...children(f)].filter(c => !silent(propsOf(c)) && (ios || propsOf(c).accessible !== true)).map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
   };
-  // iOS tells test tools neither that a view is a heading nor that it can be adjusted, measured with engine/compare.mjs.
+  // iOS tells test tools neither that a view is a heading nor that it can be adjusted, measured with adapters/e2e/compare.mjs.
   const ROLES = {header: ios ? undefined : 'heading', search: 'searchbox', adjustable: ios ? undefined : 'slider', imagebutton: 'button', togglebutton: 'button', none: undefined};
   // Expo Router hands the role of a tab on to its screen, where the platforms ignore it.
   const givenRole = (f, p) => (/^RNSTabsScreen/.test(f.type) ? undefined : p.role ?? p.accessibilityRole);
@@ -743,7 +743,7 @@
       const value = commands[name](arg) ?? {};
       if (name !== 'report' && name !== 'screenshot') {
         if (globalThis.RN$hasHandledFatalException()) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? 'see the log'}`);
-        if (lacking.size && !exploring) fail('UNSUPPORTED_NATIVE', 'the app used native code that petasos has no stand-in for. Add one, or test this on a device');
+        if (lacking.size && !exploring) fail('UNSUPPORTED_NATIVE', 'the app used native code that petasos has no mock for. Add one, or test this on a device');
       }
       reply({ok: true, value});
     } catch (e) {

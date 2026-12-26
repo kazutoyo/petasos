@@ -1,0 +1,145 @@
+# petasos for e2e
+
+petasos can be the engine of [e2e](https://github.com/e2e-inc/e2e), a test framework that also runs tests on simulators, emulators and phones. You keep your tests and your `e2e` command, and add a target.
+
+## Set up
+
+[Set petasos up](../../README.md#get-started) first, so that `npx petasos open` shows the app. Then install e2e, unless the app has it already. petasos works with e2e 0.25 and 0.26.
+
+```sh
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1
+```
+
+Add a target to `e2e.config.ts`:
+
+```ts
+import { petasos } from 'petasos/e2e'
+
+export default {
+  tests: 'e2e/*.e2e.ts',
+  targets: [
+    { name: 'petasos', engine: petasos(), app: { linkBase: 'myapp://' } },
+  ],
+}
+```
+
+```sh
+npx e2e run --target petasos
+```
+
+Each run bundles the app first, so it never tests old code. e2e runs all targets when you do not choose one.
+
+A test looks like this. `npx e2e guide writing-tests` has more.
+
+```ts
+// e2e/login.e2e.ts
+import { test, expect } from 'e2e'
+
+test('sign in', async ({ app, screen }) => {
+  await app.open()
+  await screen.getByLabel('Email').fill('alex@example.com')
+  await screen.getByTestId('login').tap()
+  await expect(screen.getByText('Cart: 0')).toBeVisible()
+  await app.screenshot('signed in') // the run prints where the PNG is
+})
+```
+
+e2e sends anonymous usage data at the end of a run, which can take longer than the tests. `E2E_TELEMETRY_DISABLED=1` turns it off.
+
+## Options
+
+`petasos()` takes these, all optional:
+
+| Option | |
+|---|---|
+| `platform` | `'ios'` or `'android'`. By default `'ios'` on macOS and `'android'` elsewhere, because the fonts of iOS only come with macOS. For both, add two targets |
+| `device` | The screen, such as `{ width: 411, height: 923, scale: 2.625 }` |
+| `network` | A function that answers the app's requests, `'none'` or `'device'`. By default the function in `petasos/network.mts`. See [Networking](#networking) |
+| `optimize` | `true` lets Hermes optimize the bundle. Packing then takes about six times as long and long test runs get about a fifth faster |
+| `bundle` | A bundle that is packed already. Then the run does not bundle the app, and `network` is `'none'` unless you set it. See [Your own bundle](#your-own-bundle) |
+| `env` | Environment variables for the host |
+| `appKey` | The name that the app registered, if it registers more than one |
+| `tester` | Another host program |
+
+## What tests can do
+
+- Each attempt gets a fresh process and storage directory.
+- `app.open()` relaunches the app, as on a device. `app.open('path')` opens a link made from the target's `linkBase`. `app.restart()` keeps the storage and `app.clearState()` empties it.
+- `app.back()` is the hardware button on Android and a swipe from the edge on iOS.
+- What is off screen cannot be found, as on a device. Scroll to it first, for example with `scrollUntilVisible`.
+- A test fails with `the app crashed` on an error that ends a release build of the app on a phone, also while the bundle loads.
+- A test fails with `Not in petasos: ...` when the app used a native function or module without a mock, also when the app or the test caught the error.
+- Secure fields omit text and values. Screenshots show a password as dots.
+- `npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`. The video plays in the app's time, as on a phone. Drawing every frame makes the test much slower, so record only when you want to watch.
+
+## Networking
+
+By default the function in `petasos/network.mts` answers the app's requests. It gets a standard Request and returns a Response or a promise. A request without an answer fails, and its method and URL are in the log. There is no fallback to the internet. A target can have its own function:
+
+```ts
+petasos({
+  network(request) {
+    if (request.url === 'https://example.test/items')
+      return Response.json(['Apple', 'Pear'], { headers: { 'x-petasos-delay': '1500' } })
+  },
+})
+```
+
+petasos removes `x-petasos-delay` and delivers the response after that many virtual milliseconds. Before advancing time on a poll, the engine waits up to 300 real milliseconds for pending answers.
+
+`network: 'none'` lets all requests fail. `network: 'device'` sends real HTTP and HTTPS requests from this computer, so only use it with a test server.
+
+Responses are buffered. There is no device cookie jar, HTTP cache, file upload from a URI or WebSocket connection. Nitro storage and prefetch entries live only for the host process.
+
+## Your own bundle
+
+`npx petasos build` bundles the app into `petasos/build/<platform>.hbc` without running anything, for example to use one bundle in several jobs. To pack a bundle from your own build:
+
+```sh
+npx petasos pack android main.android.js build/app.android.hbc --assets=build/assets [mocks.js ...]
+```
+
+Bundle for production. Packing puts petasos in front of the bundle and compiles it. Files after the output are mocks for your own native modules. `--assets` is the directory your bundler copied the images and fonts to (`--assets-dest` of `expo export:embed` and `react-native bundle`). Without it they are not drawn. Then name the file in the target:
+
+```ts
+petasos({ platform: 'android', bundle: './build/app.android.hbc' })
+```
+
+## Other library versions
+
+The host contains the C++ of Nitro Modules, MMKV, Unistyles, Worklets, Reanimated and Gesture Handler in the versions that `host.json` lists. If `petasos doctor` says that your app has others, [build a host](../../CONTRIBUTING.md#build-the-host-yourself) for the app in a checkout of petasos. Then point petasos at it:
+
+```sh
+export PETASOS_RN=/path/to/petasos/.rn
+```
+
+`PETASOS_CACHE` names another directory for the downloaded host. Prepare it with `npx petasos fetch` for a machine without internet access. `fetch` compares the SHA-256 of the file with the one in `host.json` and unpacks nothing else.
+
+## Compare with a device
+
+Wrap both engines with `traced()` to save what is on screen after each action, run the same tests on both, and compare. Text that a test types is not in the label of its action, but it is on screen, so do not trace tests with secrets.
+
+```ts
+import { mobile } from '@e2e-dev/mobile'
+import { petasos } from 'petasos/e2e'
+import { traced } from 'petasos/e2e/trace'
+
+export default {
+  targets: [
+    { name: 'petasos', engine: traced(petasos({ platform: 'ios' })) },
+    { name: 'simulator', engine: traced(mobile({ platform: 'ios', device: '<udid>' })) },
+  ],
+}
+```
+
+```sh
+npx e2e run --target petasos --output .a
+npx e2e run --target simulator --output .b
+node node_modules/petasos/adapters/e2e/compare.mjs .a .b --ignore='#clock'
+```
+
+It lists what only one side shows, other roles, names, values and states, and views that start more than 12 points apart (`--move=<points>`). `--ignore` takes a regular expression for things that change with time. The exit code is 1 when something differs.
+
+## Work on this adapter
+
+From the root of the repository, `npm test` checks the engine against a fake host, with four intentional failures, and `node test/network.mjs` checks the network protocol. With both sample bundles built, run `cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config network.config.ts`.
