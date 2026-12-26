@@ -75,7 +75,7 @@
     renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {}, inject() { return this.renderers.size; },
     onCommitFiberRoot(_, root) {
       const tag = root.containerInfo?.containerTag ?? root.containerInfo;
-      if (tag === surface) fiberRoot = root;
+      if (tag === surface) { fiberRoot = root; byTag = null; }
     },
     onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {},
   };
@@ -89,7 +89,8 @@
   function* views(fiber = fiberRoot?.current) { for (const f of children(fiber)) { yield f; yield* views(f); } }
   const tagOf = f => f.stateNode.canonical.nativeTag;
   const propsOf = f => f.stateNode.canonical.currentProps;
-  const find = tag => { for (const f of views()) if (tagOf(f) === Number(tag)) return f; return null; };
+  let byTag = null; // built once per commit
+  const find = tag => { byTag ??= new Map([...views()].map(f => [tagOf(f), f])); return byTag.get(Number(tag)) ?? null; };
   const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
   const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
   const rectOf = f => { const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0]; return {x, y, width, height}; };
