@@ -61,7 +61,7 @@
       const answered = nativeViews();
       const logs = surface == null ? [] : host.takeMountingManagerLogs(surface);
       const commands = logs.map(l => /^Command \{.*? tag: (\d+), .*?name: "(\w+)(?:, args: (.*))?"\}$/s.exec(l)).filter(Boolean);
-      if (!pending && !answered && !commands.length) return;
+      if (!petasos.flushGestures?.() && !pending && !answered && !commands.length) return;
       for (const [, tag, name, args] of commands) onCommand(find(tag), name, args ? JSON.parse(args) : []);
     }
   }
@@ -274,7 +274,35 @@
   function touch(f, type, {x, y}, active) {
     const r = rectOf(f);
     const t = {identifier: 0, target: tagOf(f), pageX: x, pageY: y, screenX: x, screenY: y, locationX: x - r.x, locationY: y - r.y, timestamp: perfStart + now, force: 0};
-    return send(f, type, {touches: active ? [t] : [], changedTouches: [t], targetTouches: active ? [t] : []});
+    const payload = {touches: active ? [t] : [], changedTouches: [t], targetTouches: active ? [t] : []};
+    if (type === 'touchCancel') return petasos.view.emit(f, type, payload);
+    return send(f, type, payload);
+  }
+  function finger(target, point, scroller) {
+    const tag = tagOf(target), path = touchedTags(target);
+    touch(target, 'touchStart', point, true);
+    stopScrolls(find(tag));
+    let cancelled = false;
+    const cancel = at => {
+      if (!cancelled && find(tag)) touch(find(tag), 'touchCancel', at, false);
+      cancelled = true;
+    };
+    const gesture = petasos.gestures?.(path, point, scroller, cancel);
+    if (gesture) flush();
+    return {
+      move(at, canScroll) {
+        gesture?.move(at);
+        if (gesture) flush();
+        if (canScroll && (!gesture || gesture.scroll())) { cancel(at); flush(); return true; }
+        if (!cancelled && find(tag)) touch(find(tag), 'touchMove', at, true);
+        return false;
+      },
+      end(at) {
+        gesture?.end(at);
+        if (gesture) flush();
+        return !cancelled && find(tag) && touch(find(tag), 'touchEnd', at, false);
+      },
+    };
   }
   function tapAt(point, ms = 48) {
     let f = hit(point);
@@ -289,13 +317,9 @@
         return;
       }
     }
-    const tag = tagOf(f);
-    touch(f, 'touchStart', point, true);
-    stopScrolls(find(tag));
+    const contact = finger(f, point);
     advance(ms);
-    f = find(tag);
-    if (!f) return;
-    f = touch(f, 'touchEnd', point, false);
+    f = contact.end(point);
     // UIKit focuses the field itself. On Android the same happens in View.onTouchEvent.
     if (f && isInput(f)) focus(f);
     advance(FRAME);
@@ -441,7 +465,6 @@
     const target = hit(from);
     if (!target) return;
     const dx = to.x - from.x, dy = to.y - from.y, axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', delta = axis === 'x' ? dx : dy;
-    const targetTag = tagOf(target);
     let scroller = target, pan = null;
     for (; scroller; scroller = parentView(scroller)) {
       if (pans[scroller.type]?.accepts(scroller, axis, delta)) { pan = pans[scroller.type]; break; }
@@ -452,23 +475,21 @@
     const SLOP = 10; // a scroll view takes over after about 10 points
     const tag = scroller && tagOf(scroller), start = scroller && !pan && scrollInfo(scroller), t0 = now;
     let dragging = false;
-    touch(target, 'touchStart', from, true);
-    stopScrolls(find(targetTag));
+    const contact = finger(target, from, tag);
     while (now - t0 < ms) {
       advance(FRAME);
-      const k = Math.min(1, (now - t0) / ms), point = {x: from.x + dx * k, y: from.y + dy * k}, live = find(targetTag);
+      const k = Math.min(1, (now - t0) / ms), point = {x: from.x + dx * k, y: from.y + dy * k};
       let s = tag != null && find(tag);
-      if (s && !dragging && Math.abs(delta * k) > SLOP) {
+      if (contact.move(point, s && !dragging && Math.abs(delta * k) > SLOP)) {
         dragging = true;
-        if (live) touch(live, 'touchCancel', point, false);
         if (pan) { if (find(tag)) pan.begin(find(tag)); } else scrollEvent(find(tag), 'scrollBeginDrag');
         s = find(tag);
       }
       if (dragging && s && pan) { pan.move(s, (delta * k) / pan.size(s, axis)); flush(); } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
-      else if (!dragging && live) touch(live, 'touchMove', point, true);
     }
-    const live = find(targetTag), s = tag != null && find(tag);
-    if (!dragging) { if (live) touch(live, 'touchEnd', to, false); return; }
+    contact.end(to);
+    const s = tag != null && find(tag);
+    if (!dragging) return;
     if (!s) return;
     if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return; }
     // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond.

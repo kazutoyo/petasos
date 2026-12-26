@@ -26,6 +26,9 @@ const Metro = require('metro');
       'react-native-worklets': path.dirname(from.resolve('react-native-worklets/package.json')),
       'react-native-is-edge-to-edge': path.dirname(path.dirname(edge)),
     };
+    if (process.env.GESTURES_APP) {
+      packages['react-native-gesture-handler'] = path.dirname(from.resolve('react-native-gesture-handler/package.json'));
+    }
     config.watchFolders.push(...Object.values(packages));
     config.resolver.extraNodeModules = packages;
     config.resolver.nodeModulesPaths = [path.join(config.projectRoot, 'node_modules')];
