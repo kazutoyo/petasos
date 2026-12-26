@@ -19,12 +19,7 @@ if [[ ! -d $core ]]; then
   curl -fsSL "https://codeload.github.com/Tencent/MMKV/tar.gz/$sha" | tar -xz -C "$tmp" --strip-components=1
   mv "$tmp" "$core"
 fi
-apply_patch() {
-  git -C "$rn" apply --directory=private/react-native-fantom/tester "$@" "$root/native/fantom.patch"
-}
-if ! apply_patch --reverse --check 2>/dev/null; then
-  apply_patch
-fi
+"$root/scripts/patch-host.sh" "$rn"
 # Make regenerates on changes to CMake inputs. Reconfigure explicitly when
 # switching apps or enabling the native build for the first time.
 args=("PETASOS_NATIVE=$root/native" "PETASOS_NITRO=$nitro" "PETASOS_MMKV=$mmkv" "PETASOS_CORE=$core")

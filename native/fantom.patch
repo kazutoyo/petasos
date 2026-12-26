@@ -1,7 +1,22 @@
-diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 166147b..2e77ae6 100644
---- a/CMakeLists.txt
-+++ b/CMakeLists.txt
+diff --git a/packages/react-native/ReactCommon/react/renderer/mounting/stubs/StubViewTree.cpp b/packages/react-native/ReactCommon/react/renderer/mounting/stubs/StubViewTree.cpp
+index 53c2e40..f338b2c 100644
+--- a/packages/react-native/ReactCommon/react/renderer/mounting/stubs/StubViewTree.cpp
++++ b/packages/react-native/ReactCommon/react/renderer/mounting/stubs/StubViewTree.cpp
+@@ -241,8 +241,8 @@ void StubViewTree::dispatchCommand(
+   auto stream = std::ostringstream();
+ 
+   stream << "Command {type: " << getComponentName(shadowView)
+-         << ", nativeID: " << getNativeId(shadowView) << ", name: \""
+-         << commandName;
++         << ", tag: " << shadowView.tag << ", nativeID: "
++         << getNativeId(shadowView) << ", name: \"" << commandName;
+ 
+   if (!args.empty()) {
+     stream << ", args: " << folly::toJson(args);
+diff --git a/private/react-native-fantom/tester/CMakeLists.txt b/private/react-native-fantom/tester/CMakeLists.txt
+index 166147b..6f23bee 100644
+--- a/private/react-native-fantom/tester/CMakeLists.txt
++++ b/private/react-native-fantom/tester/CMakeLists.txt
 @@ -266,3 +266,7 @@ target_compile_options(fantom_tester
      -std=c++20)
  
@@ -10,10 +25,10 @@ index 166147b..2e77ae6 100644
 +if(PETASOS_NATIVE)
 +  include("${PETASOS_NATIVE}/CMakeLists.txt")
 +endif()
-diff --git a/src/TesterAppDelegate.cpp b/src/TesterAppDelegate.cpp
-index 49acb0e..2365eb3 100644
---- a/src/TesterAppDelegate.cpp
-+++ b/src/TesterAppDelegate.cpp
+diff --git a/private/react-native-fantom/tester/src/TesterAppDelegate.cpp b/private/react-native-fantom/tester/src/TesterAppDelegate.cpp
+index 49acb0e..0c4848c 100644
+--- a/private/react-native-fantom/tester/src/TesterAppDelegate.cpp
++++ b/private/react-native-fantom/tester/src/TesterAppDelegate.cpp
 @@ -39,6 +39,11 @@
  #include <string>
  #include <vector>
@@ -41,10 +56,10 @@ index 49acb0e..2365eb3 100644
      if (countLine.empty()) {
        continue;
      }
-diff --git a/src/stubs/StubQueue.cpp b/src/stubs/StubQueue.cpp
-index 1016b3f..6b55f32 100644
---- a/src/stubs/StubQueue.cpp
-+++ b/src/stubs/StubQueue.cpp
+diff --git a/private/react-native-fantom/tester/src/stubs/StubQueue.cpp b/private/react-native-fantom/tester/src/stubs/StubQueue.cpp
+index 1016b3f..cfbd3ba 100644
+--- a/private/react-native-fantom/tester/src/stubs/StubQueue.cpp
++++ b/private/react-native-fantom/tester/src/stubs/StubQueue.cpp
 @@ -7,6 +7,11 @@
  
  #include "StubQueue.h"

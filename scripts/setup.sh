@@ -8,6 +8,7 @@ export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 if [ ! -d .rn ]; then git init -q .rn; git -C .rn remote add origin https://github.com/react/react-native.git; fi
 cd .rn
 git fetch -q --depth 1 origin $SHA && git checkout -q $SHA
+../scripts/patch-host.sh .
 # React Native's codegen script calls yarn outside the repo, where corepack may pick yarn 4.
 mkdir -p .bin; printf '#!/bin/bash\nexec corepack yarn@1.22.22 "$@"\n' > .bin/yarn; chmod +x .bin/yarn; export PATH=$PWD/.bin:$PATH
 yarn install --frozen-lockfile --non-interactive
