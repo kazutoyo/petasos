@@ -9,6 +9,14 @@ npm install --prefix ../petasos/engine
 npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 ../petasos/engine
 ```
 
+In an app that uses pnpm or bun, replace the second command. bun copies the
+directory unless the path starts with `link:`.
+
+```sh
+pnpm add -D e2e@0.26.1 @e2e-dev/core@0.26.1 ../petasos/engine
+bun add -D e2e@0.26.1 @e2e-dev/core@0.26.1 link:../petasos/engine
+```
+
 Bundle your app for production as usual, then pack it with the petasos driver.
 Packing also compiles it to bytecode. Files after the output are stand-ins for
 your own native modules, see `src/modules` for examples.

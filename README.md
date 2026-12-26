@@ -27,7 +27,15 @@ This is an early experiment, for iOS and Android apps on macOS, and for Android 
 
 ## Try it
 
-You need macOS, the Android SDK (platform 37, NDK 28.2, CMake 3.30.5), Node 22.23 or later and about 6 GB of free disk space. The first build took about 6 minutes on an M2 Max.
+You need macOS, the Android SDK, JDK 17 or later, Node 22.23 or later and about 6 GB of free disk space. The first build took about 6 minutes on an M2 Max.
+
+Install the parts of the SDK with its command-line tools ("Android SDK Command-line Tools" in Android Studio's SDK Manager):
+
+```bash
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
+```
+
+Then build and try the sample app:
 
 ```bash
 scripts/setup.sh                  # fetches a pinned React Native into .rn/ and builds the host

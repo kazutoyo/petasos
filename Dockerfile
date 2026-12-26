@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=node:22.23.0-bookworm /usr/local /usr/local
 # The C++ library of Android and iOS. Packages with native code are only written for that one.
 ENV CXXFLAGS=-stdlib=libc++
-ENV CC=clang-18 CXX=clang++-18 ANDROID_HOME=/opt/android COREPACK_ENABLE_DOWNLOAD_PROMPT=0 LANG=C.UTF-8
+ENV CC=clang-18 CXX=clang++-18 ANDROID_HOME=/opt/android LANG=C.UTF-8
 # Google has no Android tools for Linux on arm64. The build only needs CMake, and that the rest seems to be there.
 RUN cd $(mkdir -p $ANDROID_HOME && echo $ANDROID_HOME) \
   && mkdir -p cmake/3.30.5/bin ndk/28.2.13676358 cmdline-tools/latest/bin \

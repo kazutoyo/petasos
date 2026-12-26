@@ -27,7 +27,15 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 
 ## 試す
 
-macOS、Android SDK（platform 37、NDK 28.2、CMake 3.30.5）、Node 22.23 以降、約 6 GB の空き容量が必要です。初回のビルドは M2 Max で約 6 分かかりました。
+macOS、Android SDK、JDK 17 以降、Node 22.23 以降、約 6 GB の空き容量が必要です。初回のビルドは M2 Max で約 6 分かかりました。
+
+SDK の部品は、付属のコマンドラインツール（Android Studio の SDK Manager にある「Android SDK Command-line Tools」）で入れます。
+
+```bash
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
+```
+
+続けて、ビルドしてサンプルアプリを動かします。
 
 ```bash
 scripts/setup.sh                  # 固定した版の React Native を .rn/ に取得し、ホストをビルドする
