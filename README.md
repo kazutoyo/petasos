@@ -60,3 +60,7 @@ test('sign in', async ({ screen }) => {
 ## Learn more
 
 - [RFC 0001: A headless host based on Fantom](docs/rfcs/0001-headless-host.md) covers the design, the alternatives considered, the measurements and the known differences from a device.
+
+## License
+
+[MIT](LICENSE). Parts follow code from other projects, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

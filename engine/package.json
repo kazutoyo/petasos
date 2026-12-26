@@ -1,6 +1,7 @@
 {
   "name": "petasos",
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "exports": { ".": "./index.ts", "./trace": "./trace.ts" },
   "scripts": { "test": "node test/compare.mjs && node test/run.mjs" },

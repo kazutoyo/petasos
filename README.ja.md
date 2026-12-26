@@ -60,3 +60,7 @@ test('ログインできる', async ({ screen }) => {
 ## 詳しい資料
 
 - [RFC 0001: A headless host based on Fantom](docs/rfcs/0001-headless-host.md)（英語）に、設計、比較した方式、計測結果、実機との既知の差をまとめています。
+
+## ライセンス
+
+[MIT](LICENSE) です。他のプロジェクトのコードを元にした部分は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にまとめています。
