@@ -44,9 +44,12 @@ try {
       if (value.includes('Android')) expo.modules.AsyncCheckPassed;
     });
   `);
-  const script = fileURLToPath(new URL('../scripts/boot.sh', import.meta.url));
-  const output = execFileSync(script, [bundle], {encoding: 'utf8'});
-  const report = JSON.parse(output.match(/^PETASOS_REPORT (.*)$/m)[1]);
+  const root = fileURLToPath(new URL('..', import.meta.url)), packed = join(dir, 'test.hbc');
+  execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'android', bundle, packed]);
+  const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const query = '$$petasos("report")';
+  const output = execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: `${query.length}\n${query}`});
+  const report = JSON.parse(output.split('\n').find(l => l.includes('"type":"lc"'))).value.expo;
   assert.deepEqual(report, {
     missingModules: ['Absent', 'Absent', 'AsyncCheckPassed'],
     unimplemented: ['ExpoAsset.downloadAsync'],

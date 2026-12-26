@@ -68,7 +68,8 @@
   }
   // TurboModuleRegistry asks this function first. `nativeModuleProxy` itself is read-only.
   // ponytail: libraries that read `NativeModules.X` directly only see the host's modules.
-  globalThis.__turboModuleProxy = name => modules[name] ?? null;
+  const missing = new Set();
+  globalThis.__turboModuleProxy = name => modules[name] ?? nativeModules[name] ?? (missing.add(name), null);
 
   // --- View tree. React reports every commit to this hook, also in production builds. ---
   globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
@@ -473,6 +474,8 @@
     openLink({url}) { emit('url', {url}); flush(); advance(FRAME); },
     back() { if (ios) fail('UNSUPPORTED', 'iOS has no back button'); emit('hardwareBackPress'); flush(); advance(FRAME); },
     advance({ms}) { advance(ms); },
+    // What the app asked for and the host does not have. Many of these are optional for the app.
+    report() { return {turboModules: [...missing], expo: petasos.expo}; },
     screenshot(path) { host.takeScreenshot(surface).saveToFile(path); },
   };
   globalThis.$$petasos = (name, arg) => {
