@@ -177,6 +177,14 @@ Do not change the app only to make petasos pass, and do not weaken a test. If pe
 
 A stand-in is the JavaScript half of a native module that petasos does not have. Put those of the app in `.petasos/stand-ins.js`, which runs before the app. Answer as a freshly installed app on a phone would, and read the library's native source or types for names and values. A type does not say what a function answers. If there is only a type, ask the user, or leave the function out so that the test fails and names it. Do not invent a success that hides a problem: purchases, ads and logins should answer "nothing there".
 
+Start from a draft. It names the native source of each module on both platforms and lists its functions with their lines:
+
+```sh
+node "$PETASOS/src/draft.mjs" . MyExpoModule MyAnalytics >> .petasos/stand-ins.js   # without a module it lists all of them
+```
+
+Every function is a comment, so using it still fails the test. Open the source at the line, and add an entry only for the functions that the app uses and whose answer you found there. The draft comes from a text search, so it can miss a function or list a helper. For a module that autolinking puts on one platform only, it marks the module as absent on the other.
+
 ```js
 (() => {
   const { expoModule, ignore, modules } = __petasos, ios = __petasosConfig.platform === 'ios'
