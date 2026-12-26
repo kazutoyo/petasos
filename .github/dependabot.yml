@@ -1,0 +1,12 @@
+# Only the actions, which are pinned by commit. The versions of the npm packages have to fit the compiled host.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

@@ -1,4 +1,4 @@
-<img src="docs/logo.png" alt="petasos logo: a hat with wings" width="160">
+<img src="https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/logo.png" alt="petasos logo: a hat with wings" width="160">
 
 # petasos
 
@@ -6,7 +6,7 @@
 
 **Check how your React Native app behaves in seconds, without a simulator, an emulator or a phone.** petasos runs your app's real JavaScript in a small command-line program. It opens the app and shows what is on screen, as text and as a screenshot. It can also run your end-to-end tests. It works on a laptop and on a plain Linux machine, so you, a CI job or a coding agent can check a change right after it is made.
 
-![The same seven tests side by side: petasos finishes in 2.14 seconds, an iOS simulator in 71 seconds](docs/comparison.gif)
+![The same seven tests side by side: petasos finishes in 2.14 seconds, an iOS simulator in 71 seconds](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
 
 *Seven tests of the same app on an M2 Max, already built on both sides, petasos with `--optimize`. From a change in the code to the result it takes about 5 seconds. [More about the speed](#speed)*
 
@@ -245,6 +245,7 @@ The recording shows those seven tests with petasos' `--optimize`. Without that o
 - [Roadmap](docs/roadmap.md): what comes next
 - [CONTRIBUTING.md](CONTRIBUTING.md): work on petasos, or build the host yourself
 - [Issues](https://github.com/kazutoyo/petasos/issues): if your app does not work, please tell us, without private details of the app
+- [Security](SECURITY.md): how to report a vulnerability, and how the package is built and published
 
 The name comes from the petasos, the winged hat of the Greek god Hermes.
 

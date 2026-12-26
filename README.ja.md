@@ -1,4 +1,4 @@
-<img src="docs/logo.png" alt="petasos のロゴ。翼のついた帽子" width="160">
+<img src="https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/logo.png" alt="petasos のロゴ。翼のついた帽子" width="160">
 
 # petasos
 
@@ -6,7 +6,7 @@
 
 **React Native アプリの動作を、シミュレータもエミュレータも実機も使わずに、数秒で確かめるツールです。** 小さなコマンドラインのプログラムが、アプリの JavaScript をそのまま実行します。アプリを開き、画面の内容をテキストとスクリーンショットで表示します。E2E テストの実行にも使えます。手元のノート PC でも普通の Linux マシンでも動くので、自分で確かめるときも、CI やコーディングエージェントに任せるときも、変更した直後に動作を確認できます。
 
-![同じ 7 本のテストを並べた録画。petasos は 2.14 秒、iOS シミュレータは 71 秒で終わる](docs/comparison.gif)
+![同じ 7 本のテストを並べた録画。petasos は 2.14 秒、iOS シミュレータは 71 秒で終わる](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
 
 *同じアプリのテスト 7 本を M2 Max で実行。どちらもビルド済みで、petasos は `--optimize` 付きです。コードを変更してから結果が出るまでは約 5 秒です。[速さの詳細](#速さ)*
 
@@ -245,6 +245,7 @@ e2e のポッドキャストアプリのテスト 7 本を petasos とシミュ�
 - [ロードマップ](docs/roadmap.md)（英語）: 今後の予定
 - [CONTRIBUTING.md](CONTRIBUTING.md)（英語）: petasos の開発と、ホストのビルド
 - [Issues](https://github.com/kazutoyo/petasos/issues): アプリが動かないときは教えてください。その際、アプリの非公開の情報は書かないでください
+- [セキュリティ](SECURITY.md)（英語）: 脆弱性の報告方法と、パッケージを作って公開する仕組み
 
 名前は、ギリシャ神話のヘルメスがかぶる翼のついた帽子「ペタソス」から取りました。
 
