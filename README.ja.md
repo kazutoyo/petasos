@@ -27,28 +27,31 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 
 ## 試す
 
-macOS、Android SDK、JDK 17 以降、Node 22.23 以降、約 6 GB の空き容量が必要です。初回のビルドは M2 Max で約 6 分かかりました。
-
-SDK の部品は、付属のコマンドラインツール（Android Studio の SDK Manager にある「Android SDK Command-line Tools」）で入れます。
+Node 22.23 以降と、macOS 14 以降、または glibc 2.39 以降の Linux（Ubuntu 24.04 など）が必要です。
 
 ```bash
-"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
-```
-
-続けて、ビルドしてサンプルアプリを動かします。
-
-```bash
-scripts/setup.sh                  # 固定した版の React Native を .rn/ に取得し、ホストをビルドする
+scripts/setup.sh                  # ビルド済みのホストを .rn/ にダウンロードする（最大で約 60 MB）
 scripts/test.sh                   # example/App.js に example/flow.mjs を流す
 scripts/test.sh --shots=/tmp/out  # 手順ごとの画面を PNG でも保存する
 ```
 
-Linux では Docker を使います。イメージは 4.2 GB で、作るのに約 7 分かかります。ほかに用意するものはありません。設定は Android にしてください。iOS の設定には、macOS にしか付いてこないフォントが必要です。
+Linux では、設定を Android にしてください。iOS の設定には、macOS にしか付いてこないフォントが必要です。`Dockerfile` もあります。
+
+ダウンロードするホストには、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが、[prebuilt/package.json](prebuilt/package.json) に書いた版で入っています。自分のアプリに合うかどうかは `scripts/build-native.sh <アプリのディレクトリ>` で分かります。合わない場合は、自分でホストをビルドします。
+
+### ホストを自分でビルドする
+
+JDK 17 以降、約 6 GB の空き容量、Android SDK の一部の部品が必要です。M2 Max で約 6 分かかりました。部品は、SDK 付属のコマンドラインツール（Android Studio の SDK Manager にある「Android SDK Command-line Tools」）で入れます。
 
 ```bash
-docker build -t petasos .
-docker run --rm petasos scripts/test.sh android
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
+scripts/setup.sh --build                          # 固定した版の React Native を .rn/ に取得し、ホストをビルドする
+scripts/build-native.sh <アプリのディレクトリ>    # アプリが使うパッケージの C++ コードを加える
 ```
+
+Linux では `docker build --build-arg SETUP=--build -t petasos .` が最初の 2 つを行います。Android SDK は要りません。イメージは 4.2 GB です。
+
+## テストを書く
 
 テストは E2E フレームワーク [e2e](https://github.com/e2e-inc/e2e) で書きます。同じファイルをシミュレータや実機でも動かせます。
 

@@ -1,6 +1,6 @@
 # petasos for e2e
 
-Use Node 24 and a local checkout with the host built by `scripts/setup.sh`.
+Use Node 24 and a local checkout with the host that `scripts/setup.sh` downloads or builds.
 Install the engine dependencies and link the checkout into your app.
 Keep the link so Node can strip TypeScript outside `node_modules`.
 

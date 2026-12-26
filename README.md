@@ -27,28 +27,31 @@ This is an early experiment, for iOS and Android apps on macOS, and for Android 
 
 ## Try it
 
-You need macOS, the Android SDK, JDK 17 or later, Node 22.23 or later and about 6 GB of free disk space. The first build took about 6 minutes on an M2 Max.
-
-Install the parts of the SDK with its command-line tools ("Android SDK Command-line Tools" in Android Studio's SDK Manager):
+You need Node 22.23 or later, and macOS 14 or later or Linux with glibc 2.39 or later, such as Ubuntu 24.04.
 
 ```bash
-"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
-```
-
-Then build and try the sample app:
-
-```bash
-scripts/setup.sh                  # fetches a pinned React Native into .rn/ and builds the host
+scripts/setup.sh                  # downloads the compiled host into .rn/, about 60 MB at most
 scripts/test.sh                   # runs example/flow.mjs against example/App.js
 scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
 ```
 
-On Linux, use Docker. The image takes 4.2 GB and about 7 minutes to build, and nothing else has to be installed. Use it with Android settings: iOS settings need fonts that only come with macOS.
+On Linux, use Android settings: iOS settings need fonts that only come with macOS. There is also a `Dockerfile`.
+
+The downloaded host contains the C++ code of fixed versions of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, listed in [prebuilt/package.json](prebuilt/package.json). `scripts/build-native.sh <app directory>` says whether they fit your app. If they do not, build your own host.
+
+### Build the host yourself
+
+This needs JDK 17 or later, about 6 GB of free disk space and some parts of the Android SDK. It took about 6 minutes on an M2 Max. Install the parts with the SDK's command-line tools ("Android SDK Command-line Tools" in Android Studio's SDK Manager):
 
 ```bash
-docker build -t petasos .
-docker run --rm petasos scripts/test.sh android
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
+scripts/setup.sh --build                    # fetches a pinned React Native into .rn/ and builds the host
+scripts/build-native.sh <app directory>     # adds the C++ code of your app's packages
 ```
+
+On Linux, `docker build --build-arg SETUP=--build -t petasos .` does the first two steps without an Android SDK. The image takes 4.2 GB.
+
+## Write tests
 
 Tests are written with the [e2e](https://github.com/e2e-inc/e2e) framework. The same file can also run on a simulator or a phone.
 

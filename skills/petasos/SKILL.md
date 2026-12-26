@@ -24,23 +24,29 @@ Everything below calls it `$PETASOS`. Take the first that exists:
 2. In the app: `realpath .petasos/node_modules/petasos/..` or `realpath node_modules/petasos/..`.
 3. A sibling directory `../petasos`.
 
-If there is none, ask the user where to put it. It needs about 6 GB and 6 minutes, and macOS or Docker on Linux. Then:
+If there is none, ask the user where to put it. In a cloud environment without a user to ask, use `../petasos`. It needs macOS 14 or Linux with glibc 2.39 (Ubuntu 24.04), and Node 22.23. Then:
 
 ```sh
 git clone https://github.com/kazutoyo/petasos.git "$PETASOS"
 npm install --prefix "$PETASOS/engine"
-"$PETASOS/scripts/setup.sh"   # says what is missing, such as a JDK or a part of the Android SDK
+"$PETASOS/scripts/setup.sh"   # downloads the compiled host
 ```
+
+If there is no host to download, or it does not fit the app (see below), `setup.sh --build` compiles one. That needs about 6 GB, 6 minutes, a JDK and parts of the Android SDK, and it says what is missing. Ask the user first.
+
+On Linux only the `android` target is accurate. Leave the `ios` target out there, and say that iOS was not checked.
 
 ## Set up an app, once
 
-1. If the app uses Nitro Modules, MMKV, Unistyles, Worklets, Reanimated or Gesture Handler, link their C++ into the host:
+1. If the app uses Nitro Modules, MMKV, Unistyles, Worklets, Reanimated or Gesture Handler, their C++ in the host must have the versions of the app:
 
    ```sh
    "$PETASOS/scripts/build-native.sh" <app directory>
    ```
 
-   A checkout is linked for **one app at a time**. This prints which one, or nothing:
+   With a downloaded host this only compares the versions. If it says that they differ, run `"$PETASOS/scripts/setup.sh" --build` and then this command again. Do not change the app's versions for it.
+
+   With a host built here it compiles them. Such a checkout is linked for **one app at a time**. This prints which one, or nothing:
 
    ```sh
    sed -n 's/^PETASOS_APP:.*=//p' "$PETASOS/.rn/private/react-native-fantom/build/tester-opt/CMakeCache.txt"

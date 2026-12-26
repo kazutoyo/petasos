@@ -47,8 +47,12 @@ if(PETASOS_UNISTYLES)
   # Quoted sibling includes take precedence over -I. Substitute only the
   # Fabric platform adapter, including when pulled in by ShadowTreeManager.h.
   set(overlay "${include}/unistyles.yaml")
+  # On macOS CMake writes /private/tmp as /tmp.
+  string(REGEX REPLACE "^/private/" "/" short "${uni}")
   file(WRITE "${overlay}" "{ 'version': 0, 'roots': [
     { 'type': 'file', 'name': '${uni}/shadowTree/NativeProps.h',
+      'external-contents': '${CMAKE_CURRENT_LIST_DIR}/NativeProps.h' },
+    { 'type': 'file', 'name': '${short}/shadowTree/NativeProps.h',
       'external-contents': '${CMAKE_CURRENT_LIST_DIR}/NativeProps.h' }] }")
   set_property(SOURCE ${styles} "${CMAKE_CURRENT_LIST_DIR}/Unistyles.cpp" APPEND PROPERTY
     COMPILE_OPTIONS -ivfsoverlay "${overlay}" -Wno-error)

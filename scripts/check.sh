@@ -3,7 +3,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."; log=$(mktemp -d); trap 'rm -rf "$log"' EXIT; failed=0
 cache=${PETASOS_RN:-.rn}/private/react-native-fantom/build/tester-opt/CMakeCache.txt
-has() { for name; do grep -q "^PETASOS_$name:UNINITIALIZED=." "$cache" || return 1; done; } # linked by scripts/build-native.sh
+has() { [ ! -e "${PETASOS_RN:-.rn}/prebuilt.json" ] || return 0; for name; do grep -q "^PETASOS_$name:UNINITIALIZED=." "$cache" || return 1; done; } # linked by scripts/build-native.sh
 run() { local name=$1; shift; "$@" > "$log/$name" 2>&1; echo $? > "$log/$name.status"; }
 report() { for name; do if [ "$(cat "$log/$name.status")" = 0 ]; then echo "ok    $name"; else echo "FAIL  $name"; tail -40 "$log/$name"; failed=1; fi; done; }
 run ios scripts/test.sh ios & run android scripts/test.sh android & wait

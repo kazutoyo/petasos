@@ -2,7 +2,7 @@
 FROM ubuntu:24.04 AS tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates clang-18 cmake curl git libc++-18-dev libc++abi-18-dev libicu-dev libjpeg-dev libssl-dev libwebp-dev \
-    ninja-build openjdk-17-jdk-headless openssl perl python3 unzip xz-utils zlib1g-dev \
+    ninja-build patchelf openjdk-17-jdk-headless openssl perl python3 unzip xz-utils zlib1g-dev \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=node:22.23.0-bookworm /usr/local /usr/local
 # The C++ library of Android and iOS. Packages with native code are only written for that one.
@@ -17,8 +17,15 @@ RUN cd $(mkdir -p $ANDROID_HOME && echo $ANDROID_HOME) \
 WORKDIR /petasos
 
 FROM tools
+# --build compiles the host, which takes several minutes. Without it a finished one is downloaded.
+ARG SETUP=
+COPY Dockerfile ./
 COPY native native
 COPY scripts scripts
-RUN scripts/setup.sh && rm -rf ~/.gradle /usr/local/share/.cache
+COPY prebuilt prebuilt
+COPY example example
+COPY src/bundle.js src/
+COPY test/assets-app.js test/intl-app.js test/
+RUN scripts/setup.sh $SETUP && rm -rf ~/.gradle /usr/local/share/.cache
 COPY . .
 RUN npm ci --prefix engine

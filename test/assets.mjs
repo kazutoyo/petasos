@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {basename, join, resolve} from 'node:path';
+import {join, resolve} from 'node:path';
 import {inflateSync} from 'node:zlib';
 
 // The color at a point of the screen, in a PNG of 8-bit RGBA.
@@ -33,14 +33,12 @@ const dir = mkdtempSync(join(fantom, 'assets-')), files = join(dir, 'files');
 try {
   mkdirSync(join(files, 'fonts'), {recursive: true}); mkdirSync(join(files, 'images'));
   copyFileSync(join(rn, 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSansMono.ttf'), join(files, 'fonts/app.ttf'));
-  copyFileSync('src/bundle.js', join(dir, 'bundle.js'));
-  copyFileSync('test/assets-app.js', join(dir, 'index.js'));
   for (const platform of ['ios', 'android']) {
     writeFileSync(join(files, 'images/dot.png'), png);
     writeFileSync(join(files, 'images/turned.jpg'), Buffer.from(jpeg, 'base64'));
     writeFileSync(join(files, 'images/flat.webp'), Buffer.from(webp, 'base64'));
     const js = join(dir, `${platform}.js`);
-    execFileSync('node', [join(dir, 'bundle.js'), join(basename(dir), 'index.js'), js, platform], {stdio: 'pipe'});
+    execFileSync('scripts/bundle.sh', ['test/assets-app.js', platform, js], {stdio: 'pipe'});
     const run = (...flags) => {
       const hbc = js.replace('.js', '.hbc');
       execFileSync('node', ['src/pack.mjs', platform, js, hbc, ...flags], {stdio: 'pipe'});

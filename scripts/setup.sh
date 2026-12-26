@@ -1,13 +1,24 @@
 #!/bin/bash
-# Fetches the pinned React Native and builds the headless host into .rn/. Needs JDK 17+, Node 22.23+, about 6 GB of
-# free disk and the parts of the Android SDK listed below.
+# Puts the headless host into .rn/. Downloads it when there is one for these sources and this computer. Otherwise, or with
+# --build, fetches the pinned React Native and builds it. That needs JDK 17+, about 6 GB of free disk and the parts of the
+# Android SDK listed below. usage: scripts/setup.sh [--build]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SHA=487484e8c87860f188a7d2c83b97c612d453848f
-export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
-unset ANDROID_SDK_ROOT # Hermes' build prefers it
 stop() { echo "setup.sh: $1" >&2; exit 1; }
 node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 22 || a == 22 && b >= 23 ? 0 : 1)' || stop "Node 22.23 or later is needed."
+if [ "${1:-}" != --build ] && [ ! -d .rn/.git ]; then
+  name=$(scripts/host-name.sh)
+  if grep -qs "\"$name\"" .rn/prebuilt.json; then echo "The host is up to date ($name)."; exit; fi
+  tag=$(echo "$name" | cut -d- -f1,2); rm -rf .rn.new; mkdir .rn.new
+  if curl -fsSL "https://github.com/kazutoyo/petasos/releases/download/$tag/$name.tar.gz" | tar -xz -C .rn.new 2> /dev/null; then
+    rm -rf .rn; mv .rn.new .rn; echo "Downloaded the host ($name)."; exit
+  fi
+  rm -rf .rn.new; echo "There is no host to download for $name. Building it, which takes several minutes."
+fi
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+unset ANDROID_SDK_ROOT # Hermes' build prefers it
+[ "$(uname)" != Darwin ] || export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
 [ "$("$java" -version 2>&1 | sed -nE 's/.*version "([0-9]+).*/\1/p')" -ge 17 ] 2> /dev/null || stop "JDK 17 or later is needed. Set JAVA_HOME to it."
 sdk=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
@@ -15,6 +26,7 @@ sdk=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
 for part in ndk/28.2.13676358 cmake/3.30.5; do
   [ -d "$ANDROID_HOME/$part" ] || stop "$ANDROID_HOME/$part is missing. Run: $sdk 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'"
 done
+[ ! -e .rn/prebuilt.json ] || rm -rf .rn
 if [ ! -d .rn ]; then git init -q .rn; git -C .rn remote add origin https://github.com/react/react-native.git; fi
 cd .rn
 ../scripts/fonts.sh

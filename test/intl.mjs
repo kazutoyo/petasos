@@ -2,14 +2,12 @@
 // usage: node test/intl.mjs
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {copyFileSync, mkdtempSync, rmSync} from 'node:fs';
-import {basename, join, resolve} from 'node:path';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 
 const fantom = join(resolve(process.env.PETASOS_RN ?? '.rn'), 'private/react-native-fantom'), dir = mkdtempSync(join(fantom, 'intl-'));
 try {
-  copyFileSync('src/bundle.js', join(dir, 'bundle.js'));
-  copyFileSync('test/intl-app.js', join(dir, 'index.js'));
-  execFileSync('node', [join(dir, 'bundle.js'), join(basename(dir), 'index.js'), join(dir, 'app.js'), 'android'], {stdio: 'pipe'});
+  execFileSync('scripts/bundle.sh', ['test/intl-app.js', 'android', join(dir, 'app.js')], {stdio: 'pipe'});
   execFileSync('node', ['src/pack.mjs', 'android', join(dir, 'app.js'), join(dir, 'app.hbc')], {stdio: 'pipe'});
   const input = ['$$petasos("launch")', '$$petasos("observe")'].map(c => c.length + '\n' + c).join('');
   const {stdout, stderr} = spawnSync(join(fantom, 'build/tester-opt/fantom_tester'), ['--bundlePath', join(dir, 'app.hbc'), '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input});

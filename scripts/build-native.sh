@@ -1,8 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-app=$(realpath "${1:?usage: scripts/build-native.sh <app directory>}")
 rn=$(realpath "${PETASOS_RN:-$root/.rn}")
+app=$(realpath "${1:?usage: scripts/build-native.sh <app directory>}")
+if [ -e "$rn/prebuilt.json" ]; then
+  # A downloaded host cannot be changed. It fits when the app has the same versions of the packages that it uses.
+  node -e '
+    const [file, app] = process.argv.slice(1), {packages} = JSON.parse(require("fs").readFileSync(file)); let differs = 0;
+    for (const [id, ours] of Object.entries(packages)) {
+      let theirs; try { theirs = require(require.resolve(id + "/package.json", {paths: [app]})).version; } catch { continue; }
+      if (theirs !== ours) { differs = 1; console.error(`${id}: the app has ${theirs}, the downloaded host has ${ours}`); }
+    }
+    if (differs) console.error("Build a host for this app: scripts/setup.sh --build, then this script again."); else console.log("The downloaded host fits this app.");
+    process.exit(differs)' "$rn/prebuilt.json" "$app"
+  exit
+fi
 tester=$rn/private/react-native-fantom/tester
 build=$rn/private/react-native-fantom/build/tester-opt
 cmake=$(sed -n 's/^CMAKE_COMMAND:INTERNAL=//p' "$build/CMakeCache.txt")

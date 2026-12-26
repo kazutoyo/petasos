@@ -31,7 +31,7 @@ No pull requests go to React Native for now, because this project is still an ex
 - The clock is virtual and advances in 16 ms frames. Timers, animations, `Date.now()` and `performance.now()` share it.
 - `src/pack.mjs` puts the driver and the stand-ins in front of an app bundle for one platform and compiles it. `engine/` connects the result to the e2e framework. `src/run.mjs` sends a list of steps, for work on petasos itself.
 - `src/modules` holds the native halves of libraries, written in JavaScript: screens and headers, pager, gestures, networking, Expo modules, Firebase and others.
-- `scripts/setup.sh` pins the React Native commit. Set `PETASOS_RN=<path>` to use a checkout that is already built.
+- `scripts/setup.sh` downloads a compiled host, or builds one from a pinned React Native commit, see [Compiled hosts](#compiled-hosts). Set `PETASOS_RN=<path>` to use another one.
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
@@ -51,16 +51,26 @@ These tools check the host:
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
+### Compiled hosts
+
+`.github/workflows/host.yml` checks every change on macOS and Linux, on arm64 and x86-64, and publishes compiled hosts as GitHub releases.
+
+- `scripts/host-name.sh` hashes everything that goes into the host. The hash is the name of the release, so a checkout always finds the host that belongs to it, and there is no version to maintain. A push to main compiles and publishes only when the hash is new. Until that has finished, `scripts/setup.sh` finds nothing to download and builds.
+- `scripts/package.sh` keeps the layout of `.rn/`, with the tester, the Hermes compiler, the fonts and the finished bundles of the apps that the checks run. Metro and React Native's sources are left out, so nothing else can be bundled with it. An app brings its own Metro.
+- The packages in `prebuilt/package.json` are compiled in. The C++ and the JavaScript of a package have to come from the same version, so `scripts/build-native.sh` compares the versions and refuses a host that differs from the app. An app without these packages can use the host as well.
+- On Linux the archive contains every library but glibc. On macOS it is built for macOS 14, but has only run on the versions listed under Measurements.
+- The macOS programs are signed ad hoc and not notarized. macOS does not block them, because `curl` does not mark its downloads as quarantined.
+
 ### Linux
 
-`Dockerfile` builds the host on Ubuntu, for x86-64 and arm64 in principle. Only arm64 has been tried. For an app with native C++ packages, start from that image, copy the app in, and run `scripts/build-native.sh <app directory>`.
+`Dockerfile` with `--build-arg SETUP=--build` builds the host on Ubuntu, for x86-64 and arm64. For an app with native C++ packages, start from that image, copy the app in, and run `scripts/build-native.sh <app directory>`.
 
 - Everything is compiled with libc++, the C++ library of Android and iOS. Packages such as Reanimated do not compile with the usual one of Linux.
 - iOS settings run too, with Android's fonts in place of San Francisco. Only 171 of 248 recorded texts then have the right width.
 - Skia decodes images, with the system's libjpeg-turbo and libwebp. macOS decodes them itself.
 - Hermes only has stand-ins for `Intl.NumberFormat` and `formatToParts` on Linux. `native/NumberFormatICU.inc` replaces them and follows what Hermes does on Android. It was written from that code, not compared with a device.
 - `native/Linux.h` supplies the few names that native packages only find on Android or a Mac.
-- The build needs no Android SDK. Google has none for Linux on arm64, so the image has placeholders where Gradle looks for it.
+- The build in Docker needs no Android SDK. Google has none for Linux on arm64, so the image has placeholders where Gradle looks for it.
 
 ### Finding differences automatically
 

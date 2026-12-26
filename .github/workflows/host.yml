@@ -1,0 +1,88 @@
+# Tests every change on macOS and Linux. The host is only compiled when something that goes into it has changed, and a
+# push to main then publishes it as a release, from where scripts/setup.sh downloads it.
+name: host
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: host-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: host
+        run: |
+          name=$(scripts/host-name.sh); echo "name=$name" >> "$GITHUB_OUTPUT"
+          if curl -fsSLI -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/download/$(echo "$name" | cut -d- -f1,2)/$name.tar.gz"; then echo "ready=true" >> "$GITHUB_OUTPUT"; fi
+
+      - if: ${{ !steps.host.outputs.ready && runner.os == 'macOS' }}
+        name: Build on macOS
+        run: |
+          export JAVA_HOME=${JAVA_HOME_17_arm64:-$JAVA_HOME_17_X64}
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5' > /dev/null
+          scripts/setup.sh --build
+          npm ci --prefix prebuilt --legacy-peer-deps --ignore-scripts
+          scripts/build-native.sh prebuilt
+          scripts/package.sh out
+      # In the image, so that the result runs wherever Ubuntu 24.04's C library does.
+      - if: ${{ !steps.host.outputs.ready && runner.os == 'Linux' }}
+        name: Build on Linux
+        run: |
+          docker build -t petasos --build-arg SETUP=--build .
+          docker run --rm -v "$PWD/out:/out" petasos sh -c '
+            npm ci --prefix prebuilt --legacy-peer-deps --ignore-scripts && scripts/build-native.sh prebuilt && scripts/package.sh /out'
+      - if: ${{ !steps.host.outputs.ready }}
+        name: Unpack the new host
+        run: rm -rf .rn && mkdir .rn && tar -xzf "out/${{ steps.host.outputs.name }}.tar.gz" -C .rn
+      - if: ${{ steps.host.outputs.ready }}
+        name: Download the host
+        run: scripts/setup.sh
+
+      - run: npm ci --prefix engine
+      - run: scripts/check.sh
+      - if: ${{ !steps.host.outputs.ready }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.host.outputs.name }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: test
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - run: |
+          files=$(find out -name '*.tar.gz' 2> /dev/null); [ -n "$files" ] || { echo "Nothing new."; exit; }
+          tag=$(scripts/host-name.sh | cut -d- -f1,2)
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Host ${tag#host-}" \
+            --notes 'The compiled host for macOS and Linux. `scripts/setup.sh` downloads the one that belongs to your checkout. The licenses of what it contains are in `licenses/` in each archive.'
+          gh release upload "$tag" $files --clobber
