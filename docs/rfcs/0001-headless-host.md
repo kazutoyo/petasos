@@ -103,6 +103,9 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 | Podcast tests on Linux and macOS without network images, Android settings (5 runs each) | 1.8 s on Linux, 2.0 s on macOS, 0 failures. With the images Linux took 3.0 to 3.1 s, because the container downloads them more slowly |
 | Five e2e tests of the production app on Linux (3 runs) | 4.0 s with Android settings, 0 failures |
 | Building the Docker image from nothing | 6.7 minutes, 4.2 GB |
+| Compiled host, downloaded from an anonymous clone | 44 MB for macOS, 62 MB for Linux. `scripts/setup.sh` took 13 s on macOS and 14 s on Ubuntu 24.04 on x86-64 (emulated, Node 22), and all checks pass on both |
+| GitHub's runners for macOS 26 on arm64 and Ubuntu 24.04 on arm64 and x86-64 | All checks pass. Building the host and checking it took 25 to 35 minutes |
+| Four e2e tests of the sample app on Linux with fewer CPUs, limited by Docker on the same machine (3 runs each) | 1.05 s with 2 CPUs, 1.1 s with 1, 1.8 to 1.9 s with half of one. The command itself takes 1 to 4 s longer while e2e sends usage data, see `engine/README.md` |
 | Text sizes and line breaks compared with an iPhone and a Pixel | 248 of 248 cases match on both, after tuning against the same recordings |
 | 100 runs, 8 in parallel (before the driver was optimized) | 11.3 s, 0 failures |
 | Official examples rendered | 608 of 627 without an error. Their behavior was not checked |
