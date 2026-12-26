@@ -923,10 +923,18 @@ index bcb110f..9fd9100 100644
  TextLayout
  layoutText(TextCanvas *canvas, const AttributedString &text, const ParagraphAttributes &paragraph, Float maximumWidth);
 diff --git a/private/react-native-fantom/tester/src/stubs/FantomTextInput.h b/private/react-native-fantom/tester/src/stubs/FantomTextInput.h
-index 33620e4..84973cc 100644
+index 33620e4..0232a98 100644
 --- a/private/react-native-fantom/tester/src/stubs/FantomTextInput.h
 +++ b/private/react-native-fantom/tester/src/stubs/FantomTextInput.h
-@@ -29,7 +29,7 @@ class FantomTextInputProps : public BaseTextInputProps {
+@@ -7,6 +7,7 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <react/renderer/components/textinput/BaseTextInputProps.h>
+ #include <react/renderer/components/view/ConcreteViewShadowNode.h>
+ #include <react/renderer/core/ConcreteComponentDescriptor.h>
+@@ -29,7 +30,7 @@ class FantomTextInputProps : public BaseTextInputProps {
  // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
  inline constexpr char FantomAndroidTextInputName[] = "AndroidTextInput";
  // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
@@ -935,7 +943,7 @@ index 33620e4..84973cc 100644
  // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
  inline constexpr char FantomMultilineTextInputName[] = "RCTMultilineTextInputView";
  
-@@ -60,13 +60,19 @@ class FantomTextInputShadowNode : public ConcreteViewShadowNode<Name, FantomText
+@@ -60,13 +61,28 @@ class FantomTextInputShadowNode : public ConcreteViewShadowNode<Name, FantomText
      if (!props.multiline) {
        paragraph.maximumNumberOfLines = 1;
      }
@@ -948,9 +956,18 @@ index 33620e4..84973cc 100644
              constraints)
          .size;
 +    if constexpr (Name == FantomAndroidTextInputName) {
-+      // Pixel EditText background insets, in addition to text metrics.
-+      size.width += 2 * std::floor(4 * context.pointScaleFactor) / context.pointScaleFactor;
-+      size.height += std::round(21 * context.pointScaleFactor) / context.pointScaleFactor;
++      // The background insets of Pixel's EditText, which a style with its own padding replaces.
++      // ponytail: a padding on one side only replaces both sides of that axis.
++      auto unset = [&props](std::initializer_list<yoga::Edge> edges) {
++        return std::all_of(edges.begin(), edges.end(), [&](auto edge) { return !props.yogaStyle.padding(edge).isDefined(); });
++      };
++      using yoga::Edge;
++      if (unset({Edge::All, Edge::Horizontal, Edge::Left, Edge::Right, Edge::Start, Edge::End})) {
++        size.width += 2 * std::floor(4 * context.pointScaleFactor) / context.pointScaleFactor;
++      }
++      if (unset({Edge::All, Edge::Vertical, Edge::Top, Edge::Bottom})) {
++        size.height += std::round(21 * context.pointScaleFactor) / context.pointScaleFactor;
++      }
 +    }
 +    return constraints.clamp(size);
    }

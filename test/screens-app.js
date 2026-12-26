@@ -1,6 +1,6 @@
 import 'react-native/Libraries/Core/InitializeCore';
 import React, {useState} from 'react';
-import {AppRegistry, BackHandler, Platform, Pressable, StyleSheet, View, Text} from 'react-native';
+import {AppRegistry, BackHandler, Platform, Pressable, StyleSheet, View, Text, TextInput} from 'react-native';
 import {Screen, ScreenStack, ScreenStackHeaderConfig, ScreenStackHeaderCenterView, ScreenStackHeaderLeftView, ScreenStackHeaderRightView} from 'react-native-screens';
 
 function App() {
@@ -46,13 +46,14 @@ function Sheet() {
   return <View style={{flex: 1}}>
     <ScreenStack style={{flex: 1}}>
       <Screen style={StyleSheet.absoluteFill} activityState={2}>
-        <Text testID="home">{open ? '' : 'dismissed'}</Text>
+        <Text testID="home">{open ? 'behind' : 'dismissed'}</Text>
         <ScreenStackHeaderConfig hidden />
       </Screen>
       {open && <Screen style={StyleSheet.absoluteFill} activityState={2} stackPresentation="formSheet"
         sheetAllowedDetents={[0.5]} sheetGrabberVisible onDismissed={() => setOpen(false)}>
         <Pressable testID="sheet" style={{flex: 1}} onPress={() => setPresses(presses + 1)}><Text /></Pressable>
         <Text testID="pressed" style={{position: 'absolute'}}>{presses}</Text>
+        <TextInput testID="field" style={{position: 'absolute', bottom: 40, left: 0, right: 0, height: 40}} />
       </Screen>}
     </ScreenStack>
     <View testID="beside" style={{position: 'absolute', bottom: 0, left: 0, right: 0, height: 60}} />

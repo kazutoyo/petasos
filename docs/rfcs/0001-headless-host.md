@@ -51,6 +51,18 @@ These tools check the host:
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
+### Finding differences automatically
+
+`engine/trace.ts` wraps any e2e engine and saves the accessibility tree after each action. `engine/compare.mjs` compares two such runs of the same tests, one here and one on a device. The first run on the podcast app found differences that its passing tests did not show, all corrected since:
+
+- Views that are off screen or transparent were in the tree. On a device they are not, so a test could pass here and fail there.
+- Text inside a button cannot be found on iOS but can on Android, and the screen behind a sheet stays in the tree on Android only.
+- iOS tells test tools neither that a view is a heading nor that it is adjustable.
+- A swipe went less than half as far. Now it is as fast as the mobile engine's finger, and glides as `UIScrollView` and `OverScroller` do.
+- The keyboard covers and moves things on iOS, and `autoFocus` opens it.
+- The iOS tab bar minimizes while scrolling. A press on the current tab goes back to its first screen, or scrolls it to the top.
+- On Android, tab content ends above the bar (`SafeAreaView` of react-native-screens), and an input with its own padding was too tall.
+
 ## Measurements
 
 Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work was running on the machine.
@@ -70,6 +82,7 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 | 100 runs, 8 in parallel (before the driver was optimized) | 11.3 s, 0 failures |
 | Official examples rendered | 608 of 627 without an error. Their behavior was not checked |
 | Sample app compared with an Android emulator (Pixel 9, React Native 0.88.2) | Every step had the same result. Horizontal positions nearly match. Vertical positions differ by 4 to 8 dp |
+| The podcast tests recorded after each step and compared with `engine/compare.mjs` (iPhone 17 simulator with iOS 27.2, Pixel 9 emulator with API 36) | 41 of 42 steps showed the same on iOS and 40 of 42 on Android: names, roles, values, states, and positions within 12 points. Playback times were left out. The rest: a toast had already gone on the simulator, and one fling on Android went a few points further on the emulator |
 | Sample app with one bug added, 5 variants | All 5 failed at the expected step |
 
 The first version ran the 25 steps in 424 ms, but moved the list 500 points at a time. Swipes now follow the finger frame by frame, and most of the time is the app rendering rows.
@@ -84,8 +97,7 @@ Drawing
 - Tab bars, sheets, blur and Liquid Glass are approximations. The positions of the iOS tab bar and sheet were compared with an iPhone 17 simulator. The Android ones come from the libraries' sources and Material's sizes, and were not compared with a device.
 - Alerts, action sheets, permission dialogs, menus, the status bar and the keyboard are not drawn. Permission requests are always refused.
 - Screens and sheets appear without sliding in, although their events take as long as on a device.
-- The iOS tab bar never minimizes while scrolling, and pressing the current tab does not scroll to the top or go back.
-- A sheet stays at its first detent, cannot be dragged and does not move up for the keyboard. `modal` and `pageSheet` screens fill the whole screen.
+- A sheet stays at its first detent and cannot be dragged. `modal` and `pageSheet` screens fill the whole screen.
 - Android's `elevation` shadows and inset `boxShadow` are missing.
 - Bold Japanese text on iOS is drawn in the regular weight.
 - The device model, its size and its insets are fixed values.
@@ -94,7 +106,8 @@ Input and views
 
 - Pinch, rotation and hover are not recognised. The velocity of a gesture is the average since touch down.
 - Pull to refresh cannot be triggered.
-- Android's keyboard sends no events. Autocapitalisation and autocorrection are missing.
+- Android's keyboard sends no events, covers nothing and moves no sheet. e2e's mobile engine types on Android through an input method without a window, so a test sees the same there. A person's keyboard on a phone does cover the app.
+- Autocapitalisation and autocorrection are missing.
 - Header sizes, pager and gesture timings come from the libraries' sources or are estimates, see [RFC 0002](0002-stack-headers.md). None was measured on a device.
 - `SafeAreaView`'s own layout, keyboard animation and sensors in Reanimated are missing.
 

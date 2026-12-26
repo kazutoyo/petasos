@@ -151,6 +151,7 @@
   // What users see and press although React has no view for it: id -> {config, screen, node, press}. Header titles, back
   // buttons and tabs. `node` belongs to the view `config` and is on screen where `screen` is.
   const headerItems = petasos.headerItems = new Map();
+  const autoFocused = new WeakSet(), focusTag = tag => { const f = find(tag); if (f) focus(f); };
   let committed = false;
   function nativeViews() {
     if (!committed) return false;
@@ -158,7 +159,13 @@
     headerItems.clear();
     find(0);
     let answered = false;
-    for (const f of byTag.values()) if (behaviors[f.type]?.(f)) answered = true;
+    for (const f of byTag.values()) {
+      if (behaviors[f.type]?.(f)) answered = true;
+      if (isInput(f) && propsOf(f).autoFocus && !autoFocused.has(f.stateNode)) {
+        autoFocused.add(f.stateNode);
+        after(FRAME, focusTag.bind(null, tagOf(f)));
+      }
+    }
     return answered;
   }
   const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
@@ -198,44 +205,51 @@
     if (isText(f)) return textIn(f);
     return [...children(f)].filter(c => !silent(propsOf(c)) && (ios || propsOf(c).accessible !== true)).map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
   };
-  const ROLES = {header: 'heading', search: 'searchbox', adjustable: 'slider', imagebutton: 'button', togglebutton: 'button', none: undefined};
+  // iOS tells test tools neither that a view is a heading nor that it can be adjusted, measured with engine/compare.mjs.
+  const ROLES = {header: ios ? undefined : 'heading', search: 'searchbox', adjustable: ios ? undefined : 'slider', imagebutton: 'button', togglebutton: 'button', none: undefined};
+  // Expo Router hands the role of a tab on to its screen, where the platforms ignore it.
+  const givenRole = (f, p) => (/^RNSTabsScreen/.test(f.type) ? undefined : p.role ?? p.accessibilityRole);
   function roleOf(f, p) {
-    const role = p.role ?? p.accessibilityRole;
+    const role = givenRole(f, p);
     if (role != null && role in ROLES ? ROLES[role] : role) return ROLES[role] ?? role;
     if (isInput(f)) return 'textbox';
     if (/Switch$/.test(f.type)) return 'switch';
     if (/Image(View)?$/.test(f.type)) return 'image';
     return isText(f) ? 'text' : 'generic';
   }
+  // As in e2e's mobile engine: what has its centre behind the keyboard cannot be seen. On Android that engine types
+  // through an input method without a window, so there the keyboard covers nothing.
+  const underKeyboard = r => ios && keyboard && r.y + r.height / 2 >= device.height - KEYBOARD_HEIGHT;
   // Views without meaning for a user or a test are left out, and their children move up. An accessible view
-  // speaks for the plain text inside it, as VoiceOver and TalkBack treat it.
+  // speaks for the plain text inside it, as VoiceOver and TalkBack treat it. Test tools on Android still list that text, and
+  // give the part of a view that its parents do not cut off. What is off screen or transparent is in no tree of a device.
   function describe(fiber, clip, insideAccessible, out) {
     if (fiber?.type === 'RNSScreenStackHeaderConfig' && propsOf(fiber).hidden) return out;
     for (const {config, node} of headerItems.values()) if (config === fiber) {
       const seen = intersect(node.rect, clip);
-      node.states.hidden = !(seen.width && seen.height);
+      for (const n of [node, ...node.children]) n.states.hidden = !(seen.width && seen.height) || underKeyboard(intersect(n.rect, clip));
       out.push(node);
     }
     const covered = covers[fiber?.type]?.(fiber);
     for (const f of children(fiber)) {
       const p = propsOf(f), style = styleOf(p);
       if (covered?.has(tagOf(f))) continue;
-      if (style.display === 'none' || silent(p)) continue;
+      if (style.display === 'none' || (ios && silent(p))) continue;
       const updates = host.getFabricUpdateProps(f.stateNode.node);
       const rect = rectOf(f, updates), seen = intersect(rect, clip);
       const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? updates.opacity ?? style.opacity;
       const inner = opacity === 0 ? {x: 0, y: 0, width: 0, height: 0} : clips(f) ? seen : clip;
       const input = isInput(f), label = p.accessibilityLabel ?? p['aria-label'], accessible = p.accessible === true || input;
-      const text = isText(f) && !(insideAccessible && p.testID == null);
+      const text = isText(f) && !(ios && insideAccessible && p.testID == null);
       const role = roleOf(f, p);
       if (!text && !accessible && p.testID == null && label == null && (role === 'generic' || role === 'image')) { describe(f, inner, insideAccessible, out); continue; }
       if (isText(f) && !text) continue;
-      const s = p.accessibilityState ?? {}, states = {hidden: opacity === 0 || !(seen.width > 0 && seen.height > 0)};
+      const s = p.accessibilityState ?? {}, gone = opacity === 0 || !(seen.width > 0 && seen.height > 0), states = {hidden: gone || !!underKeyboard(seen)};
       for (const k of ['disabled', 'checked', 'selected', 'expanded']) { const v = s[k] ?? p['aria-' + k]; if (v != null) states[k] = v; }
-      const node = {id: String(tagOf(f)), role, rect, states, children: []};
+      const node = {id: String(tagOf(f)), role, rect: ios ? rect : seen, states, children: []};
       if (p.testID != null) node.testId = p.testID;
       if (text) { node.text = textIn(f); if (label != null) node.name = label; }
-      else if (accessible || label != null) { const name = input ? label : spoken(f); if (name) node.name = name; }
+      else if (accessible || label != null || (!ios && givenRole(f, p) != null)) { const name = input ? (ios && p.multiline && p.placeholder && !inputState(f).text ? [label, p.placeholder].filter(Boolean).join(' ') : label) : spoken(f); if (name) node.name = name; }
       if (input) {
         if (p.placeholder) node.placeholder = p.placeholder;
         states.focused = focused === tagOf(f);
@@ -243,8 +257,11 @@
         if (p.secureTextEntry) states.secure = true; else node.value = inputState(f).text;
       }
       if (/Switch$/.test(f.type)) states.checked ??= !!p.value;
+      const {text: valueText = p['aria-valuetext'], min = p['aria-valuemin'], max = p['aria-valuemax'], now: at = p['aria-valuenow']} = p.accessibilityValue ?? {};
+      if (valueText != null) node.value = valueText;
+      else if (at != null && max > (min ?? 0)) node.value = `${Math.trunc((at - (min ?? 0)) / (max - (min ?? 0)) * 100)}%`;
       if (!text) describe(f, inner, insideAccessible || accessible, node.children);
-      out.push(node);
+      if (gone) out.push(...node.children); else out.push(node);
     }
     return out;
   }
@@ -359,9 +376,11 @@
     for (const name of names) emit(name, body);
     flush();
   }
+  petasos.keyboard = () => (ios && keyboard ? KEYBOARD_HEIGHT : 0);
   function showKeyboard(show) {
     const from = show ? {screenX: 0, screenY: 0, width: 0, height: 0} : keyboardFrame(true), to = keyboardFrame(show), what = show ? 'Show' : 'Hide';
     keyboard = show;
+    committed = true; // sheets move for the keyboard
     if (!ios) return; // Android's keyboard events are not implemented
     keyboardEvents(['keyboardWillChangeFrame', 'keyboardWill' + what], from, to, KEYBOARD_MS);
     after(KEYBOARD_MS, () => keyboardEvents(['keyboardDidChangeFrame', 'keyboardDid' + what], from, to, KEYBOARD_MS));
@@ -493,6 +512,10 @@
     if (p.pagingEnabled || p.disableIntervalMomentum) page = Math.min(Math.max(page, Math.ceil(from / interval) - 1), Math.floor(from / interval) + 1);
     return page * interval;
   }
+  function flingOf(speed) {
+    const friction = 0.015 * 9.80665 * 39.37 * 160 * device.scale * 0.84, decay = Math.log(0.78) / Math.log(0.9);
+    return speed && Math.sign(speed) * friction / device.scale * (0.35 * Math.abs(speed) * 1000 * device.scale / friction) ** (decay / (decay - 1));
+  }
   function swipe({from, to, ms = 300, momentum = true}) {
     const target = hit(from);
     if (!target) return;
@@ -514,6 +537,7 @@
       let s = tag != null && find(tag);
       if (contact.move(point, s && !dragging && Math.abs(delta * k) > SLOP)) {
         dragging = true;
+        if (axis === 'y' && !pan) petasos.dragged?.(find(tag), dy < 0);
         if (pan) { if (find(tag)) pan.begin(find(tag)); } else scrollEvent(find(tag), 'scrollBeginDrag');
         s = find(tag);
       }
@@ -524,9 +548,10 @@
     if (!dragging) return;
     if (!s) return;
     if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return; }
-    // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond.
+    // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond. Android: the distance of OverScroller.java.
+    // ponytail: Android glides there with the curve of iOS, which takes a different time.
     const rate = 0.998, speed = momentum ? -delta / ms : 0, info = scrollInfo(s), pos = info[axis], max = axis === 'x' ? info.maxX : info.maxY;
-    const end = clamp(snap(s, axis, start[axis], pos + speed / (1 - rate)), max, axis === 'x' ? 0 : info.minY), velocity = {x: 0, y: 0, [axis]: speed};
+    const end = clamp(snap(s, axis, start[axis], pos + (ios ? speed / (1 - rate) : flingOf(speed))), max, axis === 'x' ? 0 : info.minY), velocity = {x: 0, y: 0, [axis]: speed};
     const offset = v => (axis === 'x' ? {x: v, y: info.y} : {x: info.x, y: v});
     scrollEvent(s, 'scrollEndDrag', velocity, {targetContentOffset: offset(end)});
     if (Math.abs(end - pos) < 1) return;
@@ -540,6 +565,12 @@
     });
   }
 
+  petasos.scrollToTop = f => {
+    const s = f && scrollInfo(f);
+    if (!s || s.y <= s.minY) return false;
+    animateScroll(tagOf(f), {x: s.x, y: s.minY});
+    return true;
+  };
   function onCommand(f, name, args) {
     if (!f) return;
     if (viewCommands[f.type]) return viewCommands[f.type](f, name, args);
@@ -615,7 +646,7 @@
     observe({advance: ms = 0} = {}) {
       advance(ms);
       if (focused != null && !find(focused)) { focused = null; if (keyboard) showKeyboard(false); }
-      return {viewport: {width: device.width, height: device.height}, keyboardVisible: keyboard,
+      return {viewport: {width: device.width, height: device.height}, keyboardVisible: ios && keyboard,
         root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
     },
     perform({id, kind, ms}) {

@@ -84,7 +84,7 @@
       if (back) add(String(-view.tag(config)), 'button', label, 0, buttonWidth, pressBack.bind(null, screen));
       if (props.title && !center && (ios || !left)) {
         const w = Math.min(props.title.length * 10, Math.max(0, end - titleStart));
-        add(String(-view.tag(screen)), 'heading', props.title, titleX(w), w);
+        add(String(-view.tag(screen)), ios ? 'text' : 'heading', props.title, titleX(w), w);
       }
     }
     return changed;
@@ -94,6 +94,18 @@
     layout(screen, {display: 'none'});
     view.emit(screen, 'dismissed', {dismissCount: 1});
   }
+  const live = stack => screensOf(stack).filter(s => !dismissed.has(s.stateNode));
+  p.topScreen = stack => live(stack).at(-1);
+  // iOS tells only the screen that was on top. Android tells each one.
+  p.popToRoot = stack => {
+    const above = live(stack).slice(1);
+    above.forEach((screen, i) => {
+      dismissed.add(screen.stateNode);
+      layout(screen, {display: 'none'});
+      if (!ios || i === above.length - 1) view.emit(screen, 'dismissed', {dismissCount: ios ? above.length : 1});
+    });
+    return above.length > 0;
+  };
   function pressBack(screen) {
     const props = view.props(screen);
     if (!ios && props.nativeBackButtonDismissalEnabled === false) view.emit(screen, 'headerBackButtonClicked');
@@ -115,20 +127,23 @@
   const screensOf = f => view.children(f).filter(c => c.type === 'RNSScreen' || c.type === 'RNSModalScreen');
   // --- Sheets. The sizes on iOS were measured on an iPhone 17 simulator with iOS 27.2: the sheet is laid out as wide as the screen and
   // then scaled down to leave 8 points around it, and a detent is a share of the safe area's height. ---
-  // ponytail: a sheet stays at its first detent, does not move up for the keyboard and cannot be dragged.
+  // The keyboard lifts a sheet that fits above it, and makes a taller one as large as the screen allows.
+  // ponytail: a sheet stays at its first detent and cannot be dragged. On Android the keyboard does not move it.
   const GAP = 8, isSheet = f => view.props(f).stackPresentation === 'formSheet';
   function sheet(stack, screen) {
     const props = view.props(screen), {width, height} = view.rect(stack), detents = props.sheetAllowedDetents ?? [1];
     const last = props.sheetInitialDetent === -1, detent = detents.at(last ? -1 : props.sheetInitialDetent ?? 0) ?? 1;
-    const {top, bottom} = device.insets, full = ios && detent === 1, scale = ios && !full ? (width - 2 * GAP) / width : 1;
+    const {top, bottom} = device.insets, keyboard = ios ? p.keyboard() : 0, lift = keyboard && keyboard - 13;
+    const large = lift > 0 && detent > 0 && (detent * (height - top - bottom) + bottom) * (width - 2 * GAP) / width > height - GAP - lift - top;
+    const full = ios && (detent === 1 || large), scale = ios && !full ? (width - 2 * GAP) / width : 1;
     const content = view.children(screen).reduce((most, c) => Math.max(most, view.rect(c).height), 0) / scale;
-    const own = detent < 0 ? content : ios ? detent * (height - top - bottom) : detent * height, tall = own + (ios ? bottom : 0);
+    const own = detent < 0 ? content : full ? height - top - bottom : detent * (height - top - (ios ? bottom : 0)), tall = own + (ios ? bottom : 0);
     const corner = props.sheetCornerRadius >= 0 ? props.sheetCornerRadius : ios ? 38 : 0, below = !ios || full ? 0 : 47 / scale;
-    layout(screen, {top: height - (full || !ios ? 0 : GAP) - tall * (1 + scale) / 2, bottom: 'auto', ...(detent >= 0 && {height: tall}), overflow: 'hidden', transform: [{scale}],
+    layout(screen, {top: height - (full || !ios ? 0 : GAP + lift) - tall * (1 + scale) / 2, bottom: 'auto', ...(detent >= 0 && {height: tall}), overflow: 'hidden', transform: [{scale}],
       borderTopLeftRadius: corner, borderTopRightRadius: corner, borderBottomLeftRadius: below, borderBottomRightRadius: below});
     if (!ios || !props.sheetGrabberVisible) return;
     const at = view.rect(screen);
-    items.set(`grabber${view.tag(screen)}`, {config: screen, screen, press() {}, node: {id: String(-view.tag(screen)), role: 'button', name: 'Sheet Grabber',
+    items.set(`grabber${view.tag(screen)}`, {config: screen, screen, press() {}, node: {id: String(-view.tag(screen)), role: 'button', name: 'Sheet Grabber', value: keyboard || detent === 1 ? 'Expanded' : 'Half screen',
       rect: {x: at.x + at.width / 2 - 48, y: at.y - 4, width: 96, height: 23}, states: {hidden: false}, children: []}});
   }
   // ponytail: a dark app is recognised by the hex colour of the sheet, until the host knows the app's userInterfaceStyle.

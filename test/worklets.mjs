@@ -34,7 +34,7 @@ async function exercise(hbc) {
   const nodes = replies.filter(m => m.value.root).map(m => Object.fromEntries(m.value.root.children.map(n => [n.testId, n])));
   const [half, end, resizing, before, after, last] = nodes;
   assert.deepEqual([replies[1].virtualMs, half.move.rect.x, half.fade.states.hidden], [160, 80, false]);
-  assert.deepEqual([replies[2].virtualMs, end.move.rect.x, end.fade.states.hidden], [320, 160, true]);
+  assert.deepEqual([replies[2].virtualMs, end.move.rect.x, end.fade], [320, 160, undefined]);
   assert.equal(half.result.text, 'half');
   assert.equal(end.result.text, 'half done');
   assert.ok(resizing.size.rect.width > 40 && resizing.size.rect.width < 80);

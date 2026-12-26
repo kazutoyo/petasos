@@ -36,7 +36,7 @@ async function exercise(hbc, platform) {
     ['back'], observe];
   const [shown, hidden, translucent, titled, after, last] = (await run(hbc, steps)).map(shot =>
     Object.fromEntries(Object.values(shot).map(n => [n.testId ?? n.role, n])));
-  const height = ios ? 116 : 80;
+  const height = ios ? 116 : 80, title = shot => shot[ios ? 'text' : 'heading']; // iOS tells no test tool that it is a heading
   const full = hidden.body.rect;
   near(shown.body.rect.y, height);
   near(shown.body.rect.height, full.height - height);
@@ -51,31 +51,35 @@ async function exercise(hbc, platform) {
   assert.deepEqual(translucent.body.rect, full);
   assert.equal(translucent.body.children[0].text, String(height));
   near(translucent.custom.rect.x, (full.width - 80) / 2);
-  assert.equal(titled.heading.name, 'Details');
+  assert.equal(title(titled).name, 'Details');
   assert.equal(titled.button.name, ios ? 'Home' : 'Navigate up');
-  if (ios) assert.equal(after.heading.name, 'Details');
+  if (ios) assert.equal(title(after).name, 'Details');
   else assert.equal(after.home.text, 'clicked');
   assert.equal(last.home.text, ios ? 'dismissed 1' : 'hardware');
-  assert.equal(last.heading.name, 'Home');
+  assert.equal(title(last).name, 'Home');
   assert.equal(last.button, undefined);
   console.log(`${platform}: header layout, height events and back passed`);
 }
 // A sheet of half the height, and a view next to the stack that lies above it in the app's own tree.
 async function sheet(hbc, platform) {
   const ios = platform === 'ios', observe = ['observe', {advance: 400}];
-  const [open, inside, closed] = await run(hbc, [['launch', {width: 402, height: 874, appKey: 'sheet'}], observe,
-    ['tapAt', {x: 200, y: 600}], observe, ['tapAt', {x: 200, y: 200}], observe]);
+  const [open, inside, typing, closed] = await run(hbc, [['launch', {width: 402, height: 874, appKey: 'sheet'}], observe,
+    ['tapAt', {x: 200, y: 600}], observe, ['tapAt', {x: 200, y: 806}], observe, ['dismissKeyboard'], ['advance', {ms: 500}], ['tapAt', {x: 200, y: 200}], observe]);
   const {rect} = open.sheet;
   if (ios) {
     // Only the sheet can be found, as on an iPhone 17. Its size follows from the detents measured there.
-    assert.deepEqual(Object.keys(open).sort(), ['Sheet Grabber', 'pressed', 'sheet']);
+    assert.deepEqual(Object.keys(open).sort(), ['Sheet Grabber', 'field', 'pressed', 'sheet']);
     near(rect.x, 8); near(rect.width, 386); near(rect.y + rect.height, 866);
     near(rect.height, (0.5 * (874 - 62 - 34) + 34) * 386 / 402);
   } else {
     assert.ok(open.beside && open.home);
-    near(rect.y, 437); near(rect.height, 437);
+    near(rect.y, 449); near(rect.height, 425);
   }
   assert.equal(inside.pressed.text, '1');
+  // On iOS the keyboard lifts the sheet, so the field at its end stays in sight.
+  assert.equal(typing.field.states.focused, true);
+  assert.equal(typing.field.states.hidden, false);
+  near(typing.sheet.rect.y, rect.y - (ios ? 328 - 13 : 0));
   assert.equal(closed.sheet, undefined);
   assert.equal(closed.home.text, 'dismissed');
   assert.ok(closed.beside);

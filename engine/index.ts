@@ -122,14 +122,15 @@ export function petasos(options: PetasosOptions) {
   }
 
   function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
-    const { direction, momentum = 'none' } = action
+    const { direction, momentum } = action, share = { fast: 0.4, slow: 0.125, none: 0.25 }[momentum ?? 'none']
     // e2e names the scroll direction. The finger travels the other way.
-    const dx = (direction === 'left' ? 1 : direction === 'right' ? -1 : 0) * box.width * 0.25
-    const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * 0.25
+    const dx = (direction === 'left' ? 1 : direction === 'right' ? -1 : 0) * box.width * share
+    const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * share
     const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
-    // scrollUntilVisible steps with `slow`. Its drag and glide together stay under one view, so no row is skipped.
-    return act('swipe', { from, to, ms: { none: 500, slow: 800, fast: 100 }[momentum], momentum: momentum !== 'none', settle: true }, context)
+    // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
+    // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
+    return act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, context)
   }
 
   return defineEngine({

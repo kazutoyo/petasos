@@ -2,8 +2,8 @@
   "name": "petasos",
   "version": "0.1.0",
   "type": "module",
-  "exports": "./index.ts",
-  "scripts": { "test": "node test/run.mjs" },
+  "exports": { ".": "./index.ts", "./trace": "./trace.ts" },
+  "scripts": { "test": "node test/compare.mjs && node test/run.mjs" },
   "peerDependencies": {
     "e2e": "^0.25.0 || ^0.26.0",
     "@e2e-dev/core": "^0.25.0 || ^0.26.0"

@@ -58,6 +58,8 @@ Run `npx e2e run`. Each attempt gets a fresh process and storage directory.
 `app.open()` relaunches the app, as on a device. `app.open('path')` opens a link
 made from the target's `app: { linkBase: 'myapp://' }`. `app.back()` is the
 hardware button on Android and a swipe from the edge on iOS.
+What is off screen cannot be found, as on a device. Scroll to it first, for
+example with `scrollUntilVisible`.
 `app.restart()` preserves storage and `app.clearState()` empties it.
 
 Set `PETASOS_RN` to use a different React Native checkout, or pass `tester`
@@ -71,6 +73,36 @@ test much slower, so record only when you want to watch.
 
 Run `npm test` in this directory to check the engine against a fake host.
 The script verifies four intentional CLI failures and checks cleanup.
+
+## Compare with a device
+
+Wrap both engines with `traced()` to save what is on screen after each action,
+run the same tests on both, and compare. Text that a test types is not in the
+label of its action, but it is on screen, so do not trace tests with secrets.
+
+```ts
+import { mobile } from '@e2e-dev/mobile'
+import { petasos } from 'petasos'
+import { traced } from 'petasos/trace'
+
+export default {
+  targets: [
+    { name: 'petasos', engine: traced(petasos({ platform: 'ios', bundle: './build/app.ios.hbc' })) },
+    { name: 'simulator', engine: traced(mobile({ platform: 'ios', device: '<udid>' })) },
+  ],
+}
+```
+
+```sh
+npx e2e run --target petasos --output .a
+npx e2e run --target simulator --output .b
+node ../petasos/engine/compare.mjs .a .b --ignore='#clock'
+```
+
+It lists what only one side shows, other roles, names, values and states, and
+views that start more than 12 points apart (`--move=<points>`). `--ignore` takes
+a regular expression for things that change with time. The exit code is 1 when
+something differs.
 
 ## Networking
 

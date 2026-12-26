@@ -1,6 +1,6 @@
 // The native half of react-native-screens' tabs, which Expo Router's NativeTabs uses: which screen shows, the tab bar and
 // its events. The order of the checks follows RNSTabBarController.mm on iOS and TabsContainer.kt on Android.
-// ponytail: the bar never minimizes, there is no More tab, and pressing the current tab does not scroll to the top or pop.
+// ponytail: there is no More tab.
 (() => {
   const p = globalThis.__petasos, {view, views, covers, draws, device} = p, ios = globalThis.__petasosConfig.platform === 'ios';
   const HOST = ios ? 'RNSTabsHostIOS' : 'RNSTabsHostAndroid', SCREEN = ios ? 'RNSTabsScreenIOS' : 'RNSTabsScreenAndroid', ACCESSORY = 'RNSTabsBottomAccessory';
@@ -17,14 +17,28 @@
     globalThis.nativeFabricUIManager.setNativeProps(f.stateNode.node, props);
   }
 
-  // Bar items in the host's coordinates.
+  // Bar items in the host's coordinates. The sizes on iOS were read from an iPhone 17 simulator with iOS 27.2.
   function bar(f) {
     const {width, height} = view.rect(f), all = screens(f), top = height - BAR.bottom - BAR.height - (ios ? 0 : device.insets.bottom);
+    const {small, key} = hosts.get(view.tag(f)) ?? {};
+    if (small) {
+      const main = {x: 28, y: top + 7, width: 48, height: 48}, other = all.find(s => view.props(s).tabRole === 'search');
+      return {main, top, small, items: [{screen: all.find(s => keyOf(s) === key), rect: main}, ...(other ? [{screen: other, round: true, rect: {...main, x: width - 76}}] : [])]};
+    }
     const search = ios ? all.filter(s => view.props(s).tabRole === 'search').slice(0, 1) : [], rest = all.filter(s => !search.includes(s));
     const main = {x: BAR.side, y: top, width: width - 2 * BAR.side - (search.length ? BAR.height + BAR.gap : 0), height: BAR.height};
     const items = rest.map((screen, i) => ({screen, rect: {...main, x: main.x + main.width / rest.length * i, width: main.width / rest.length}}));
     if (search.length) items.push({screen: search[0], round: true, rect: {x: width - BAR.side - BAR.height, y: top, width: BAR.height, height: BAR.height}});
     return {main, items, top};
+  }
+  // The first child of the first child and so on, where native code looks for the stack and the scroll view of a tab.
+  const first = (f, test) => { while (f && !test(f)) f = view.children(f).find(c => c.type !== 'RNSScreenStackHeaderConfig'); return f; };
+  const isScroll = f => /ScrollView$/.test(f.type) && !view.props(f).horizontal;
+  // A press on the current tab goes back to its first screen, or else scrolls that to the top.
+  function repeated(screen) {
+    const {popToRoot = true, scrollToTop = true} = view.props(screen).specialEffects?.repeatedTabSelection ?? {}, stack = first(screen, f => f.type === 'RNSScreenStack');
+    if (popToRoot && stack && p.popToRoot(stack)) return true;
+    return scrollToTop && p.scrollToTop(first((stack && p.topScreen(stack)) ?? screen, isScroll));
   }
   function select(tag, key, actionOrigin) {
     const f = view.find(tag), state = hosts.get(tag), isRepeated = state.key === key;
@@ -34,14 +48,30 @@
     state.provenance = state.provenance == null ? 0 : state.provenance + 1;
     if (actionOrigin === 'user') state.byUser = state.provenance;
     if (!isRepeated) { tell(before, 'willDisappear'); tell(after, 'willAppear'); }
-    view.emit(f, 'tabSelected', {selectedScreenKey: key, provenance: state.provenance, isRepeated, hasTriggeredSpecialEffect: false, actionOrigin});
+    view.emit(f, 'tabSelected', {selectedScreenKey: key, provenance: state.provenance, isRepeated, hasTriggeredSpecialEffect: isRepeated && actionOrigin === 'user' && !!repeated(after), actionOrigin});
     if (!isRepeated) { tell(before, 'didDisappear'); tell(after, 'didAppear'); }
   }
   function press(tag, screen) {
     const f = view.find(tag), {key, provenance} = hosts.get(tag), props = view.props(screen);
+    // A tap on the only tab left just brings the others back.
+    const {small, key: current} = hosts.get(tag);
+    if (small) { minimize(f, false); if (props.screenKey === current) return; }
     if (props.preventNativeSelection && props.screenKey !== key) view.emit(f, 'tabSelectionPrevented', {selectedScreenKey: key, provenance, preventedScreenKey: props.screenKey});
     else select(tag, props.screenKey, 'user');
   }
+  const up = (n, test) => { for (; n; n = n.return) if (test(n)) return n; return null; };
+  function minimize(f, small) {
+    hosts.get(view.tag(f)).small = small;
+    views[HOST](f);
+  }
+  // The scroll view that the bar follows is the first one in the screen, as for its insets.
+  p.dragged = (f, down) => {
+    const host = ios && f && up(f, n => n.type === HOST), props = host && view.props(host), behavior = props?.tabBarMinimizeBehavior;
+    if (!host || props.tabBarHidden || !['onScrollDown', 'onScrollUp'].includes(behavior) || !p.adjusts(f)) return;
+    const {key, small = false} = hosts.get(view.tag(host)), to = down === (behavior === 'onScrollDown');
+    const search = screens(host).find(s => keyOf(s) === key && view.props(s).tabRole === 'search');
+    if (small !== to && !(to && search)) minimize(host, to);
+  };
   views[HOST] = f => {
     const tag = view.tag(f), {navStateRequest: request, rejectStaleNavStateUpdates, tabBarHidden} = view.props(f);
     let state = hosts.get(tag), answered = false;
@@ -58,28 +88,41 @@
       }
     }
     if (tabBarHidden) return answered;
-    const origin = view.rect(f), {main, items, top} = bar(f), tabs = [];
+    const origin = view.rect(f), {main, items, top, small} = bar(f), tabs = [];
+    for (const [id, item] of p.headerItems) if (item.screen === f && item.node.role === 'tab') p.headerItems.delete(id);
     // Hermes shares the variables of a loop between closures, so this is not a for...of.
-    items.forEach(({screen, rect}) => {
+    items.forEach(({screen, rect, round}) => {
       const props = view.props(screen), id = String(-view.tag(screen));
       p.headerItems.set(id, {config: ios ? null : f, screen: f, press: () => press(tag, screen), node: {id, role: 'tab', name: props.tabBarItemAccessibilityLabel ?? props.title ?? undefined,
-        testId: props.tabBarItemTestID, rect: {...rect, x: origin.x + rect.x, y: origin.y + rect.y}, states: {hidden: false, selected: keyOf(screen) === state.key}, children: []}});
+        testId: props.tabBarItemTestID, rect: {...rect, x: origin.x + rect.x, y: origin.y + rect.y}, states: {hidden: false, selected: keyOf(screen) === state.key},
+        children: !ios && props.title ? [{id: `${id}-title`, role: 'text', text: props.title, rect: {x: origin.x + rect.x, y: origin.y + rect.y + 48, width: rect.width, height: 16}, states: {hidden: false}, children: []}] : [],
+        ...(small && !round && {value: 'Collapsed'})}});
       tabs.push(p.headerItems.get(id).node);
     });
-    if (ios) p.headerItems.set(`-${tag}`, {config: f, screen: null, node: {id: `-${tag}`, role: 'tablist', name: 'Tab Bar', rect: {x: origin.x + main.x, y: origin.y + main.y, width: origin.width - 2 * BAR.side, height: main.height}, states: {hidden: false}, children: tabs}});
+    if (ios) p.headerItems.set(`-${tag}`, {config: f, screen: null, node: {id: `-${tag}`, role: 'tablist', name: 'Tab Bar', rect: {x: origin.x, y: origin.y + top, width: origin.width, height: origin.height - top}, states: {hidden: false}, children: tabs}});
     const accessory = view.children(f).find(c => c.type === ACCESSORY);
-    if (accessory) layout(accessory, {position: 'absolute', left: BAR.side, right: BAR.side, top: top - BAR.gap - BAR.accessory, height: BAR.accessory, borderRadius: BAR.accessory / 2, overflow: 'hidden', zIndex: 1});
+    const side = small ? 88 : BAR.side;
+    if (accessory) layout(accessory, {position: 'absolute', left: side, right: side, top: small ? main.y : top - BAR.gap - BAR.accessory, height: BAR.accessory, borderRadius: BAR.accessory / 2, overflow: 'hidden', zIndex: 1});
     return answered;
+  };
+  // Expo Router keeps the content of a tab above the bar with this view. Its insets are added to its margins.
+  views.RNSSafeAreaView = f => {
+    const {edges = {}, insetType = 'all'} = view.props(f), style = view.style(view.props(f)), host = up(f, n => n.type === HOST), parent = view.rect(f.return && up(f.return, n => n.stateNode?.node) || f);
+    const bars = !ios && insetType !== 'system' && host && !view.props(host).tabBarHidden ? BAR.height + device.insets.bottom : 0, system = insetType !== 'interface';
+    const insets = ios ? {top: Math.max(0, device.insets.top - parent.y), bottom: Math.max(0, parent.y + parent.height - p.safeBottom(f))} : {top: system ? device.insets.top : 0, bottom: Math.max(bars, system ? device.insets.bottom : 0)};
+    const own = side => Number(style[`margin${side}`] ?? style.marginVertical ?? style.margin) || 0;
+    layout(f, {marginTop: own('Top') + (edges.top ? insets.top : 0), marginBottom: own('Bottom') + (edges.bottom ? insets.bottom : 0)});
+    return false;
   };
   covers[HOST] = f => {
     const {key} = hosts.get(view.tag(f)) ?? {}, hidden = screens(f).filter(s => keyOf(s) !== key).map(view.tag), {bottomAccessoryHidden, tabBarHidden} = view.props(f);
     for (const accessory of view.children(f).filter(c => c.type === ACCESSORY)) {
-      // React keeps a version of the content for each placement, and the bar is always in its regular one.
       if (bottomAccessoryHidden || tabBarHidden) hidden.push(view.tag(accessory));
     }
     return new Set(hidden);
   };
-  covers[ACCESSORY] = f => new Set(view.children(f).filter(c => view.props(c).environment === 'inline').map(view.tag));
+  // React keeps a version of the content for each placement.
+  covers[ACCESSORY] = f => { const host = up(f, n => n.type === HOST), unused = host && hosts.get(view.tag(host))?.small ? 'regular' : 'inline'; return new Set(view.children(f).filter(c => view.props(c).environment === unused).map(view.tag)); };
 
   if (ios) {
     // UIKit adds the bar and the accessory to the safe area of the tabs' screens.
@@ -88,7 +131,8 @@
     p.safeBottom = f => {
       const host = up(f, n => n.type === HOST), {bottomAccessoryHidden, tabBarHidden} = host ? view.props(host) : {};
       if (!host || tabBarHidden || !up(f, n => n.type === SCREEN)) return safeBottom(f);
-      const accessory = !bottomAccessoryHidden && view.children(host).some(c => c.type === ACCESSORY), {y, height} = view.rect(host);
+      // The small bar has the accessory beside it.
+      const accessory = !bottomAccessoryHidden && !hosts.get(view.tag(host))?.small && view.children(host).some(c => c.type === ACCESSORY), {y, height} = view.rect(host);
       return y + height - BAR.safe - (accessory ? BAR.accessory + BAR.gap : 0);
     };
     // It also adjusts the scroll view that comes first in each screen.
@@ -122,15 +166,16 @@
   draws[HOST] = f => {
     const props = view.props(f);
     if (props.tabBarHidden) return null;
-    const {key, appearance, states, back} = look(f), {main, items} = bar(f), {width, height} = view.rect(f), {glass, line, text} = theme(back), out = [];
-    const pill = r => p.box(r.x, r.y, r.width, r.height, BAR.height / 2);
+    const {key, appearance, states, back} = look(f), {main, items, small} = bar(f), {width, height} = view.rect(f), {glass, line, text} = theme(back), out = [];
+    const pill = r => p.box(r.x, r.y, r.width, r.height, r.height / 2);
     if (ios) out.push({path: pill(main), backdrop: 4, fill: glass, stroke: line, width: 0.5});
     else out.push({path: p.box(0, main.y, width, height - main.y), fill: typeof back === 'number' ? back : 0xfff3edf7});
-    for (const {screen, rect, round} of items) {
+    for (const {screen, rect, round: alone} of items) {
+      const round = alone || small;
       const own = view.props(screen), selected = own.screenKey === key, colors = states[selected ? 'selected' : 'normal'] ?? {};
       // Liquid Glass picks the colour of the other tabs itself.
       const tint = (ios && !selected ? null : colors.tabBarItemIconColor) ?? (selected ? props.tabBarTintColor : null) ?? text, title = (ios && !selected ? null : colors.tabBarItemTitleFontColor) ?? tint;
-      if (round) out.push({path: pill(rect), backdrop: 4, fill: glass, stroke: line, width: 0.5});
+      if (alone) out.push({path: pill(rect), backdrop: 4, fill: glass, stroke: line, width: 0.5});
       if (selected && ios && !round) out.push({path: pill({x: rect.x + 4, y: rect.y + 4, width: rect.width - 8, height: rect.height - 8}), fill: glass});
       if (selected && !ios && appearance.tabBarItemActiveIndicatorEnabled !== false) out.push({path: p.box(rect.x + rect.width / 2 - 32, rect.y + 12, 64, 32, 16), fill: appearance.tabBarItemActiveIndicatorColor ?? 0xffe8def8});
       const at = {x: rect.x + rect.width / 2 - 14, y: ios ? round ? rect.y + rect.height / 2 - 14 : rect.y + 9 : rect.y + 14};
