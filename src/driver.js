@@ -410,7 +410,12 @@
       if (now >= end) fail('NOT_ACTIONABLE', `view ${id} is ${problem}`);
     }
   }
+  // A list that still moves takes the first touch to stop itself, so wait for it as a person does.
+  function settle(id, timeout = 5000) {
+    for (const end = now + timeout; now < end && touchedTags(get(id)).some(tag => moving.has(tag));) advance(FRAME);
+  }
   function scrollIntoView(id) {
+    settle(id);
     for (let p = parentView(get(id)); p; p = parentView(p)) {
       const s = isScroll(p) && scrollInfo(p);
       if (!s) continue;

@@ -1,0 +1,60 @@
+import { petasos } from '../index.ts'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(process.cwd(), 'petasos-test-'))
+const record = join(dir, 'hosts')
+const output = join(dir, 'out')
+try {
+  const cli = spawnSync(process.execPath, [
+    'node_modules/e2e/dist/cli/bin.js', 'run', '--fully-parallel', '--workers', '2', '--output', output,
+  ], { env: { ...process.env, RECORD: record }, encoding: 'utf8', timeout: 30_000 })
+  if (cli.error) throw cli.error
+  if (!existsSync(join(output, 'report.json'))) throw Error(cli.stdout + cli.stderr)
+  const { run } = JSON.parse(readFileSync(join(output, 'report.json')))
+  console.log('e2e', run.runner.version, run.durationMs + 'ms')
+  assert.deepEqual(run.errors, [])
+  const cases = Object.fromEntries(run.results.map(r => [r.titlePath[0], r.attempts[0]]))
+  for (const [name, attempt] of Object.entries(cases)) {
+    console.log(name, attempt.durationMs + 'ms', attempt.error?.code ?? attempt.status, attempt.error?.message ?? '')
+    assert.equal(attempt.cleanup, 'complete')
+  }
+  assert.equal(cases.timer.status, 'passed')
+  assert.equal(cases.storage.status, 'passed')
+  const png = cases.storage.artifacts.find(a => a.kind === 'screenshot')
+  assert.equal(readFileSync(join(output, 'results', png.path)).toString('hex', 0, 8), '89504e470d0a1a0a')
+  assert.equal(cases.disabled.error.code, 'ACTION_FAILED')
+  assert.match(cases.disabled.error.message, /disabled/)
+  assert.equal(cases.unsupported.error.code, 'UNSUPPORTED_CAPABILITY')
+  assert.match(cases.crash.error.message, /host crashed with exit code 37/)
+  assert.match(cases.hang.error.message, /host timed out during perform.*host ready.*started.*stuck in tap/s)
+  assert.ok(cases.crash.durationMs < 2000 && cases.hang.durationMs < 2000)
+  assert.equal(cli.status, 3)
+  // Exercise lifecycle paths that interrupt a normal CLI run.
+  const options = { tester: './test/host.mjs', bundle: 'fake.bundle', platform: 'ios', env: { RECORD: record } }
+  const controller = new AbortController()
+  const context = { signal: controller.signal, appLog() {}, artifactsDir: dir, timeoutMs: 1000 }
+  const broken = petasos({ ...options, appKey: 'broken' })
+  await assert.rejects(broken.startAttempt(context), /launch failed/)
+  await broken.endAttempt(context)
+  await broken.dispose(context)
+  const engine = petasos(options)
+  await engine.startAttempt(context)
+  const tap = engine.perform({ id: 'Hang' }, { kind: 'tap' }, context)
+  controller.abort()
+  await assert.rejects(tap, { code: 'CANCELLED' })
+  await engine.dispose(context)
+
+  const hosts = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(hosts.length, 10)
+  assert.equal(new Set(hosts.map(([, path]) => path)).size, 8)
+  for (const [pid, path] of hosts) {
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+    assert.ok(!existsSync(path))
+  }
+  console.log('Verified 4 expected CLI failures, failed launch, abort, 0 hosts and 0 app directories left')
+} finally {
+  rmSync(dir, { recursive: true, force: true })
+}

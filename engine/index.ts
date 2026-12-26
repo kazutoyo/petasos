@@ -1,0 +1,194 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import {
+  defineEngine, EngineError, resolveExpression, type EngineAttemptContext, type EngineCleanupContext,
+  type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
+} from '@e2e-dev/core/engine'
+import { spawnHost } from './host.ts'
+
+export interface PetasosOptions {
+  bundle: string
+  platform: 'ios' | 'android'
+  tester?: string
+  device?: { width: number, height: number, scale: number }
+  appKey?: string
+  env?: Record<string, string>
+}
+
+type HostNode = Pick<SemanticNode, 'role' | 'name' | 'text' | 'value' | 'testId' | 'states' | 'rect'> & {
+  id: string, placeholder?: string, children: HostNode[]
+}
+type Context = EngineCleanupContext
+type Swipe = Extract<LocatorAction, { kind: 'swipe' }>
+
+function budget(context: Context) {
+  const deadline = performance.now() + context.timeoutMs
+  return () => {
+    if (performance.now() >= deadline)
+      throw new EngineError('OPERATION_TIMEOUT', 'Petasos operation timed out', { retryable: false })
+    return { signal: context.signal, timeoutMs: Math.ceil(deadline - performance.now()) }
+  }
+}
+
+export function petasos(options: PetasosOptions) {
+  const { platform, device, appKey } = options
+  const rn = process.env.PETASOS_RN ?? resolve(import.meta.dirname, '../.rn')
+  const tester = options.tester ?? join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester')
+  let attempt: EngineAttemptContext
+  let files: string | undefined
+  let host: ReturnType<typeof spawnHost>
+  let lastRead: number | undefined
+  let snapshot: EngineSnapshot | undefined
+  const nodes = new Map<string, SemanticNode>()
+
+  function convert({ id, placeholder, children, value, text, name, ...node }: HostNode): SemanticNode {
+    const secure = node.states?.secure
+    const secret = secure && (value || text)
+    const result = {
+      ...node, ref: { id, revision: '' },
+      name: secret && name?.includes(secret) ? undefined : name,
+      ...(!secure && { value, text }),
+      attributes: placeholder === undefined ? undefined : { placeholder },
+      children: secure ? [] : children.map(convert),
+    }
+    nodes.set(id, result)
+    return result
+  }
+
+  async function observe(context: Context, poll = true) {
+    const now = performance.now()
+    // Six 500ms steps reach 3s in ~400ms at e2e's 100ms cadence, with
+    // six chances to see a 3s toast. Keep up with slower real-time polls.
+    const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
+    if (poll) lastRead = now
+    const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, context) as {
+      root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
+    }
+    nodes.clear()
+    snapshot = { root: convert(root), viewport, keyboardVisible }
+    return snapshot
+  }
+
+  async function act(command: string, arg: unknown, context: Context) {
+    lastRead = undefined
+    await host.request(command, arg, context)
+  }
+
+  async function launch(context: Context) {
+    context.signal.throwIfAborted()
+    snapshot = undefined
+    nodes.clear()
+    host = spawnHost(tester, resolve(options.bundle), {
+      ...process.env, ...options.env, PETASOS_FILES_DIR: files,
+    }, attempt)
+    try {
+      await act('launch', { platform, ...device, appKey }, context)
+    } catch (error) {
+      await host.stop()
+      throw error
+    }
+  }
+
+  async function cleanup() {
+    await host?.stop()
+    if (files) rmSync(files, { recursive: true, force: true })
+    files = undefined
+  }
+
+  async function restart(context: Context, reset = false) {
+    const remaining = budget(context)
+    await host.stop()
+    if (reset) {
+      rmSync(files!, { recursive: true, force: true })
+      mkdirSync(files!, { mode: 0o700 })
+    }
+    await launch(remaining())
+  }
+
+  function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
+    const { direction, momentum = 'none' } = action
+    // e2e names the scroll direction. The finger travels the other way.
+    const dx = (direction === 'left' ? 1 : direction === 'right' ? -1 : 0) * box.width * 0.25
+    const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * 0.25
+    const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
+    const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
+    return act('swipe', { from, to, ms: { none: 500, slow: 250, fast: 100 }[momentum], momentum: momentum !== 'none' }, context)
+  }
+
+  const open = (url: string, context: Context) => act('openLink', { url }, context)
+  return defineEngine({
+    name: 'petasos', version: '0.1.0', spiVersion: 1, platform, isolation: 'attempt',
+    async startAttempt(context) {
+      attempt = context
+      files = mkdtempSync(join(tmpdir(), 'petasos-'))
+      try {
+        // startAttempt has no operation budget.
+        await launch({ signal: context.signal, timeoutMs: 10_000 })
+      } catch (error) {
+        await cleanup()
+        throw error
+      }
+    },
+    endAttempt: cleanup,
+    dispose: cleanup,
+    observe: context => observe(context),
+    async locate(expression, context) {
+      return resolveExpression(expression, [(await observe(context)).root])
+    },
+    async viewportIntersection({ id }, context) {
+      await observe(context, false)
+      const node = nodes.get(id)
+      if (!node) throw new EngineError('NODE_STALE', 'View is gone', { retryable: true })
+      // The host reports whether any area survives clipping, but no ratio.
+      return { intersects: !node.states?.hidden }
+    },
+    actions: ['press', 'tap', 'doubleTap', 'longPress', 'focus', 'blur', 'clear', 'scrollIntoView', 'fill', 'swipe'],
+    async perform({ id }, action, context) {
+      const { kind } = action
+      if (kind === 'press') {
+        const remaining = budget(context)
+        await act('perform', { id, kind: 'focus' }, context)
+        return act('press', { key: action.key }, remaining())
+      }
+      if (kind === 'fill') return act('fill', { id, text: action.value }, context)
+      if (kind === 'swipe') {
+        const node = nodes.get(id)
+        if (!node) throw new EngineError('NODE_STALE', 'View is gone', { retryable: true })
+        if (!node.rect || node.states?.hidden || node.states?.disabled)
+          throw new EngineError('NOT_ACTIONABLE', 'Cannot swipe this view', { retryable: false })
+        return swipe(action, context, node.rect)
+      }
+      return act('perform', { id, kind, ms: action.kind === 'longPress' ? action.durationMs : undefined }, context)
+    },
+    pointerActions: ['tap', 'swipe', 'swipeTo'],
+    async performAt(from, action, context) {
+      if (action.kind === 'tap') return act('tapAt', from, context)
+      if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500 }, context)
+      if (action.kind === 'swipe') {
+        const remaining = budget(context)
+        const { viewport } = snapshot ?? await observe(context, false)
+        return swipe(action, remaining(), { x: 0, y: 0, ...viewport }, from)
+      }
+      throw new EngineError('UNSUPPORTED_CAPABILITY', action.kind, { retryable: false })
+    },
+    keyboard: {
+      type: (text, { replace }, context) => act('type', { text, replace }, context),
+      press: (key, context) => act('press', { key }, context),
+      dismiss: context => act('dismissKeyboard', undefined, context),
+    },
+    session: {
+      open, openLink: open, back: context => act('back', undefined, context),
+      restart: context => restart(context), reset: context => restart(context, true),
+    },
+    artifacts: {
+      async screenshot(_label, context) {
+        // The host draws no text inside inputs, so a password cannot show up here.
+        const file = crypto.randomUUID() + '.png'
+        mkdirSync(attempt.artifactsDir, { recursive: true })
+        await host.request('screenshot', resolve(attempt.artifactsDir, file), context)
+        return file
+      },
+    },
+  })
+}
