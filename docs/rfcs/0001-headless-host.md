@@ -35,6 +35,8 @@ No pull requests go to React Native for now, because this project is still an ex
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
 - `scripts/build-native.sh <app directory>` adds Nitro Modules and MMKV to the host. It compiles the C++ sources installed in that app, so the native code matches the app's JavaScript, plus Tencent's MMKV core pinned by commit. `native/Host.cpp` holds the small platform part. The step is optional.
+- When the app has Worklets and Reanimated installed, the same build links their shared C++ and generates the Fabric props for Reanimated. The UI Hermes runtime drains its queue on the host thread. Each virtual frame takes one batch of animation callbacks. Fabric sends events to Reanimated and mounts its updates, including exiting views after React removes their fibers.
+- Run `node test/worklets.mjs <app directory> 50` after building to bundle a test app for iOS and Android with the installed Worklets plugin and compare repeated runs. Tested with Worklets 0.13.0 and Reanimated 4.7.1 using their default feature flags.
 - Every host process gets its own empty MMKV folder and removes it at normal exit, so parallel runs share nothing. A process that is killed leaves its folder in the system's temporary directory. Set `PETASOS_FILES_DIR` to keep data across restarts.
 - `native/fantom.patch` lets the host wake up when a background thread finishes while it waits for the next step.
 

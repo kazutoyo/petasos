@@ -13,8 +13,11 @@ void registerPetasosComponents(ComponentDescriptorProviderRegistry& registry) {
 struct Gestures final : TurboModule, TurboModuleWithJSIBindings {
   explicit Gestures(const std::shared_ptr<CallInvoker>& invoker)
       : TurboModule("RNGestureHandlerModule", invoker) {
-    methodMap_["installUIRuntimeBindings"] = {0, [](jsi::Runtime&, TurboModule&, const jsi::Value*, size_t) {
-      return jsi::Value(false);
+    methodMap_["installUIRuntimeBindings"] = {0, [](jsi::Runtime& rt, TurboModule&, const jsi::Value*, size_t) {
+      auto ui = gesturehandler::RNGHRuntimeDecorator::tryFindUIRuntime(rt);
+      if (!ui.runtime) return jsi::Value(false);
+      gesturehandler::RNGHRuntimeDecorator::installUIRuntimeBindings(*ui.runtime, [](int, int) {});
+      return jsi::Value(true);
     }};
     methodMap_["flushOperations"] = {0, [](jsi::Runtime&, TurboModule&, const jsi::Value*, size_t) {
       return jsi::Value::undefined();
@@ -22,9 +25,7 @@ struct Gestures final : TurboModule, TurboModuleWithJSIBindings {
   }
 
   void installJSIBindingsWithRuntime(jsi::Runtime& rt) override {
-    gesturehandler::RNGHRuntimeDecorator::installRNRuntimeBindings(rt, 0, [](int, int) {
-      throw std::runtime_error("RNGestureHandlerModule.setGestureHandlerState");
-    });
+    gesturehandler::RNGHRuntimeDecorator::installRNRuntimeBindings(rt, 0, [](int, int) {});
   }
 };
 

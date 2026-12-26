@@ -141,3 +141,32 @@ index 574d2f7..ee97dc2 100644
        runtime,
        "nativeModuleProxy",
        jsi::Object::createFromHostObject(
+diff --git a/private/react-native-fantom/tester/src/NativeFantom.cpp b/private/react-native-fantom/tester/src/NativeFantom.cpp
+index 46c1b22..69f6a9c 100644
+--- a/private/react-native-fantom/tester/src/NativeFantom.cpp
++++ b/private/react-native-fantom/tester/src/NativeFantom.cpp
+@@ -192,4 +192,8 @@ jsi::Object NativeFantom::getFabricUpdateProps(
+   auto props = appDelegate_.mountingManager_->getViewFabricUpdateProps(
+       shadowNode->getTag());
++#ifdef PETASOS_REANIMATED
++  extern void readMountedProps(jsi::Runtime&, const TesterMountingManager&, const ShadowNode&, folly::dynamic&);
++  readMountedProps(runtime, *appDelegate_.mountingManager_, *shadowNode, props);
++#endif
+   return facebook::jsi::valueFromDynamic(runtime, props).asObject(runtime);
+ }
+diff --git a/private/react-native-fantom/tester/src/TesterMountingManager.h b/private/react-native-fantom/tester/src/TesterMountingManager.h
+index b8a8e50..3a22d90 100644
+--- a/private/react-native-fantom/tester/src/TesterMountingManager.h
++++ b/private/react-native-fantom/tester/src/TesterMountingManager.h
+@@ -42,4 +42,11 @@ class TesterMountingManager : public IMountingManager {
+   folly::dynamic getViewFabricUpdateProps(Tag tag) const;
+
++  const StubView *getMountedView(SurfaceId surfaceId, Tag tag) const
++  {
++    auto it = viewTrees_.find(surfaceId);
++    if (it == viewTrees_.end() || !it->second.hasTag(tag)) return nullptr;
++    return &it->second.getStubView(tag);
++  }
++
+   StubViewTree getViewTree(SurfaceId surfaceId);
+   void initViewTree(SurfaceId surfaceId, const StubViewTree &viewTree)

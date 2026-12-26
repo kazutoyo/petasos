@@ -17,6 +17,7 @@
   const FRAME = 16;
   const RealDate = Date, epoch = Date.now(), perfStart = 100_000; // as if the device had been on for a while
   let now = 0;
+  config.timestamp = () => perfStart + now;
   let later = []; // native work due at a point in virtual time
   globalThis.Date = class Date extends RealDate {
     constructor(...a) { if (a.length) super(...a); else super(epoch + now); }
@@ -30,11 +31,13 @@
     // One frame at a time, so timers and animations interleave as on a device.
     for (const end = now + ms; now < end;) {
       now += FRAME;
+      globalThis.__petasosUI?.(perfStart + now);
       host.advanceTimers(FRAME);
       flush();
       const due = later.filter(t => t.at <= now).sort((a, b) => a.at - b.at);
       if (due.length) { later = later.filter(t => t.at > now); due.forEach(t => t.run()); }
       host.produceFramesForDuration(FRAME);
+      globalThis.__petasosUI?.(perfStart + now, true);
       flush();
     }
   }
@@ -43,9 +46,15 @@
     for (let i = 0; i < 20; i++) {
       host.flushEventQueue();
       host.flushMessageQueue();
+      const pending = globalThis.__petasosUI?.(perfStart + now, false);
+      if (exiting.size) for (const [view, node] of exiting) {
+        const {mounted, opacity} = host.getFabricUpdateProps(view);
+        if (!mounted) exiting.delete(view);
+        else node.states.hidden = opacity === 0;
+      }
       const logs = surface == null ? [] : host.takeMountingManagerLogs(surface);
       const commands = logs.map(l => /^Command \{.*? tag: (\d+), .*?name: "(\w+)(?:, args: (.*))?"\}$/s.exec(l)).filter(Boolean);
-      if (!commands.length) return;
+      if (!pending && !commands.length) return;
       for (const [, tag, name, args] of commands) onCommand(find(tag), name, args ? JSON.parse(args) : []);
     }
   }
@@ -84,13 +93,24 @@
   globalThis.nativeModuleProxy = new Proxy({}, {get: (_, name) => (typeof name === 'string' ? globalThis.__turboModuleProxy(name) : undefined)});
 
   // --- View tree. React reports every commit to this hook, also in production builds. ---
+  const exiting = new Map();
   globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
     renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {}, inject() { return this.renderers.size; },
     onCommitFiberRoot(_, root) {
       const tag = root.containerInfo?.containerTag ?? root.containerInfo;
       if (tag === surface) { fiberRoot = root; byTag = null; }
     },
-    onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {},
+    onCommitFiberUnmount(_, f) {
+      if (!globalThis.__petasosUI || f.tag !== HOST || !f.stateNode) return;
+      const p = propsOf(f);
+      if (!p.testID && !p.accessible && !isText(f)) return;
+      const node = {id: String(tagOf(f)), testId: p.testID, role: roleOf(f, p), rect: rectOf(f),
+        states: {hidden: false}, children: []};
+      if (isText(f)) node.text = textIn(f);
+      else if (p.accessible) node.name = spoken(f);
+      exiting.set(f.stateNode.node, node);
+    },
+    onPostCommitFiberRoot() {}, onScheduleFiberRoot() {},
   };
   const HOST = 5, HOST_TEXT = 6, OFFSCREEN = 22; // React's WorkTag
   function* children(fiber) {
@@ -106,7 +126,12 @@
   const find = tag => { byTag ??= new Map([...views()].map(f => [tagOf(f), f])); return byTag.get(Number(tag)) ?? null; };
   const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
   const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
-  const rectOf = f => { const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0]; return {x, y, width, height}; };
+  function rectOf(f, updates) {
+    const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0];
+    const delta = (updates ?? (globalThis.__petasosUI && host.getFabricUpdateProps(f.stateNode.node)))?.layoutDelta;
+    if (!delta) return {x, y, width, height};
+    return {x: x + delta[0], y: y + delta[1], width: width + delta[2], height: height + delta[3]};
+  }
   const intersect = (a, b) => {
     const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
     return {x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x), height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y)};
@@ -149,8 +174,9 @@
     for (const f of children(fiber)) {
       const p = propsOf(f), style = styleOf(p);
       if (style.display === 'none' || p.accessibilityElementsHidden || p.importantForAccessibility === 'no-hide-descendants' || p['aria-hidden']) continue;
-      const rect = rectOf(f), seen = intersect(rect, clip);
-      const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? host.getFabricUpdateProps(f.stateNode.node).opacity ?? style.opacity;
+      const updates = host.getFabricUpdateProps(f.stateNode.node);
+      const rect = rectOf(f, updates), seen = intersect(rect, clip);
+      const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? updates.opacity ?? style.opacity;
       const inner = opacity === 0 ? {x: 0, y: 0, width: 0, height: 0} : clips(f) ? seen : clip;
       const input = isInput(f), label = p.accessibilityLabel ?? p['aria-label'], accessible = p.accessible === true || input;
       const text = isText(f) && !(insideAccessible && p.testID == null);
@@ -464,7 +490,7 @@
       advance(ms);
       if (focused != null && !find(focused)) { focused = null; if (keyboard) showKeyboard(false); }
       return {viewport: {width: device.width, height: device.height}, keyboardVisible: keyboard,
-        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(fiberRoot?.current, screen(), false, [])}};
+        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
     },
     perform({id, kind, ms}) {
       const f = get(id);

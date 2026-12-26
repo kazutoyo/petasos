@@ -1,5 +1,6 @@
 #include "platform/TesterTurboModuleProvider.h"
 #include <ReactCommon/TurboModule.h>
+#ifdef PETASOS_NITRO
 #include <CallInvokerDispatcher.hpp>
 #include <HybridObjectRegistry.hpp>
 #include <InstallNitro.hpp>
@@ -108,14 +109,18 @@ struct NitroModule final : react::TurboModule {
   }
 };
 } // namespace margelo::nitro
+#endif
 
 namespace facebook::react {
+#ifdef PETASOS_WORKLETS
+std::shared_ptr<TurboModule> createWorklets(const std::string&, const std::shared_ptr<CallInvoker>&);
+#endif
 #ifdef PETASOS_GESTURES
 std::shared_ptr<TurboModule> createGestures(const std::shared_ptr<CallInvoker>&);
 #endif
 TurboModuleProvider TesterTurboModuleProvider::getTurboModuleProvider() {
-  using namespace margelo::nitro;
 #ifdef PETASOS_MMKV
+  using namespace margelo::nitro;
   HybridObjectRegistry::registerHybridObjectConstructor("MMKVFactory", [] {
     return std::make_shared<margelo::nitro::mmkv::HybridMMKVFactory>();
   });
@@ -128,7 +133,12 @@ TurboModuleProvider TesterTurboModuleProvider::getTurboModuleProvider() {
 #ifdef PETASOS_GESTURES
     if (name == "RNGestureHandlerModule") return createGestures(invoker);
 #endif
-    if (name == "NitroModules") return std::make_shared<NitroModule>(invoker);
+#ifdef PETASOS_WORKLETS
+    if (auto module = createWorklets(name, invoker)) return module;
+#endif
+#ifdef PETASOS_NITRO
+    if (name == "NitroModules") return std::make_shared<margelo::nitro::NitroModule>(invoker);
+#endif
     return nullptr;
   };
 }

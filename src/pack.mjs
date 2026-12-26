@@ -12,6 +12,6 @@ fonts.push(join(rn, 'node_modules/@expo-google-fonts/noto-color-emoji/400Regular
 const modules = existsSync(join(src, 'modules')) ? readdirSync(join(src, 'modules')).filter(f => f.endsWith('.js')).sort().map(f => 'modules/' + f) : [];
 const prelude = [...['driver.js', 'expo/prelude.js', ...modules].map(f => join(src, f)), ...standIns].map(f => readFileSync(f, 'utf8'));
 const js = out + '.js';
-writeFileSync(js, [`globalThis.__petasosConfig = ${JSON.stringify({platform, fonts})};`, ...prelude, readFileSync(bundle, 'utf8')].join('\n'));
+writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts})};`, ...prelude, '}', readFileSync(bundle, 'utf8')].join('\n'));
 execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', '-O', '-out', out, js], {stdio: 'inherit'});
 rmSync(js);

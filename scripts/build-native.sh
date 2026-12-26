@@ -15,14 +15,17 @@ nitro=$(package react-native-nitro-modules)
 mmkv=$(package react-native-mmkv)
 uni=$(package react-native-unistyles)
 gesture=$(package react-native-gesture-handler)
-if [[ -n $gesture ]]; then
-  out="$build/gesture-codegen"
+reanimated=$(package react-native-reanimated)
+codegen() {
+  local out="$build/$1-codegen"
   mkdir -p "$out"
   node "$rn/packages/react-native-codegen/lib/cli/combine/combine-js-to-schema-cli.js" \
-    --platform android "$out/schema.json" "$gesture/src/specs"
+    --platform android "$out/schema.json" "$2/src/specs"
   node "$rn/packages/react-native/scripts/generate-specs-cli.js" -p android -s "$out/schema.json" \
-    -o "$out" -n rngesturehandler_codegen -t components
-fi
+    -o "$out" -n "$3" -t components
+}
+if [[ -n $gesture ]]; then codegen gesture "$gesture" rngesturehandler_codegen; fi
+if [[ -n $reanimated ]]; then codegen reanimated "$reanimated" rnreanimated; fi
 # Tencent MMKV v2.4.1
 sha=6ad828c3507a941f9692affdd283a5c968bf71b8
 core=$rn/mmkv-$sha
@@ -34,11 +37,11 @@ fi
 "$root/scripts/patch-host.sh" "$rn"
 # Make regenerates on changes to CMake inputs. Reconfigure explicitly when
 # switching apps or enabling the native build for the first time.
-args=("PETASOS_GESTURES=$gesture" "PETASOS_UNISTYLES=$uni" "PETASOS_NATIVE=$root/native" "PETASOS_NITRO=$nitro" "PETASOS_MMKV=$mmkv" "PETASOS_CORE=$core")
+args=("PETASOS_APP=$app" "PETASOS_WORKLETS=$(package react-native-worklets)" "PETASOS_REANIMATED=$reanimated" "PETASOS_GESTURES=$gesture" "PETASOS_UNISTYLES=$uni" "PETASOS_NATIVE=$root/native" "PETASOS_NITRO=$nitro" "PETASOS_MMKV=$mmkv" "PETASOS_CORE=$core")
 for arg in "${args[@]}"; do
   if ! grep -Fqx "${arg%%=*}:UNINITIALIZED=${arg#*=}" "$build/CMakeCache.txt"; then
     "$cmake" -S "$tester" -B "$build" "${args[@]/#/-D}"
     break
   fi
 done
-"$cmake" --build "$build" --target fantom_tester -j 10
+"$cmake" --build "$build" --target fantom_tester -j 6
