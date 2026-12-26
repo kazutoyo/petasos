@@ -60,6 +60,8 @@
     });
   }
 
+  // An app adds stand-ins for its own modules with this, see the files that src/pack.mjs accepts.
+  globalThis.__petasos.expoModule = register;
   globalThis.expo = {
     EventEmitter, NativeModule, SharedObject, SharedRef,
     getViewConfig(name, view) {
@@ -100,6 +102,7 @@
       static fromCombined() { unsupported('ExpoCryptoAES.SealedData.fromCombined'); }
     }
   });
+  if (globalThis.__petasosConfig.platform === 'ios') register('ExpoGlassEffect', {isLiquidGlassAvailable: true, isGlassEffectAPIAvailable: true});
   register('ExpoCrypto', {});
   register('ExpoFontLoader', {
     getLoadedFonts() {

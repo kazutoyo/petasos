@@ -437,6 +437,7 @@
       initialUrl = url;
       if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
       const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);
+      if (!keys.includes(key)) fail('APP_CRASHED', key ? `no app is registered as "${key}"` : 'the bundle failed before it registered an app, see the log');
       surface = host.startSurface(device.width, device.height, device.scale, 1, 0, 0);
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => registry.runApplication(key, {rootTag: surface, initialProps, fabric: true}));
       flush();
