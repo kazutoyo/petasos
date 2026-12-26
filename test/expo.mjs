@@ -46,7 +46,7 @@ try {
   `);
   const script = fileURLToPath(new URL('../scripts/boot.sh', import.meta.url));
   const output = execFileSync(script, [bundle], {encoding: 'utf8'});
-  const report = JSON.parse(output.match(/^LC_REPORT (.*)$/m)[1]);
+  const report = JSON.parse(output.match(/^PETASOS_REPORT (.*)$/m)[1]);
   assert.deepEqual(report, {
     missingModules: ['Absent', 'Absent', 'AsyncCheckPassed'],
     unimplemented: ['ExpoAsset.downloadAsync'],

@@ -13,7 +13,7 @@ let buf = '', wake; const msgs = [];
 p.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { msgs.push(JSON.parse(l)); } catch { msgs.push({type: 'raw', l}); } } wake?.(); });
 p.on('exit', c => { msgs.push({type: 'exit', c}); wake?.(); });
 async function call(name, arg) {
-  const src = `$$lc(${JSON.stringify(name)}, ${JSON.stringify(arg) ?? 'undefined'})`;
+  const src = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg) ?? 'undefined'})`;
   p.stdin.write(Buffer.byteLength(src) + '\n' + src);
   let res;
   for (;;) {

@@ -1,7 +1,7 @@
 // Event classes adapted from expo-modules-core/src/polyfill/CoreModule.ts (see LICENSE).
 (function () {
   const report = {missingModules: [], unimplemented: [], simulated: []};
-  globalThis.__lightcamel = {expo: report};
+  globalThis.__petasos = {expo: report};
 
   class EventEmitter {
     constructor() {

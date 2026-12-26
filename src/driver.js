@@ -86,7 +86,7 @@ const cmd = {
   screenshot(path) { root.takeScreenshot().saveToFile(path); },
   clock() { const a = Date.now(), p = performance.now(); advance(1600); return {dateNowMoved: Date.now() - a, perfNowMoved: performance.now() - p}; },
 };
-global.$$lc = (name, arg) => {
+global.$$petasos = (name, arg) => {
   try { say({ok: true, name, value: cmd[name](arg) ?? null, virtualMs}); }
   catch (e) { say({ok: false, name, error: String(e?.message ?? e), stack: String(e?.stack).slice(0, 900), virtualMs}); }
 };

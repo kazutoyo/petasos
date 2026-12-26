@@ -9,6 +9,6 @@ prelude="$root/src/expo/prelude.js"
   cat "$prelude"
   echo 'try {'
   cat "$1"
-  printf '\n%s\n' '} catch (error) { nativeLoggingHook("LC_REPORT "+JSON.stringify(globalThis.__lightcamel.expo),1); throw error; }'
+  printf '\n%s\n' '} catch (error) { nativeLoggingHook("PETASOS_REPORT "+JSON.stringify(globalThis.__petasos.expo),1); throw error; }'
 } > "$tmp"
 node "$root/src/expo/boot.mjs" "$tmp" "$(( $(wc -l < "$prelude") + 1 ))"

@@ -30,13 +30,18 @@ No pull requests go to React Native for now, because this project is still an ex
 - `src/driver.js` runs in the same Hermes runtime as the app. A tap finds the element's center, passes that point through Fabric's hit test, and sends the touch to whatever was hit. A covered element cannot be tapped.
 - The clock is virtual and advances in 16 ms frames. Timers, animations, `Date.now()` and `performance.now()` share it.
 - `src/run.mjs` starts the host and sends it one step at a time.
-- `scripts/setup.sh` pins the React Native commit. Set `LC_RN=<path>` to use a checkout that is already built.
+- `scripts/setup.sh` pins the React Native commit. Set `PETASOS_RN=<path>` to use a checkout that is already built.
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
-Three tools check the host:
+- `scripts/build-native.sh <app directory>` adds Nitro Modules and MMKV to the host. It compiles the C++ sources installed in that app, so the native code matches the app's JavaScript, plus Tencent's MMKV core pinned by commit. `native/Host.cpp` holds the small platform part. The step is optional.
+- Every host process gets its own empty MMKV folder and removes it at normal exit, so parallel runs share nothing. A process that is killed leaves its folder in the system's temporary directory. Set `PETASOS_FILES_DIR` to keep data across restarts.
+- `native/fantom.patch` lets the host wake up when a background thread finishes while it waits for the next step.
+
+Four tools check the host:
 
 - `scripts/boot.sh <bundle.js>` starts an app bundle and prints the first fatal error, the missing native modules and what the Expo stand-in was asked for. `node test/expo.mjs` tests the stand-in.
+- `node test/nitro.mjs` tests Nitro and MMKV on the real host.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
@@ -63,6 +68,8 @@ The full-run timings predate the change that put `Date.now()` on the virtual clo
 - `fetch` and WebSocket are stubs.
 - Scroll momentum, the keyboard, showing a `Modal` and the back button are not implemented.
 - These native modules are missing: `Appearance`, `KeyboardObserver`, `I18nManager`, `BlobModule`, `AccessibilityInfo`, `PermissionsAndroid`, `DialogManagerAndroid` and `StatusBarManager`.
+- MMKV uses its POSIX backend. Android's shared-memory storage, its optional file locking and its migration of old data are absent.
+- Background threads run in real time while the clock is virtual. A step can use up its virtual timeout before slow background work finishes.
 - Only native modules written in C++ can be linked in. Modules in Kotlin or Swift need a stand-in.
 - The Expo stand-in covers only what one Expo SDK 58 app needs while its modules load. Its device values, such as the model name and status bar height, are fixed choices and were not read from a device. Expo's native views are not rendered.
 - Only bundles built with `platform=android` have been tried.
