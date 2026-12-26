@@ -137,6 +137,8 @@ Where the time goes from a change in the app to a result, on the same machine:
 
 `petasos init` and then `petasos run` for both platforms took 3.2 and 3.8 s on the app that `@react-native-community/cli init` makes (React Native 0.88.2), with the host downloaded before.
 
+`test/clean.sh` follows the README on a plain Ubuntu 24.04 with 1 CPU and 2 GB of memory, limited by Docker on the same machine. For that app `npm install` took 11 s, `init` with the download of the host 11 s, of which Metro's first run was 8.2 s, and `run` without a network 1 to 2 s. At most 0.8 GB of memory was used.
+
 ## Known differences from a device
 
 Drawing
