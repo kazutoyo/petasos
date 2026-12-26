@@ -1,0 +1,25 @@
+// Compares text sizes and line breaks with the recordings in oracle/text. Needs a run of `scripts/test.sh <platform>` first.
+// usage: node test/text.mjs [ios|android] [--list]
+import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+
+const root = resolve(import.meta.dirname, '..'), fantom = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom');
+const flags = process.argv.slice(2), platforms = flags.filter(f => !f.startsWith('--'));
+for (const platform of platforms.length ? platforms : ['ios', 'android']) {
+  const recorded = JSON.parse(readFileSync(join(root, `oracle/text/${platform}.json`), 'utf8'));
+  const commands = [`$$petasos("launch",{"appKey":"text"})`, `$$petasos("advance",{"ms":64})`];
+  const {stdout, stderr} = spawnSync(join(fantom, 'build/tester-opt/fantom_tester'), ['--bundlePath', join(fantom, `petasos-${platform}/app.hbc`), '--interactive', '--minLogLevel', 'error'],
+    {encoding: 'utf8', maxBuffer: 1 << 26, input: commands.map(c => Buffer.byteLength(c) + '\n' + c).join('')});
+  const seen = Object.fromEntries(stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.message?.startsWith('TEXT ')).flatMap(m => JSON.parse(m.message.slice(5))));
+  if (!Object.keys(seen).length) { console.error(stderr.slice(-800)); process.exit(1); }
+  const near = (a, b) => Math.abs(a - b) <= 1.01, count = {width: 0, height: 0, breaks: 0}, wrong = [];
+  for (const [id, want] of Object.entries(recorded)) {
+    const got = seen[id], text = v => v.lines?.map(l => l[0].replace(/[…\uFEFF].*/s, '')).join('|');
+    const ok = {width: near(got.size[0], want.size[0]), height: near(got.size[1], want.size[1]), breaks: text(got) === text(want)};
+    for (const k in ok) count[k] += ok[k];
+    if (Object.values(ok).includes(false)) wrong.push(`${id}: ${Object.keys(ok).filter(k => !ok[k])} got ${got.size} want ${want.size}`);
+  }
+  console.log(`${platform}: of ${Object.keys(recorded).length} texts, right width ${count.width}, height ${count.height}, line breaks ${count.breaks}`);
+  if (flags.includes('--list')) console.log(wrong.join('\n'));
+}
