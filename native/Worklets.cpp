@@ -17,6 +17,8 @@ namespace {
 struct UIQueue final : worklets::UIScheduler {
   bool queryIsOnUIThread() const override { return pthread_main_np(); }
   bool pending() const { return !uiJobs_.empty(); }
+  // The library's own triggerUI() differs between Worklets versions.
+  void drain() { while (!uiJobs_.empty()) uiJobs_.pop()(); }
 };
 
 struct State {
@@ -32,7 +34,7 @@ struct State {
 
   bool flush(bool frame) {
     bool pending = queue->pending();
-    queue->triggerUI();
+    queue->drain();
     if (frame) {
       auto callbacks = std::exchange(frames, {});
       for (auto& callback : callbacks) callback(now);

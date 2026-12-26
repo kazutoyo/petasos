@@ -166,11 +166,13 @@
     for (let f = fiber.child; f; f = f.sibling) if (f.tag !== OFFSCREEN || f.memoizedState === null) s += f.tag === HOST_TEXT ? f.memoizedProps : textIn(f);
     return s;
   }
+  const silent = p => p['aria-hidden'] || (ios ? p.accessibilityElementsHidden : p.importantForAccessibility === 'no-hide-descendants');
+  // Android leaves children that take focus themselves out of their parent's name. iOS includes them.
   const spoken = f => {
     const p = propsOf(f), own = p.accessibilityLabel ?? p['aria-label'];
     if (own != null) return own;
     if (isText(f)) return textIn(f);
-    return [...children(f)].map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
+    return [...children(f)].filter(c => !silent(propsOf(c)) && (ios || propsOf(c).accessible !== true)).map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
   };
   const ROLES = {header: 'heading', search: 'searchbox', adjustable: 'slider', imagebutton: 'button', togglebutton: 'button', none: undefined};
   function roleOf(f, p) {
@@ -188,7 +190,7 @@
     for (const f of children(fiber)) {
       const p = propsOf(f), style = styleOf(p);
       if (covered?.has(tagOf(f))) continue;
-      if (style.display === 'none' || p.accessibilityElementsHidden || p.importantForAccessibility === 'no-hide-descendants' || p['aria-hidden']) continue;
+      if (style.display === 'none' || silent(p)) continue;
       const updates = host.getFabricUpdateProps(f.stateNode.node);
       const rect = rectOf(f, updates), seen = intersect(rect, clip);
       const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? updates.opacity ?? style.opacity;
@@ -528,7 +530,8 @@
       advance(FRAME);
     },
     tapAt,
-    swipe,
+    // Device tools wait for the app to come to rest after a gesture. `settle` does so in virtual time, for at most 5 seconds.
+    swipe({settle, ...gesture}) { swipe(gesture); for (const end = now + 5000; settle && moving.size && now < end;) advance(FRAME); },
     type({text, replace}) { if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
     press({key}) { press(key); advance(FRAME); },
     dismissKeyboard() { blur(); advance(FRAME); },

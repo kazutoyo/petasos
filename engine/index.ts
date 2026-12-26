@@ -117,10 +117,10 @@ export function petasos(options: PetasosOptions) {
     const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * 0.25
     const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
-    return act('swipe', { from, to, ms: { none: 500, slow: 250, fast: 100 }[momentum], momentum: momentum !== 'none' }, context)
+    // scrollUntilVisible steps with `slow`. Its drag and glide together stay under one view, so no row is skipped.
+    return act('swipe', { from, to, ms: { none: 500, slow: 800, fast: 100 }[momentum], momentum: momentum !== 'none', settle: true }, context)
   }
 
-  const open = (url: string, context: Context) => act('openLink', { url }, context)
   return defineEngine({
     name: 'petasos', version: '0.1.0', spiVersion: 1, platform, isolation: 'attempt',
     async startAttempt(context) {
@@ -168,7 +168,7 @@ export function petasos(options: PetasosOptions) {
     pointerActions: ['tap', 'swipe', 'swipeTo'],
     async performAt(from, action, context) {
       if (action.kind === 'tap') return act('tapAt', from, context)
-      if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500 }, context)
+      if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500, settle: true }, context)
       if (action.kind === 'swipe') {
         const remaining = budget(context)
         const { viewport } = snapshot ?? await observe(context, false)
@@ -182,7 +182,8 @@ export function petasos(options: PetasosOptions) {
       dismiss: context => act('dismissKeyboard', undefined, context),
     },
     session: {
-      open, openLink: open, back: context => act('back', undefined, context),
+      // No `open`: like a device, app.open() relaunches the app and app.linkBase turns a path into a link.
+      openLink: (url, context) => act('openLink', { url }, context), back: context => act('back', undefined, context),
       restart: context => restart(context), reset: context => restart(context, true),
     },
     artifacts: {
