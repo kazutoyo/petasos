@@ -9,7 +9,19 @@ npm install --prefix ../petasos/engine
 npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 ../petasos/engine
 ```
 
-Point the engine at a React Native bundle containing the petasos driver.
+Bundle your app for production as usual, then pack it with the petasos driver.
+Packing also compiles it to bytecode. Files after the output are stand-ins for
+your own native modules, see `src/modules` for examples.
+
+```sh
+node ../petasos/src/pack.mjs android main.android.js build/app.android.hbc [stand-ins.js ...]
+```
+
+If the app uses Nitro Modules, MMKV, Worklets, Reanimated or Gesture Handler,
+run `scripts/build-native.sh <app directory>` once in the petasos checkout. It
+links the C++ of the versions your app has installed.
+
+Point the engine at the packed bundle.
 
 ```ts
 // e2e.config.ts
@@ -19,7 +31,7 @@ export default {
   targets: [{
     name: 'android',
     engine: petasos({
-      bundle: './build/app.android.bundle',
+      bundle: './build/app.android.hbc',
       platform: 'android',
       device: { width: 411, height: 923, scale: 2.625 },
     }),
@@ -39,12 +51,19 @@ test('sign in', async ({ screen }) => {
 ```
 
 Run `npx e2e run`. Each attempt gets a fresh process and storage directory.
+`app.open()` relaunches the app, as on a device. `app.open('path')` opens a link
+made from the target's `app: { linkBase: 'myapp://' }`. `app.back()` is the
+hardware button on Android and a swipe from the edge on iOS.
 `app.restart()` preserves storage and `app.clearState()` empties it.
 
 Set `PETASOS_RN` to use a different React Native checkout, or pass `tester`
 for a custom executable. Use `appKey` to select a registered app and `env`
 for host environment variables. Secure fields omit text and values.
-Screenshots do not show the text inside inputs.
+Screenshots show a password as dots.
+
+`npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`.
+The video plays in the app's time, as on a phone. Drawing every frame makes the
+test much slower, so record only when you want to watch.
 
 Run `npm test` in this directory to check the engine against a fake host.
 The script verifies four intentional CLI failures and checks cleanup.

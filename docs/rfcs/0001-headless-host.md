@@ -29,7 +29,8 @@ No pull requests go to React Native for now, because this project is still an ex
 
 - `src/driver.js` runs in the same Hermes runtime as the app. A tap finds the element's center, passes that point through Fabric's hit test, and sends the touch to whatever was hit. A covered element cannot be tapped.
 - The clock is virtual and advances in 16 ms frames. Timers, animations, `Date.now()` and `performance.now()` share it.
-- `src/run.mjs` starts the host and sends it one step at a time.
+- `src/pack.mjs` puts the driver and the stand-ins in front of an app bundle for one platform and compiles it. `engine/` connects the result to the e2e framework. `src/run.mjs` sends a list of steps, for work on petasos itself.
+- `src/modules` holds the native halves of libraries, written in JavaScript: screens and headers, pager, gestures, networking, Expo modules, Firebase and others.
 - `scripts/setup.sh` pins the React Native commit. Set `PETASOS_RN=<path>` to use a checkout that is already built.
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
@@ -40,38 +41,56 @@ No pull requests go to React Native for now, because this project is still an ex
 - Every host process gets its own empty MMKV folder and removes it at normal exit, so parallel runs share nothing. A process that is killed leaves its folder in the system's temporary directory. Set `PETASOS_FILES_DIR` to keep data across restarts.
 - `native/fantom.patch` lets the host wake up when a background thread finishes while it waits for the next step.
 
-Four tools check the host:
+These tools check the host:
 
-- `scripts/boot.sh <bundle.js>` starts an app bundle and prints the first fatal error, the missing native modules and what the Expo stand-in was asked for. `node test/expo.mjs` tests the stand-in.
-- `node test/nitro.mjs` tests Nitro and MMKV on the real host.
+- `scripts/check.sh` runs all checks that need no app. `test/worklets.mjs`, `test/screens.mjs` and `test/gestures.mjs` take the directory of an app that has the libraries installed.
+- The `report` step of `src/run.mjs` lists the native modules an app asked for and did not get.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
 ## Measurements
 
-Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`.
+Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work was running on the machine.
 
 | Item | Result |
 |---|---|
-| Full 25-step run (production bytecode, 10 runs) | median 424 ms, range 376 to 472 ms, 0 failures |
-| Time to first screen (same runs) | median 16 ms, range 15 to 29 ms |
+| Four e2e tests of the sample app, Android settings (5 runs) | 1.06 to 1.09 s, 0 failures |
+| The same test file on an Android emulator (Pixel 9, release build, e2e's mobile engine with its defaults, 3 runs) | 24.3 to 26.6 s, 0 failures |
+| 25-step sample flow (5 runs each) | iOS settings median 1.24 s, Android settings median 1.61 s |
+| Time to first screen (same runs) | about 20 ms |
+| Five e2e tests of a production app, network answered by the test (1 run each) | 3.6 s with iOS settings, 4.1 s with Android settings |
+| Text sizes and line breaks compared with an iPhone and a Pixel | 248 of 248 cases match on both, after tuning against the same recordings |
 | 100 runs, 8 in parallel (before the driver was optimized) | 11.3 s, 0 failures |
 | Official examples rendered | 608 of 627 without an error. Their behavior was not checked |
 | Sample app compared with an Android emulator (Pixel 9, React Native 0.88.2) | Every step had the same result. Horizontal positions nearly match. Vertical positions differ by 4 to 8 dp |
 | Sample app with one bug added, 5 variants | All 5 failed at the expected step |
 
-The full-run timings predate the change that put `Date.now()` on the virtual clock.
+The first version ran the 25 steps in 424 ms, but moved the list 500 points at a time. Swipes now follow the finger frame by frame, and most of the time is the app rendering rows.
+
+The production app has not been compared with a device yet.
 
 ## Known differences from a device
 
-- Text height differs from Android: 24 px text is 32.4 dp tall on Android and 28 dp here. This is the likely cause of the vertical offset.
-- Fantom's scroll events carry a `zoomScale` of 0 unless one is passed, which makes `VirtualizedList` jump to the end. Devices send 1. The driver corrects this.
-- The `timeStamp` of native events still uses real time.
-- `fetch` and WebSocket are stubs.
-- Scroll momentum, the keyboard, showing a `Modal` and the back button are not implemented.
-- These native modules are missing: `Appearance`, `KeyboardObserver`, `I18nManager`, `BlobModule`, `AccessibilityInfo`, `PermissionsAndroid`, `DialogManagerAndroid` and `StatusBarManager`.
-- MMKV uses its POSIX backend. Android's shared-memory storage, its optional file locking and its migration of old data are absent.
+Drawing
+
+- Remote images and SVG are not drawn. OS-drawn UI is missing: alerts, action sheets, permission dialogs, menus, Liquid Glass. Permission requests are always refused.
+- Bold Japanese text on iOS is drawn in the regular weight.
+- The device model, its size and its insets are fixed values.
+
+Input and views
+
+- Pinch, rotation and hover are not recognised. The velocity of a gesture is the average since touch down.
+- Pull to refresh cannot be triggered.
+- Android's keyboard sends no events. Autocapitalisation and autocorrection are missing.
+- Header sizes, pager and gesture timings come from the libraries' sources or are estimates, see [RFC 0002](0002-stack-headers.md). None was measured on a device.
+- `SafeAreaView`'s own layout, keyboard animation and sensors in Reanimated are missing.
+
+System
+
+- WebSocket, uploads from a file URI, cookies and the HTTP cache are missing.
 - Background threads run in real time while the clock is virtual. A step can use up its virtual timeout before slow background work finishes.
-- Only native modules written in C++ can be linked in. Modules in Kotlin or Swift need a stand-in.
-- The Expo stand-in covers only what one Expo SDK 58 app needs while its modules load. Its device values, such as the model name and status bar height, are fixed choices and were not read from a device. Expo's native views are not rendered.
-- Only bundles built with `platform=android` have been tried.
+- MMKV uses its POSIX backend, without file locking or migration of old data.
+- `crypto` uses `Math.random`. A Firebase login is lost when the app restarts.
+- Only native modules written in C++ can be linked in. Others need a stand-in, and Expo's native views are not rendered.
+- The `timeStamp` of native events uses real time.
+- Fantom's scroll events carry a `zoomScale` of 0 unless one is passed, which makes `VirtualizedList` jump to the end. The driver sends 1, as devices do.

@@ -11,7 +11,7 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 目標は次の 2 つで、上にあるほうを優先します。
 
 1. **実機と同じ振る舞い。** ここで通るテストは実機でも通り、壊れたアプリはここでも失敗すること。
-2. **速さ。** 時計が仮想なので、タイマーやアニメーションを実時間で待ちません。下の 25 ステップのサンプルは約 0.4 秒で終わります。
+2. **速さ。** 時計が仮想なので、タイマーやアニメーションを実時間で待ちません。サンプルアプリの E2E テスト 4 本は、Android エミュレータで約 25 秒、petasos では約 1 秒で終わります。
 
 ![サンプルアプリの操作](docs/flow.png)
 
@@ -19,11 +19,11 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 
 ## 現在の状態
 
-初期の実験段階です。このリポジトリのサンプルアプリは動きます。実際のアプリの多くは、まだ動きません。Kotlin や Swift で書かれたネイティブモジュールに、代わりの実装が要るためです。今は Expo のモジュールの代わりを作っています。
+初期の実験段階です。macOS 上で、iOS と Android のアプリを対象にしています。
 
-今後は、E2E フレームワーク [e2e](https://github.com/e2e-inc/e2e) のエンジンとして使えるようにする予定です。下の手順の書き方は仮のものです。
-
-実機でのテストを置き換えるものではありません。Liquid Glass のように OS が描く見た目は再現しません。
+- このリポジトリのサンプルアプリと、Expo Router、Reanimated、Gesture Handler、Nitro Modules を使った大きな製品アプリ 1 つの E2E テスト 5 本が動きます。
+- ほかのアプリでは、手を加える必要があるかもしれません。Kotlin、Swift、Objective-C で書かれたネイティブモジュールには、JavaScript で書いた代わりの実装が要ります。よく使われる Expo とコミュニティのモジュールの分は用意してあり、自分で足すこともできます。
+- 実機でのテストを置き換えるものではありません。Liquid Glass、アラート、権限のダイアログなど、OS が描く画面は再現しません。画像の読み込みにもまだ対応していません。
 
 ## 試す
 
@@ -35,17 +35,20 @@ scripts/test.sh                   # example/App.js に example/flow.mjs を流�
 scripts/test.sh --shots=/tmp/out  # 手順ごとの画面を PNG でも保存する
 ```
 
-テストは手順の一覧です。
+テストは E2E フレームワーク [e2e](https://github.com/e2e-inc/e2e) で書きます。同じファイルをシミュレータや実機でも動かせます。
 
-```js
-export default [
-  ['launch', [411.43, 923.43, 2.625]], // 幅 dp、高さ dp、ピクセル比
-  ['tapOn', {id: 'email'}],
-  ['inputText', 'me@example.com'],
-  ['tapOn', {id: 'login'}],
-  ['assertVisible', {text: 'Cart: 0'}],
-];
+```ts
+import { test, expect } from 'e2e'
+
+test('ログインできる', async ({ screen }) => {
+  await screen.getByTestId('email').fill('me@example.com')
+  await screen.getByTestId('password').fill('hunter2')
+  await screen.getByTestId('login').tap()
+  await expect(screen.getByText('Cart: 0')).toBeVisible()
+})
 ```
+
+自分のアプリでの準備、通信への応答、動画の録画は [engine/README.md](engine/README.md)（英語）で説明しています。
 
 ## 詳しい資料
 

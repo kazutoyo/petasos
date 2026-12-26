@@ -11,7 +11,7 @@ It loads your app's JavaScript bundle into a small command-line host built from 
 It has two goals, in this order:
 
 1. **Same behavior as a device.** A test that passes here should pass on a phone, and a broken app should fail here too.
-2. **Speed.** The clock is virtual, so a test never waits for a timer or an animation in real time. The 25-step sample below takes about 0.4 seconds.
+2. **Speed.** The clock is virtual, so a test never waits for a timer or an animation in real time. The four end-to-end tests of the sample app take about 1 second here and about 25 seconds on an Android emulator.
 
 ![The sample app, step by step](docs/flow.png)
 
@@ -19,11 +19,11 @@ The name comes from the petasos, the winged hat of the Greek god Hermes.
 
 ## Status
 
-This is an early experiment. It runs the sample app in this repository. It does not run most real apps yet, because native modules written in Kotlin or Swift need a stand-in. Stand-ins for Expo modules are being built now.
+This is an early experiment, for iOS and Android apps on macOS.
 
-The plan is to use petasos as an engine for the [e2e](https://github.com/e2e-inc/e2e) test framework. The step format below is temporary.
-
-petasos does not replace testing on devices. It does not reproduce UI drawn by the operating system, such as Liquid Glass.
+- It runs the sample app in this repository, and five end-to-end tests of one large production app built with Expo Router, Reanimated, Gesture Handler and Nitro Modules.
+- Your app may still need work. Native modules written in Kotlin, Swift or Objective-C need a stand-in in JavaScript. petasos has them for common Expo and community modules, and you can add your own.
+- petasos does not replace testing on devices. It does not reproduce UI drawn by the operating system, such as Liquid Glass, alerts and permission dialogs. Images are not loaded yet.
 
 ## Try it
 
@@ -35,17 +35,20 @@ scripts/test.sh                   # runs example/flow.mjs against example/App.js
 scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
 ```
 
-A test is a list of steps:
+Tests are written with the [e2e](https://github.com/e2e-inc/e2e) framework. The same file can also run on a simulator or a phone.
 
-```js
-export default [
-  ['launch', [411.43, 923.43, 2.625]], // width dp, height dp, pixel ratio
-  ['tapOn', {id: 'email'}],
-  ['inputText', 'me@example.com'],
-  ['tapOn', {id: 'login'}],
-  ['assertVisible', {text: 'Cart: 0'}],
-];
+```ts
+import { test, expect } from 'e2e'
+
+test('sign in', async ({ screen }) => {
+  await screen.getByTestId('email').fill('me@example.com')
+  await screen.getByTestId('password').fill('hunter2')
+  await screen.getByTestId('login').tap()
+  await expect(screen.getByText('Cart: 0')).toBeVisible()
+})
 ```
+
+[engine/README.md](engine/README.md) explains how to set it up for your app, answer network requests and record videos.
 
 ## Learn more
 
