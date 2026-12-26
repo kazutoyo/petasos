@@ -1,0 +1,12 @@
+#!/bin/bash
+# Runs every check against the built host. Needs `npm install` in engine/ once. usage: scripts/check.sh
+set -uo pipefail
+cd "$(dirname "$0")/.."; log=$(mktemp -d); trap 'rm -rf "$log"' EXIT; failed=0
+run() { local name=$1; shift; "$@" > "$log/$name" 2>&1; echo $? > "$log/$name.status"; }
+report() { for name; do if [ "$(cat "$log/$name.status")" = 0 ]; then echo "ok    $name"; else echo "FAIL  $name"; tail -40 "$log/$name"; failed=1; fi; done; }
+run ios scripts/test.sh ios & run android scripts/test.sh android & wait
+report ios android
+run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run nitro node test/nitro.mjs & run modules node test/modules.mjs &
+run engine npm test --prefix engine & run e2e sh -c 'cd engine/example && ../node_modules/.bin/e2e run' & wait
+report keyboard expo nitro modules engine e2e
+exit $failed
