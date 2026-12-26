@@ -65,6 +65,12 @@ test('ログインできる', async ({ screen }) => {
 
 自分のアプリでの準備、通信への応答、動画の録画は [engine/README.md](engine/README.md)（英語）で説明しています。
 
+Claude Code や Codex などのコーディングエージェント向けのスキルもあります。アプリへの導入、テストの実行、失敗の調査を任せられます。
+
+```bash
+npx skills add kazutoyo/petasos
+```
+
 ## 詳しい資料
 
 - [RFC 0001: A headless host based on Fantom](docs/rfcs/0001-headless-host.md)（英語）に、設計、比較した方式、計測結果、実機との既知の差をまとめています。

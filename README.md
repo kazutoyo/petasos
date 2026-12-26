@@ -65,6 +65,12 @@ test('sign in', async ({ screen }) => {
 
 [engine/README.md](engine/README.md) explains how to set it up for your app, answer network requests and record videos.
 
+There is also a skill for coding agents such as Claude Code and Codex. It sets petasos up in an app, runs tests and fixes failures:
+
+```bash
+npx skills add kazutoyo/petasos
+```
+
 ## Learn more
 
 - [RFC 0001: A headless host based on Fantom](docs/rfcs/0001-headless-host.md) covers the design, the alternatives considered, the measurements and the known differences from a device.

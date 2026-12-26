@@ -47,7 +47,7 @@ No pull requests go to React Native for now, because this project is still an ex
 These tools check the host:
 
 - `scripts/check.sh` runs all checks that need no app, and those of Nitro Modules, MMKV and Unistyles when `scripts/build-native.sh` has linked them. `test/worklets.mjs`, `test/screens.mjs` and `test/gestures.mjs` take the directory of an app that has the libraries installed.
-- The `report` step of `src/run.mjs` lists the native modules an app asked for and did not get.
+- The `report` step of `src/run.mjs` lists the native modules an app asked for and did not get. `src/report.mjs` runs only that.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
