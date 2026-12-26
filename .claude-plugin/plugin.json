@@ -1,0 +1,7 @@
+{
+  "name": "petasos",
+  "description": "Check React Native apps in seconds without a simulator or an emulator",
+  "author": { "name": "kazutoyo" },
+  "homepage": "https://github.com/kazutoyo/petasos",
+  "license": "MIT"
+}

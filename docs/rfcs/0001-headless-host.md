@@ -29,7 +29,7 @@ No pull requests go to React Native for now, because this project is still an ex
 
 - `src/driver.js` runs in the same Hermes runtime as the app. A tap finds the element's center, passes that point through Fabric's hit test, and sends the touch to whatever was hit. A covered element cannot be tapped.
 - The clock is virtual and advances in 16 ms frames. Timers, animations, `Date.now()` and `performance.now()` share it.
-- `src/pack.mjs` puts the driver and the stand-ins in front of an app bundle for one platform and compiles it. `engine/` connects the result to the e2e framework. `src/run.mjs` sends a list of steps, for work on petasos itself.
+- `src/pack.mjs` puts the driver and the mocks in front of an app bundle for one platform and compiles it. `adapters/` has a directory for each test framework that can drive the result, so far only e2e. `src/run.mjs` sends a list of steps, for work on petasos itself.
 - `src/modules` holds the native halves of libraries, written in JavaScript: screens and headers, pager, gestures, networking, Expo modules, Firebase and others.
 - `src/host.mjs` finds the host: `PETASOS_RN`, then `.rn/` in a checkout, then the cache. `petasos fetch` downloads the one that `host.json` names into the cache. `scripts/setup.sh` copies it into `.rn/`, or builds one there from a pinned React Native commit, see [Compiled hosts](#compiled-hosts).
 
@@ -37,13 +37,14 @@ No pull requests go to React Native for now, because this project is still an ex
 
 - A test must not pass after the app used native code that petasos does not have. A phone would have gone on differently, so nothing after that counts. The driver records the use, and every later command fails with the names, also when the app caught the error. The engine reports it once more before the verdict, in case the test caught it too. `petasos.unsupported` records a function. A module counts when the app looked it up with `getEnforcing` or `requireNativeModule`, which throw. With `get` or `requireOptionalNativeModule` the app can do without it.
 - A fatal error fails the test, as it ends a release build on a phone. The driver learns of it where native code does: from the exception listener while the bundle loads, and from `ExceptionsManager` later. An error that the app's own handler keeps to itself does not count.
-- A view counts as soon as React has it on screen, or on a screen behind that, because it is an empty box where a phone shows something. `petasos.plain` lists the views that lack nothing. It also has views that are only drawn differently, such as SVG text and masks, because no test step can see that. A function that a stand-in for a React Native module does not mention fails like one of an Expo module.
-- An app can accept a gap in its stand-ins: `petasos.empty` for a view and `name: undefined` for a function that the library does not have on that platform.
-- Not covered by this: a wrong answer from a stand-in, and a caught lookup of a missing module in a minified bundle.
+- A view counts as soon as React has it on screen, or on a screen behind that, because it is an empty box where a phone shows something. `petasos.plain` lists the views that lack nothing. It also has views that are only drawn differently, such as SVG text and masks, because no test step can see that. A function that a mock for a React Native module does not mention fails like one of an Expo module.
+- An app can accept a gap in its mocks: `petasos.empty` for a view and `name: undefined` for a function that the library does not have on that platform.
+- Not covered by this: a wrong answer from a mock, and a caught lookup of a missing module in a minified bundle.
 
 - While iOS shows a sheet, tests cannot find anything behind it, on a simulator and here. The driver starts its search for elements and touches at the sheet (`petasos.presented`), and the host paints the sheet above views next to the stack.
 - Hermes is built with `Intl`, as in the builds for devices. It uses `en-US` unless the environment sets `_HERMES_TEST_LOCALE`. The time zone is that of the computer, which is UTC in most containers. Set `TZ` to change it.
-- `native/Drawing.inc` paints what stand-ins put on a view (`petasos.draws`): paths, gradients, images, text and blurred backgrounds.
+- `native/Drawing.inc` paints what mocks put on a view (`petasos.draws`): paths, gradients, images, text and blurred backgrounds.
+- The host is built from a commit of React Native's main branch and not from a release. Fantom's tester got its Skia screenshots, text layout and text input there (`Screenshot.cpp`, `TextLayout.cpp`, `ImageRenderer.cpp`, `FantomTextInput.h`). None of them is in 0.88.2 or 0.89.1. When a release has them, the pin should move to it, which is closer to what apps use.
 - `scripts/build-native.sh <app directory>` adds Nitro Modules and MMKV to the host. It compiles the C++ sources installed in that app, so the native code matches the app's JavaScript, plus Tencent's MMKV core pinned by commit. `native/Host.cpp` holds the small platform part. The step is optional.
 - When the app has Worklets and Reanimated installed, the same build links their shared C++ and generates the Fabric props for Reanimated. The UI Hermes runtime drains its queue on the host thread. Each virtual frame takes one batch of animation callbacks. Fabric sends events to Reanimated and mounts its updates, including exiting views after React removes their fibers.
 - Run `node test/worklets.mjs <app directory> 50` after building to bundle a test app for iOS and Android with the installed Worklets plugin and compare repeated runs. Tested with Worklets 0.13.0 and Reanimated 4.7.1 using their default feature flags.
@@ -53,7 +54,7 @@ No pull requests go to React Native for now, because this project is still an ex
 These tools check the host:
 
 - `scripts/check.sh` runs all checks that need no app, and those of Nitro Modules, MMKV and Unistyles when `scripts/build-native.sh` has linked them. `test/worklets.mjs`, `test/screens.mjs` and `test/gestures.mjs` take the directory of an app that has the libraries installed.
-- The `report` step of `src/run.mjs` lists the native modules and functions an app asked for and did not get. `src/report.mjs` opens an app with `explore`, which goes on where a test would fail, and prints that list.
+- The `report` step of `src/run.mjs` lists the native modules and functions an app asked for and did not get. `src/open.mjs`, the steps behind `petasos open`, opens an app with `explore`, which goes on where a test would fail, and prints that list.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
@@ -75,13 +76,13 @@ These tools check the host:
 - Everything is compiled with libc++, the C++ library of Android and iOS. Packages such as Reanimated do not compile with the usual one of Linux.
 - iOS settings run too, with Android's fonts in place of San Francisco. Only 171 of 248 recorded texts then have the right width.
 - Skia decodes images, with the system's libjpeg-turbo and libwebp. macOS decodes them itself.
-- Hermes only has stand-ins for `Intl.NumberFormat` and `formatToParts` on Linux. `native/NumberFormatICU.inc` replaces them and follows what Hermes does on Android. It was written from that code, not compared with a device.
+- Hermes only has mocks for `Intl.NumberFormat` and `formatToParts` on Linux. `native/NumberFormatICU.inc` replaces them and follows what Hermes does on Android. It was written from that code, not compared with a device.
 - `native/Linux.h` supplies the few names that native packages only find on Android or a Mac.
 - The build in Docker needs no Android SDK. Google has none for Linux on arm64, so the image has placeholders where Gradle looks for it.
 
 ### Finding differences automatically
 
-`engine/trace.ts` wraps any e2e engine and saves the accessibility tree after each action. `engine/compare.mjs` compares two such runs of the same tests, one here and one on a device. The first run on the podcast app found differences that its passing tests did not show, all corrected since:
+`adapters/e2e/trace.ts` wraps any e2e engine and saves the accessibility tree after each action. `adapters/e2e/compare.mjs` compares two such runs of the same tests, one here and one on a device. The first run on the podcast app found differences that its passing tests did not show, all corrected since:
 
 - Views that are off screen or transparent were in the tree. On a device they are not, so a test could pass here and fail there.
 - Text inside a button cannot be found on iOS but can on Android, and the screen behind a sheet stays in the tree on Android only.
@@ -112,12 +113,12 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 | Building the Docker image from nothing | 6.7 minutes, 4.2 GB |
 | Compiled host, downloaded from an anonymous clone | 44 MB for macOS, 62 MB for Linux. `scripts/setup.sh` took 13 s on macOS and 14 s on Ubuntu 24.04 on x86-64 (emulated, Node 22), and all checks pass on both |
 | GitHub's runners for macOS 26 on arm64 and Ubuntu 24.04 on arm64 and x86-64 | All checks pass. Building the host and checking it took 25 to 35 minutes |
-| Four e2e tests of the sample app on Linux with fewer CPUs, limited by Docker on the same machine (3 runs each) | 1.05 s with 2 CPUs, 1.1 s with 1, 1.8 to 1.9 s with half of one. The command itself takes 1 to 4 s longer while e2e sends usage data, see `engine/README.md` |
+| Four e2e tests of the sample app on Linux with fewer CPUs, limited by Docker on the same machine (3 runs each) | 1.05 s with 2 CPUs, 1.1 s with 1, 1.8 to 1.9 s with half of one. The command itself takes 1 to 4 s longer while e2e sends usage data, see `adapters/e2e/README.md` |
 | Text sizes and line breaks compared with an iPhone and a Pixel | 248 of 248 cases match on both, after tuning against the same recordings |
 | 100 runs, 8 in parallel (before the driver was optimized) | 11.3 s, 0 failures |
 | Official examples rendered | 608 of 627 without an error. Their behavior was not checked |
 | Sample app compared with an Android emulator (Pixel 9, React Native 0.88.2) | Every step had the same result. Horizontal positions nearly match. Vertical positions differ by 4 to 8 dp |
-| The podcast tests recorded after each step and compared with `engine/compare.mjs` (iPhone 17 simulator with iOS 27.2, Pixel 9 emulator with API 36) | 41 of 42 steps showed the same on iOS and 40 of 42 on Android: names, roles, values, states, and positions within 12 points. Playback times were left out. The rest: a toast had already gone on the simulator, and one fling on Android went a few points further on the emulator |
+| The podcast tests recorded after each step and compared with `adapters/e2e/compare.mjs` (iPhone 17 simulator with iOS 27.2, Pixel 9 emulator with API 36) | 41 of 42 steps showed the same on iOS and 40 of 42 on Android: names, roles, values, states, and positions within 12 points. Playback times were left out. The rest: a toast had already gone on the simulator, and one fling on Android went a few points further on the emulator |
 | Sample app with one bug added, 5 variants | All 5 failed at the expected step |
 
 The first version ran the 25 steps in 424 ms, but moved the list 500 points at a time. Swipes now follow the finger frame by frame, and most of the time is the app rendering rows.
@@ -135,7 +136,7 @@ Where the time goes from a change in the app to a result, on the same machine:
 | Its tests with `-O` | 2.2 s (7 tests) | 3.6 s (5 tests) |
 | Its tests with `-O0` | 2.6 s | 4.4 s |
 
-`petasos init` and then `petasos run` for both platforms took 3.2 and 3.8 s on the app that `@react-native-community/cli init` makes (React Native 0.88.2), with the host downloaded before.
+`petasos init` and then the tests on both platforms, each bundled first, took 3.2 and 3.8 s on the app that `@react-native-community/cli init` makes (React Native 0.88.2), with the host downloaded before.
 
 `test/clean.sh` follows the README on a plain Ubuntu 24.04 with 1 CPU and 2 GB of memory, limited by Docker on the same machine. For that app `npm install` took 11 s, `init` with the download of the host 11 s, of which Metro's first run was 8.2 s, and `run` without a network 1 to 2 s. At most 0.8 GB of memory was used.
 
@@ -170,6 +171,6 @@ System
 - Background threads run in real time while the clock is virtual. A step can use up its virtual timeout before slow background work finishes.
 - MMKV uses its POSIX backend, without file locking or migration of old data.
 - `crypto` uses `Math.random`. A Firebase login is lost when the app restarts.
-- Only native modules written in C++ can be linked in. Others need a stand-in, and Expo's native views are not rendered.
+- Only native modules written in C++ can be linked in. Others need a mock, and Expo's native views are not rendered.
 - The `timeStamp` of native events uses real time.
 - Fantom's scroll events carry a `zoomScale` of 0 unless one is passed, which makes `VirtualizedList` jump to the end. The driver sends 1, as devices do.

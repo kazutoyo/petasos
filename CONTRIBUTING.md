@@ -22,4 +22,4 @@ scripts/setup.sh --build                    # fetches a pinned React Native into
 scripts/build-native.sh <app directory>     # adds the C++ code of your app's packages
 ```
 
-Then [point petasos at it](engine/README.md#other-library-versions) with `PETASOS_RN`. On Linux, `docker build --build-arg SETUP=--build -t petasos .` does the first two steps without an Android SDK. The image takes 4.2 GB.
+Then [point petasos at it](adapters/e2e/README.md#other-library-versions) with `PETASOS_RN`. On Linux, `docker build --build-arg SETUP=--build -t petasos .` does the first two steps without an Android SDK. The image takes 4.2 GB.

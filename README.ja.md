@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-**React Native アプリの動作を、シミュレータもエミュレータも実機も使わずに、数秒で確かめるツールです。** 小さなコマンドラインのプログラムが、アプリの JavaScript をそのまま実行します。E2E テストを動かすことも、アプリを開いて画面のスクリーンショットを撮ることもできます。手元のノート PC でも普通の Linux マシンでも動くので、自分で確かめるときも、CI やコーディングエージェントに任せるときも、変更した直後に動作を確認できます。
+**React Native アプリの動作を、シミュレータもエミュレータも実機も使わずに、数秒で確かめるツールです。** 小さなコマンドラインのプログラムが、アプリの JavaScript をそのまま実行します。アプリを開き、画面の内容をテキストとスクリーンショットで表示します。E2E テストの実行にも使えます。手元のノート PC でも普通の Linux マシンでも動くので、自分で確かめるときも、CI やコーディングエージェントに任せるときも、変更した直後に動作を確認できます。
 
 ![同じ 7 本のテストを並べた録画。petasos は 2.14 秒、iOS シミュレータは 71 秒で終わる](docs/comparison.gif)
 
@@ -18,8 +18,8 @@
 - **速い。** シミュレータや端末の起動を待つ必要がありません。アプリ内の時計も仮想のもので、タイマーやアニメーションが終わるまで実際に待つことはありません。
 - **シミュレータを動かせない場所でも動く。** 小さなアプリなら、CPU 1 つ、メモリ 2 GB の普通の Ubuntu マシンで十分です。Xcode、Android SDK、GPU は必要ありません。
 - **実機に近い。** 描画、レイアウト、JavaScript の実行には、ブラウザやモックではなく、React Native 自身の C++ コード（Fabric、Yoga、Hermes）を使います。ほかの要素に覆われたボタンは、実機と同じように押せません。
-- **未対応の機能を隠さない。** petasos が対応していないネイティブモジュールや関数をアプリが必要とすると、テストが失敗し、その名前が表示されます。
-- **同じテストを実機でも使える。** テストは [e2e](https://github.com/e2e-inc/e2e) というフレームワークで書きます。同じファイルをシミュレータや実機でも動かせます。
+- **未対応の機能を隠さない。** petasos が対応していないネイティブモジュールや関数をアプリが必要とすると、エラーで終了し、その名前を表示します。
+- **ほかのツールと組み合わせられる。** コマンドラインから使うほか、コーディングエージェントに使わせたり、E2E テストフレームワークのエンジンにしたりできます。いま対応しているフレームワークは [e2e](#e2e-との連携) で、同じテストをシミュレータや実機でも動かせます。
 
 | 確かめたいこと | petasos | シミュレータ、エミュレータ、実機 |
 |---|---|---|
@@ -31,33 +31,44 @@
 
 必要なものは次のとおりです。
 
-- **アプリ:** Expo または React Native のアプリ。パッケージが `node_modules` にインストールされていること。React Native 0.86 と 0.88、Expo SDK 57 と 58 で動作を確認しています。Expo のアプリなら、`ios` と `android` のディレクトリも開発ビルドも必要ありません
+- **アプリ:** Expo または React Native のアプリ。パッケージが `node_modules` にインストールされていること。React Native 0.86 と 0.88、Expo SDK 57 と 58 で動作を確認しています
 - **Node:** 22.23 以降、または 24.8 以降
 - **マシン:** macOS 14 以降の Apple シリコン搭載 Mac、または Ubuntu 24.04 などの Linux（glibc 2.39 以降）
 
-アプリのディレクトリで、まず petasos が使えるかどうかを確認します。この段階では、npm パッケージ以外は何もダウンロードしません。
+アプリのディレクトリで、まず petasos が使えるかどうかを確認します。この段階でダウンロードするのは npm パッケージだけです。
 
 ```bash
-npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1 petasos@alpha
+npm install -D petasos@alpha
 npx petasos doctor
 ```
 
-使えることを確認したら、セットアップをして最初のテストを動かします。
+使えることを確認したら、セットアップをしてアプリを開きます。
 
 ```bash
 npx petasos init     # アプリを動かすプログラム（約 60 MB）をダウンロードし、petasos/ を作り、アプリを一度開く
-npx petasos run      # アプリをバンドルし、petasos/tests のテストを動かす
+npx petasos open     # アプリをバンドルして開き、画面の内容を表示する
 ```
 
-`init` はアプリの最初の画面にある要素を一覧で表示し、スクリーンショットを保存して、最初のテストを作ります。その画面に必要なネイティブモジュールのうち、petasos が対応していないものがあれば名前を表示します。その場合は[代役を用意する](#ネイティブモジュール)まで、テストが失敗します。ほかの画面で別のモジュールが必要になったときは、その画面を開くテストが失敗し、モジュールの名前が表示されます。
+新規作成した React Native アプリでは、次のように表示されます。
 
-`run` は毎回アプリをバンドルするので、変更前の古いコードをテストしてしまうことはありません。Mac では iOS と Android の両方を、Linux では Android だけをテストします。Apple のフォントが macOS にしか入っていないためです。テストする OS とファイルは次のように指定できます。
+```
+What is on the ios screen:
+
+  generic 0,0,402,874
+    text 65,230,271,29 "Welcome to React Native"
+    text 152,283,97,17 "Version: 0.88.2"
+    ...
+
+Screenshot: petasos/build/ios.png
+```
+
+`open` は毎回アプリをバンドルするので、変更前の古いコードが表示されることはありません。リンクを渡すと、最初の画面以外も開けます。Mac では iOS、Linux では Android の画面を開きます。Apple のフォントが macOS にしか入っていないためです。どちらを開くかは次のように指定できます。
 
 ```bash
-npx petasos run --target ios petasos/tests/opens.e2e.ts
+npx petasos open myapp://settings --platform android
 ```
 
-e2e は実行後に匿名の利用統計を送ります。`E2E_TELEMETRY_DISABLED=1` で止められます。
+petasos が対応していないネイティブモジュールをアプリが使うと、`open` はその名前を表示し、エラーで終了します。[モック](#ネイティブモジュール)を用意すると解消します。
 
 <details>
 <summary><b><code>doctor</code> でライブラリのバージョンが合わないと表示されたら</b></summary>
@@ -68,61 +79,71 @@ petasos のためだけに、アプリのライブラリのバージョンを変
 
 </details>
 
-## テストを書く
+### アプリのリクエストに応答する
 
-```ts
-import { test, expect } from 'e2e'
-
-test('ログインできる', async ({ app, screen }) => {
-  await app.open()
-  await screen.getByTestId('email').fill('me@example.com')
-  await screen.getByTestId('password').fill('hunter2')
-  await screen.getByTestId('login').tap()
-  await expect(screen.getByText('Cart: 0')).toBeVisible()
-  await app.screenshot('signed in') // 保存先は run の実行結果に表示される
-})
-```
-
-`init` が作る設定では、アプリのリクエストが実際のサーバーに届くことはありません。代わりに返すレスポンスを `petasos/network.ts` に書きます。レスポンスを書いていないリクエストは失敗し、ログに記録されます。
+アプリのリクエストが実際のサーバーに届くことはありません。代わりに返すレスポンスを `petasos/network.mts` に書きます。レスポンスを書いていないリクエストは失敗し、`open` の結果に一覧で表示されます。
 
 ```ts
 export function network(request: Request) {
   const { pathname } = new URL(request.url)
-  if (pathname === '/v1/login') return Response.json({ name: 'Alex' })
+  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
 }
 ```
 
-このレスポンスが使われるのは petasos だけです。同じテストを実機で動かすには、同じ内容を返すテスト用のサーバーが必要です。
-
-設定の項目、アプリの特定の画面を開くリンク、動画の録画、実機との比較方法は [engine/README.md](engine/README.md)（英語）で説明しています。
-
 ## コーディングエージェントと使う
 
-Linux マシンで作業するエージェントは、ふつう、変更したアプリの画面を見られません。petasos を使えば、アプリを動かし、テストが失敗した理由を調べ、スクリーンショットで画面を見るところまで、エージェントだけでできます。Claude Code や Codex などのエージェント向けのスキルもあります。
+Linux マシンで作業するエージェントは、ふつう、変更したアプリの画面を見られません。petasos を使えば、エージェントがアプリを開き、画面の内容を読み、スクリーンショットを見られます。スキルは 2 つあり、1 つはアプリへのセットアップ用、もう 1 つはふだんの確認用です。
+
+Claude Code では、プラグインとしてインストールします。
+
+```
+/plugin marketplace add kazutoyo/petasos
+/plugin install petasos@petasos
+```
+
+そのあと、アプリのディレクトリで `/petasos:setup` を実行します。Codex などのエージェントでは、次のコマンドでスキルをインストールし、「petasos をセットアップして」と頼みます。
 
 ```bash
 npx skills add kazutoyo/petasos -y
 ```
 
-追加したら、「petasos をこのアプリの package.json に追加して、セットアップして」のように頼みます。変更のたびに確認させたいときは、`AGENTS.md` か `CLAUDE.md` に次の 1 行を追加します。
+セットアップの途中で、`AGENTS.md` か `CLAUDE.md` に次の説明を追加するかどうかを聞かれます。追加することをおすすめします。エージェントがスキルを読むのは作業に関係がありそうなときだけですが、この 2 つのファイルは必ず読むためです。
 
 ```md
-画面や操作の流れを変更したら、完了したと報告する前に `npx petasos run` を実行し、スクリーンショットを確認すること。
+## petasos でアプリを確認する
+
+画面や操作の流れを変更したら `npx petasos open` を実行する。ほかの画面は `npx petasos open myapp://path` で開く。完了したと報告する前に、表示された内容を読み、`petasos/build/` のスクリーンショットを確認する。実機での確認ではないので、結果を報告するときはそのことを書く。
 ```
 
-変更によってテストが失敗すると、エージェントは次のような結果を受け取ります。
+スキルには、ネイティブのソースを読んでモックを書く手順と、ネイティブコードが返す値を推測で書かないようにする指示も入っています。それでも、エージェントが書いた値は自分で確認してください。値が間違っていると、問題に気づけないことがあります。
 
-```
- FAIL  |ios| tests/opens.e2e.ts > the app opens
-ASSERTION_FAILED: expect.toBeVisible failed
-locator: getByText("Welcome to React Native").first()
-expected: visible
-observed: no node (match count 0)
- ❯ tests/opens.e2e.ts:5:3
- ❯ trace .e2e/results/opens-the-app-opens-f17c82dd6a5c5183/trace.md
+## e2e との連携
+
+この連携は必須ではありません。[e2e](https://github.com/e2e-inc/e2e) は、同じテストをシミュレータや実機で動かせるテストフレームワークです。petasos は、e2e がテストを動かすエンジンとして使えます。e2e をインストールし、`e2e.config.ts` に target を追加します。
+
+```bash
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1
 ```
 
-スキルにはテストの書き方と、ネイティブのソースを読んで代役を書く手順も入っています。ネイティブコードが返す値を推測で書かないように、という指示もあります。それでも、エージェントが書いた値は自分で確認してください。値とテストの両方をエージェントが書くと、値が間違っていてもテストが通ることがあるためです。
+```ts
+import { petasos } from 'petasos/e2e'
+
+export default {
+  tests: 'e2e/*.e2e.ts',
+  targets: [
+    { name: 'petasos', engine: petasos(), app: { linkBase: 'myapp://' } },
+    // シミュレータや実機の target はそのまま残せる
+  ],
+}
+```
+
+```bash
+npx e2e run --target petasos
+```
+
+これで、e2e がアプリをバンドルし、petasos でテストを動かします。`petasos/network.mts` に書いたレスポンスが使われるのは petasos だけです。同じテストを実機で動かすには、同じ内容を返すテスト用のサーバーが必要です。設定の項目、動画の録画、実機との比較方法は [petasos for e2e](adapters/e2e/README.md)（英語）で説明しています。
+
+e2e は実行後に匿名の利用統計を送ります。`E2E_TELEMETRY_DISABLED=1` で止められます。
 
 ## CI やクラウドで動かす
 
@@ -132,15 +153,15 @@ observed: no node (match count 0)
 jobs:
   petasos:
     runs-on: ubuntu-24.04
-    env:
-      E2E_TELEMETRY_DISABLED: 1
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: npx petasos run
+      - run: npx petasos open   # または npx e2e run --target petasos
 ```
+
+`open` は、アプリが開かなかったときと、モックのないネイティブコードをアプリが使ったときに失敗します。画面の内容が正しいかどうかは判定しません。それを確かめるにはテストを使ってください。
 
 コーディングエージェントのクラウド環境では、Ubuntu 24.04 を使います。npm と GitHub に接続できるうちに実行されるように、次のコマンドをセットアップスクリプトに書きます。
 
@@ -148,32 +169,32 @@ jobs:
 npm ci && npx petasos fetch   # ホストは ~/.cache/petasos に保存される
 ```
 
-そのあとはバンドルもテストもネットワークに接続せずに実行できます。petasos の CI では、CPU 1 つ、メモリ 2 GB の普通の Ubuntu コンテナで、新規作成した React Native アプリに petasos をインストールし、オフラインでテストしています。大きなアプリではさらに多くのメモリが必要です。37 MB のバンドルをコンパイルしたときは、1.7 GB のメモリを使いました。エージェント向けのクラウド環境ではまだ試していません。
+そのあとは `open` もテストもネットワークに接続せずに実行できます。petasos の CI では、CPU 1 つ、メモリ 2 GB の普通の Ubuntu コンテナで、新規作成した React Native アプリに petasos をインストールし、アプリを開くところからテストまでをオフラインで実行しています。大きなアプリではさらに多くのメモリが必要です。37 MB のバンドルをコンパイルしたときは、1.7 GB のメモリを使いました。エージェント向けのクラウド環境ではまだ試していません。
 
 ## ネイティブモジュール
 
-petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin、Java は動きません。そのため、これらの言語で書かれたネイティブモジュールには、代わりに値を返す短い JavaScript が必要です。この JavaScript を**代役**（stand-in）と呼びます。
+petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin、Java は動きません。そのため、これらの言語で書かれたネイティブモジュールには、代わりに値を返す短い JavaScript が必要です。この JavaScript を**モック**と呼びます。
 
 | アプリが使うもの | 必要な作業 |
 |---|---|
 | Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles | `doctor` でバージョンに問題がなければ、作業は必要ありません。ライブラリ自身の C++ コードが動きます |
-| 下の一覧にあるモジュール | たいていは必要ありません。よくある使い方に対応した代役が付属しています。ただし、すべての関数に対応しているわけではありません |
-| そのほかのモジュールや自作のモジュール | アプリが使う関数の分だけ、代役を書きます |
+| 下の一覧にあるモジュール | たいていは必要ありません。よくある使い方に対応したモックが付属しています。ただし、すべての関数に対応しているわけではありません |
+| そのほかのモジュールや自作のモジュール | アプリが使う関数の分だけ、モックを書きます |
 
 <details>
-<summary><b>代役のあるモジュール</b></summary>
+<summary><b>モックのあるモジュール</b></summary>
 
 - **Expo:** Application、Asset、Audio、Blur、Clipboard、Constants、Crypto、Device、Fetch、Font、Haptics、Image、Image Picker（権限のみ）、Linear Gradient、Linking、Notifications、Router（ネイティブのスタックとタブを含む）、Splash Screen、Status Bar、Store Review、Tracking Transparency、Video、Web Browser。File System はディレクトリの場所を返すだけです
 - **コミュニティ:** Device Info、Edge to Edge、Keyboard Controller、Pager View、Safe Area Context、Screens、SVG
 - **React Native Firebase:** App、Analytics、Auth、Crashlytics、Messaging、Remote Config
 
-AsyncStorage、Secure Store、SQLite などの代役は、まだありません。
+AsyncStorage、Secure Store、SQLite などのモックは、まだありません。
 
 音声と動画は再生の動作だけを再現し、音も映像も出ません。権限の要求は、許可する人がいないため、拒否されたものとして扱います。
 
 </details>
 
-最初の画面に必要な代役がなければ、`init` がネイティブのソースコードをもとに下書きを作り、`petasos/stand-ins.js` に書き込みます。ほかのモジュールの下書きは `npx petasos draft . MyScanner` で表示できます。下書きには、モジュールの関数がコメントとして並んでいます。そのうちアプリが使う関数について、返す値を自分で書くか、コーディングエージェントに書かせます。
+最初の画面に必要なモックがなければ、`init` がネイティブのソースコードをもとに下書きを作り、`petasos/mocks.js` に書き込みます。ほかのモジュールの下書きは `npx petasos draft . MyScanner` で表示できます。下書きには、モジュールの関数がコメントとして並んでいます。そのうちアプリが使う関数について、返す値を自分で書くか、コーディングエージェントに書かせます。
 
 ```js
 // requireNativeModule('MyScanner') で使うモジュール
@@ -187,28 +208,28 @@ __petasos.modules.MySettings = {
 }
 ```
 
-値を書いていない関数をアプリが呼ぶと、テストが失敗し、その関数の名前が表示されます。代役の書き方は[スキル](skills/petasos/SKILL.md#write-a-stand-in)（英語）に詳しく書いてあり、エージェントを使わない場合にも参考になります。
+値を書いていない関数をアプリが呼ぶと、petasos はエラーで終了し、その関数の名前を表示します。モックの書き方は[スキル](skills/petasos/SKILL.md#write-a-mock)（英語）に詳しく書いてあり、エージェントを使わない場合にも参考になります。
 
 ## どこまで信頼できるか
 
-テストが通れば、JavaScript、レイアウト、タッチの処理が動いていることを確認できます。ただし、次のことは分かりません。
+画面が開けば JavaScript とレイアウトが、テストが通ればさらにタッチの処理も動いていることを確認できます。ただし、次のことは分かりません。
 
-- 代役や `network.ts` に書いた値が本物と同じかどうか。間違った値を書いても、petasos では検出できません
-- なくてもアプリが動くモジュールについて、実機でも同じ動作になるかどうか。petasos がそのモジュールに対応していなくても、アプリが処理を続けられれば、テストは失敗しません
-- 見た目がすべて正しいかどうか。SVG の文字など、表示されていなくてもテストが失敗しないものがあります。スクリーンショットで確かめてください
+- モックや `network.mts` に書いた値が本物と同じかどうか。間違った値を書いても、petasos では検出できません
+- なくてもアプリが動くモジュールについて、実機でも同じ動作になるかどうか。petasos がそのモジュールに対応していなくても、アプリが処理を続けられれば、エラーになりません
+- 見た目がすべて正しいかどうか。SVG の文字など、表示されていなくてもエラーにならないものがあります。スクリーンショットで確かめてください
 - ネイティブコードが動くかどうか、リリースビルドが実機で起動するかどうか
 
-petasos が使う React Native の C++ コードは、アプリと同じバージョンではなく、2026 年 12 月時点の main ブランチのものに固定しています。
+petasos が使う React Native の C++ コードは、アプリと同じバージョンではなく、2026 年 12 月時点の main ブランチのものに固定しています。petasos の土台になっているスクリーンショット、文字のレイアウト、入力欄のコードが、当時の最新リリース 0.89.1 にはまだ入っていなかったためです。
 
 e2e のポッドキャストアプリのテスト 7 本を petasos とシミュレータ、エミュレータで動かし、42 ある操作のたびに、画面に表示された要素の名前、文字、状態、位置を比べました。結果が一致したのは、iPhone 17 のシミュレータとの比較で 41 回、Pixel 9 のエミュレータとの比較で 40 回でした。位置の差は 12 ポイントまでなら一致とみなしています。ただし、この比較の前に、同じアプリを使って petasos を修正しています。そのため、ほかのアプリでは違いがもっと出ると考えてください。大きな製品アプリ 1 つのテスト 5 本も動きますが、こちらはまだ実機やシミュレータと比べていません。実機との既知の違いは [RFC 0001](docs/rfcs/0001-headless-host.md#known-differences-from-a-device)（英語）にまとめています。たとえば、ピンチ操作や、画面を引っ張って更新する操作はできません。
 
 ### 速さ
 
-冒頭の録画ではこの 7 本を `--optimize` 付きで動かしています。このオプションを付けない既定の設定では 2.6 秒かかります。コードを変更してから結果が出るまでの時間は、iOS か Android の片方だけなら約 5 秒です。内訳は、バンドルが 1.4 秒、コンパイルが 1.0 秒、テストが 2.6 秒です。初回はバンドルに 5.8 秒かかります。[すべての計測結果](docs/rfcs/0001-headless-host.md#measurements)（英語）
+冒頭の録画ではこの 7 本を `--optimize` 付きで動かしています。このオプションを付けない既定の設定では 2.6 秒かかります。コードを変更してからテストの結果が出るまでの時間は、iOS か Android の片方だけなら約 5 秒です。内訳は、バンドルが 1.4 秒、コンパイルが 1.0 秒、テストが 2.6 秒です。初回はバンドルに 5.8 秒かかります。[すべての計測結果](docs/rfcs/0001-headless-host.md#measurements)（英語）
 
 ## ほかのツールとの違い
 
-- **Detox と Maestro** は、ネイティブコードも含めたアプリ全体を、シミュレータや実機で動かします。Detox や Maestro のテストは petasos では動きません。すぐに結果がほしいテストを e2e で書き、それ以外は今のテストを使い続ける形になります。
+- **Detox と Maestro** は、ネイティブコードも含めたアプリ全体を、シミュレータや実機で動かします。今のところ、Detox や Maestro のテストは petasos では動きません。今あるテストは残したまま、アプリを変更している途中の素早い確認に petasos を使えます。
 - **Jest と React Native Testing Library** は、ネイティブの部分をモックに置き換え、レイアウトを計算せずにコンポーネントを描画します。petasos はアプリ全体を動かし、レイアウト、スクロール、タッチも実際に処理します。
 
 ## 詳しい資料

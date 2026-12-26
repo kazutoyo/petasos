@@ -1,0 +1,6 @@
+{
+  "name": "petasos",
+  "description": "petasos, which checks React Native apps without a simulator or an emulator",
+  "owner": { "name": "kazutoyo" },
+  "plugins": [{ "name": "petasos", "source": "./", "description": "Check React Native apps in seconds without a simulator or an emulator" }]
+}
