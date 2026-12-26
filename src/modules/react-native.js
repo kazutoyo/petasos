@@ -1,9 +1,12 @@
-// Stand-ins for React Native's own platform modules: AppearanceModule, I18nManagerModule, AccessibilityInfoModule
-// and AccessibilityManager.
+// Stand-ins for React Native's own platform modules: AppearanceModule, I18nManagerModule, StatusBarModule,
+// AccessibilityInfoModule and AccessibilityManager.
 (() => {
-  const {modules} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};
+  const {modules, device} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};
   modules.Appearance = {...emitter, getColorScheme: () => 'light', setColorScheme() {}};
   modules.I18nManager = {getConstants: () => ({isRTL: false, doLeftAndRightSwapInRTL: true, localeIdentifier: 'en_US'}), allowRTL() {}, forceRTL() {}, swapLeftAndRightInRTL() {}};
+  // Screenshots have no status bar, so its look is ignored.
+  modules.StatusBarManager = {...emitter, getConstants: () => ({HEIGHT: device.insets.top, DEFAULT_BACKGROUND_COLOR: '#000000'}), getHeight: done => done({height: device.insets.top}),
+    setStyle() {}, setHidden() {}, setColor() {}, setTranslucent() {}, setNetworkActivityIndicatorVisible() {}};
   const off = done => done(false);
   if (globalThis.__petasosConfig.platform === 'ios') {
     modules.AccessibilityManager = {...emitter, setAccessibilityContentSizeMultipliers() {}, setAccessibilityFocus() {}, announceForAccessibility() {}};

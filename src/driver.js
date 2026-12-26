@@ -553,6 +553,9 @@
       if (x || y) { scrollTo(p, s.x + x, s.y + y); advance(FRAME); }
     }
   }
+  const assets = config.assets ?? {};
+  // Loads a font file of the app under the family name that the app uses for it.
+  petasos.loadFont = (family, uri) => { if (assets[uri]) host.registerFont(`${family}\n${assets[uri]}`); };
   const commands = {
     respond(answer) {
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => petasos.respond(answer));
@@ -565,6 +568,7 @@
       // A release build ends the app on a fatal error.
       ErrorUtils.setGlobalHandler((error, fatal) => { if (fatal) crash ??= error; previous?.(error, fatal); });
       for (const font of config.fonts) host.registerFont(font);
+      for (const [uri, path] of Object.entries(assets)) host.registerAsset(uri, path);
       initialUrl = petasos.linkingUrl = url;
       if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
       const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);

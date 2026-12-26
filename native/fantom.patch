@@ -220,7 +220,7 @@ index 46c1b22..5440beb 100644
  }
  
 diff --git a/private/react-native-fantom/tester/src/render/TextLayout.cpp b/private/react-native-fantom/tester/src/render/TextLayout.cpp
-index 89e3c13..6803894 100644
+index 89e3c13..8dd784a 100644
 --- a/private/react-native-fantom/tester/src/render/TextLayout.cpp
 +++ b/private/react-native-fantom/tester/src/render/TextLayout.cpp
 @@ -22,7 +22,9 @@
@@ -236,19 +236,19 @@ index 89e3c13..6803894 100644
 @@ -37,7 +39,10 @@
  namespace facebook::react {
  namespace {
-
+ 
 -constexpr auto defaultFontFamily = "DejaVu Sans";
 +bool ios = false;
 +Float density = 1;
 +std::string systemFamily;
 +std::string japaneseFamily;
  constexpr auto emojiFontFamily = "Noto Color Emoji";
-
+ 
  struct RegisteredFont {
 @@ -86,7 +91,29 @@ struct ShapedText {
    sk_sp<SkTextBlob> blob;
  };
-
+ 
 -ShapedText shapeEmoji(const SkFont& font, const std::string& text) {
 +ShapedText shape(const SkFont& font, const std::string& text, const TextAttributes& style) {
 +  const float size = font.getSize();
@@ -370,7 +370,7 @@ index 89e3c13..6803894 100644
 +  cache.emplace(key, result);
 +  return result;
  }
-
+ 
  size_t nextTextUnitEnd(const std::string& text, size_t start) {
 @@ -169,6 +248,21 @@ size_t nextTextUnitEnd(const std::string& text, size_t start) {
        cursor = next;
@@ -393,7 +393,7 @@ index 89e3c13..6803894 100644
 +  }
    return static_cast<size_t>(cursor - text.data());
  }
-
+ 
 @@ -177,21 +271,21 @@ Float getFontSizeMultiplier(const TextAttributes& attributes) {
      return 1;
    }
@@ -410,7 +410,7 @@ index 89e3c13..6803894 100644
 +             ? std::min(multiplier, attributes.maxFontSizeMultiplier)
 +             : multiplier;
  }
-
+ 
  sk_sp<SkTypeface> typeface(const TextAttributes& attributes) {
    auto& registry = fontRegistry();
    std::lock_guard lock(registry.mutex);
@@ -448,26 +448,36 @@ index 89e3c13..6803894 100644
    throw std::runtime_error(
        "Fantom requires its bundled default font before measuring text");
  }
-@@ -361,28 +450,40 @@ AttributedString resolveFontFallback(
-
+@@ -361,28 +450,49 @@ AttributedString resolveFontFallback(
+ 
  } // namespace
-
+ 
+-void registerFont(const std::string& filePath) {
 +void configureText(bool isIOS, Float scale) {
 +  ios = isIOS;
 +  density = scale > 0 ? scale : 1;
 +}
 +
- void registerFont(const std::string& filePath) {
++// petasos: "<family>\n<path>" registers an app's own font under the name that the app gave it.
++void registerFont(const std::string& font) {
++  const auto split = font.find('\n');
++  const bool named = split != std::string::npos;
++  const auto filePath = named ? font.substr(split + 1) : font;
    auto& registry = fontRegistry();
    std::lock_guard lock(registry.mutex);
 +  static std::vector<std::string> paths;
-+  if (std::ranges::find(paths, filePath) != paths.end()) return;
++  if (std::ranges::find(paths, font) != paths.end()) return;
    static const auto manager = SkFontMgr_New_Custom_Empty();
    auto face = manager->makeFromFile(filePath.c_str());
    if (!face) {
      throw std::runtime_error("Cannot register Fantom font: " + filePath);
    }
-+  paths.push_back(filePath);
++  paths.push_back(font);
++  if (named) {
++    auto shapingFont = makeShapingFont(face.get());
++    registry.fonts.push_back({font.substr(0, split), std::move(face), std::move(shapingFont)});
++    return;
++  }
    SkString family;
    face->getFamilyName(&family);
 -  auto shapingFont = std::string_view(family.c_str()) == emojiFontFamily
@@ -479,7 +489,7 @@ index 89e3c13..6803894 100644
    registry.fonts.push_back(
        {family.c_str(), std::move(face), std::move(shapingFont)});
  }
-
+ 
  SkFont applyFont(SkCanvas* /*canvas*/, const TextAttributes& attributes) {
 -  SkFont font(
 -      typeface(attributes),
@@ -496,10 +506,10 @@ index 89e3c13..6803894 100644
    font.setEdging(SkFont::Edging::kAntiAlias);
    font.setHinting(SkFontHinting::kNone);
    font.setSubpixel(true);
-@@ -391,273 +492,10 @@ SkFont applyFont(SkCanvas* /*canvas*/, const TextAttributes& attributes) {
+@@ -391,273 +501,10 @@ SkFont applyFont(SkCanvas* /*canvas*/, const TextAttributes& attributes) {
    return font;
  }
-
+ 
 -// Where `text` must end, at a text unit boundary, to fit in `limit` with
 -// `font`, and how wide that start of it is.
 -static std::pair<size_t, Float>
@@ -598,7 +608,8 @@ index 89e3c13..6803894 100644
 -  line.ascent = std::max(line.ascent, ascent);
 -  line.breakAttributes = attributes;
 -}
--
++#include "PlatformText.inc"
+ 
 -static bool hasText(const TextLine& line) {
 -  return std::any_of(line.runs.begin(), line.runs.end(), [](const auto& run) {
 -    return run.text.find_first_not_of(" \t") != std::string::npos;
@@ -623,8 +634,7 @@ index 89e3c13..6803894 100644
 -  }
 -  return false;
 -}
-+#include "PlatformText.inc"
-
+-
 -TextLayout layoutText(
 -    SkCanvas* canvas,
 -    const AttributedString& text,
@@ -770,9 +780,9 @@ index 89e3c13..6803894 100644
 -  return (line.height - line.ascent) / 2 + line.ascent;
 +  return line.ascent;
  }
-
+ 
  // Where a line starts in a paragraph `width` wide, from its alignment.
-@@ -683,7 +521,6 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
+@@ -683,7 +530,6 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
    for (const auto& line : layout.lines) {
      const auto offset = getLineOffset(line, width);
      for (const auto& run : line.runs) {
@@ -780,7 +790,7 @@ index 89e3c13..6803894 100644
        const auto opacity =
            std::isfinite(run.attributes.opacity) ? run.attributes.opacity : 1;
        const auto paintFor = [&](SharedColor color) {
-@@ -716,7 +553,7 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
+@@ -716,7 +562,7 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
              SkTextEncoding::kUTF8,
              offset + run.x,
              baseline,
@@ -789,7 +799,7 @@ index 89e3c13..6803894 100644
              paintFor(color));
        }
      }
-@@ -749,6 +586,7 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
+@@ -749,6 +595,7 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
      for (const auto& run : line.runs) {
        lineText += run.text;
      }
@@ -797,7 +807,7 @@ index 89e3c13..6803894 100644
      const auto ascender = getLineBaseline(line);
      lines.emplace_back(
          std::move(lineText),
-@@ -761,6 +599,12 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
+@@ -761,6 +608,12 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
          line.xHeight);
      y += line.height;
    }
@@ -870,3 +880,23 @@ index 970f0f4..d9c4f63 100644
        throw std::runtime_error("Cannot encode Fantom screenshot PNG");
      }
      const auto bytes = stream.detachAsData();
+diff --git a/private/react-native-fantom/tester/src/render/ImageRenderer.cpp b/private/react-native-fantom/tester/src/render/ImageRenderer.cpp
+index ade18f3..d1737db 100644
+--- a/private/react-native-fantom/tester/src/render/ImageRenderer.cpp
++++ b/private/react-native-fantom/tester/src/render/ImageRenderer.cpp
+@@ -208,8 +208,13 @@ void paintImage(
+     return;
+   }
+   const auto asset = assetPaths.find(source.uri);
+-  auto image =
+-      loadImage(asset == assetPaths.end() ? source.uri : asset->second);
++  // petasos: an image that cannot be loaded leaves its place empty, as on a device.
++  sk_sp<SkImage> image;
++  try {
++    image = loadImage(asset == assetPaths.end() ? source.uri : asset->second);
++  } catch (const std::runtime_error&) {
++    return;
++  }
+   const double width = image->width();
+   const double height = image->height();
+   double sx = size.width / width;

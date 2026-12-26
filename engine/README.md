@@ -14,8 +14,12 @@ Packing also compiles it to bytecode. Files after the output are stand-ins for
 your own native modules, see `src/modules` for examples.
 
 ```sh
-node ../petasos/src/pack.mjs android main.android.js build/app.android.hbc [stand-ins.js ...]
+node ../petasos/src/pack.mjs android main.android.js build/app.android.hbc --assets=build/assets [stand-ins.js ...]
 ```
+
+`--assets` is the directory your bundler copied the images and fonts to
+(`--assets-dest` of `expo export:embed` and `react-native bundle`). Without it
+they are not drawn.
 
 If the app uses Nitro Modules, MMKV, Worklets, Reanimated or Gesture Handler,
 run `scripts/build-native.sh <app directory>` once in the petasos checkout. It

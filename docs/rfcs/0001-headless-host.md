@@ -56,6 +56,8 @@ Taken on 2026-12-26 on an M2 Max with React Native main at `487484e`. Other work
 |---|---|
 | Four e2e tests of the sample app, Android settings (5 runs) | 1.06 to 1.09 s, 0 failures |
 | The same test file on an Android emulator (Pixel 9, release build, e2e's mobile engine with its defaults, 3 runs) | 24.3 to 26.6 s, 0 failures |
+| The three locator tests of e2e's `with-expo` example, unchanged (Expo SDK 57, React Native 0.86.3; 5 runs each) | median 0.34 s with iOS settings, 0.34 s with Android settings, 0 failures |
+| The same test file on an iPhone 17 simulator (iOS 27.2, release build, 3 runs) | 14.8 to 16.5 s, 0 failures |
 | 25-step sample flow (5 runs each) | iOS settings median 1.24 s, Android settings median 1.61 s |
 | Time to first screen (same runs) | about 20 ms |
 | Five e2e tests of a production app, network answered by the test (1 run each) | 3.6 s with iOS settings, 4.1 s with Android settings |
@@ -73,7 +75,7 @@ The production app has not been compared with a device yet.
 
 Drawing
 
-- Remote images and SVG are not drawn. OS-drawn UI is missing: alerts, action sheets, permission dialogs, menus, Liquid Glass. Permission requests are always refused.
+- Only PNG images that come with the app are drawn. Remote images, other formats and SVG leave their place empty. OS-drawn UI is missing: alerts, action sheets, permission dialogs, menus, Liquid Glass. Permission requests are always refused.
 - Bold Japanese text on iOS is drawn in the regular weight.
 - The device model, its size and its insets are fixed values.
 

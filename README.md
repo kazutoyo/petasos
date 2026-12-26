@@ -23,7 +23,7 @@ This is an early experiment, for iOS and Android apps on macOS.
 
 - It runs the sample app in this repository, and five end-to-end tests of one large production app built with Expo Router, Reanimated, Gesture Handler and Nitro Modules.
 - Your app may still need work. Native modules written in Kotlin, Swift or Objective-C need a stand-in in JavaScript. petasos has them for common Expo and community modules, and you can add your own.
-- petasos does not replace testing on devices. It does not reproduce UI drawn by the operating system, such as Liquid Glass, alerts and permission dialogs. Images are not loaded yet.
+- petasos does not replace testing on devices. It does not reproduce UI drawn by the operating system, such as Liquid Glass, alerts and permission dialogs. PNG images bundled with the app are drawn, other images are not.
 
 ## Try it
 
