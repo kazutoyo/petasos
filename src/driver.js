@@ -75,6 +75,14 @@
   const metrics = () => ({width: device.width, height: device.height, scale: device.scale, fontScale: 1});
   const linking = {...emitterMethods, getInitialURL: () => Promise.resolve(initialUrl)};
   const modules = (petasos.modules ??= Object.create(null));
+
+  // A release build ends the app on a fatal error. These two are where native code learns of one, while the bundle loads and
+  // later. An app with an error handler of its own that does not pass the error on goes on, as on a device.
+  const exception = ({isFatal, message, stack = []}) => {
+    if (isFatal) crash ??= {message, stack: [message, ...stack.map(f => `    at ${f.methodName} (${f.file}:${f.lineNumber}:${f.column})`)].join('\n')};
+  };
+  globalThis.RN$registerExceptionListener(exception);
+  modules.ExceptionsManager = {reportException: exception, dismissRedbox() {}};
   const performance = nativeModules.NativePerformanceCxx;
   modules.NativePerformanceCxx = new Proxy({}, {get: (_, name) => (name === 'now' ? () => perfStart + now : performance[name])});
   modules.DeviceInfo = {...emitterMethods, getConstants: () => ({Dimensions: {window: metrics(), screen: metrics()}, isEdgeToEdge: !ios})};
@@ -669,9 +677,6 @@
       exploring = explore;
       const registry = globalThis.RN$AppRegistry;
       if (!registry) fail('APP_CRASHED', 'the bundle did not finish loading');
-      const previous = ErrorUtils.getGlobalHandler();
-      // A release build ends the app on a fatal error.
-      ErrorUtils.setGlobalHandler((error, fatal) => { if (fatal) crash ??= error; previous?.(error, fatal); });
       for (const font of config.fonts) host.registerFont(font);
       for (const [uri, path] of Object.entries(assets)) host.registerAsset(uri, path);
       initialUrl = petasos.linkingUrl = url;
