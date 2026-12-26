@@ -10,7 +10,7 @@
   const DISCRETE = 3; // NativeEventCategory in React Native's NativeFantom.js
 
   // iPhone 17 and Pixel 9.
-  const device = ios ? {width: 402, height: 874, scale: 3} : {width: 411.43, height: 923.43, scale: 2.625};
+  const device = petasos.device = ios ? {width: 402, height: 874, scale: 3, insets: {top: 62, bottom: 34}} : {width: 411.43, height: 923.43, scale: 2.625, insets: {top: 24, bottom: 24}};
   let surface = null, fiberRoot = null, initialUrl = null, crash = null;
 
   // --- Clock. Timers, animation frames, Date and performance.now() share it. ---
@@ -54,7 +54,7 @@
   // The emitter is missing while no code of the app has asked for it, so nobody listens.
   const emit = (name, body) => globalThis.__rctDeviceEventEmitter?.emit(name, body);
   const emitterMethods = {addListener() {}, removeListeners() {}};
-  const metrics = () => ({...device, fontScale: 1});
+  const metrics = () => ({width: device.width, height: device.height, scale: device.scale, fontScale: 1});
   const linking = {...emitterMethods, getInitialURL: () => Promise.resolve(initialUrl)};
   const modules = (petasos.modules ??= Object.create(null));
   const performance = nativeModules.NativePerformanceCxx;
@@ -68,10 +68,20 @@
   } else {
     modules.IntentAndroid = linking;
   }
-  // TurboModuleRegistry asks this function first. `nativeModuleProxy` itself is read-only.
+  // TurboModuleRegistry asks this function first, and `NativeModules.X` reads the proxy.
   // ponytail: libraries that read `NativeModules.X` directly only see the host's modules.
   const missing = new Set();
+  // For analytics and ads SDKs that only send. Every function does nothing, and the report lists the ones the app called.
+  petasos.ignored = new Set();
+  petasos.ignore = (name, entries = {}) => {
+    modules[name] = new Proxy({getConstants: () => ({}), ...entries}, {get(target, key) {
+      if (key in target || typeof key !== 'string' || key === 'then') return target[key];
+      return () => void petasos.ignored.add(`${name}.${key}`);
+    }});
+  };
   globalThis.__turboModuleProxy = name => modules[name] ?? nativeModules[name] ?? (missing.add(name), null);
+  petasos.native = nativeModules;
+  globalThis.nativeModuleProxy = new Proxy({}, {get: (_, name) => (typeof name === 'string' ? globalThis.__turboModuleProxy(name) : undefined)});
 
   // --- View tree. React reports every commit to this hook, also in production builds. ---
   globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
@@ -255,6 +265,7 @@
     if (keyboard) showKeyboard(false);
     sendBlur(find(tag));
   }
+  petasos.dismissKeyboard = () => blur();
   function change(f, text) {
     const s = inputState(f), max = propsOf(f).maxLength;
     if (max != null && text.length > max) text = [...text].slice(0, max).join('');

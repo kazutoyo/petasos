@@ -1,6 +1,6 @@
 (() => {
   const p = globalThis.__petasos, {modules} = p, ios = __petasosConfig.platform === 'ios';
-  const host = nativeModuleProxy.NativeFantomCxx;
+  const host = globalThis.__petasos.native.NativeFantomCxx;
   const write = message => host.reportTestSuiteResultsJSON(JSON.stringify(message));
   const emit = (name, data) => globalThis.__rctDeviceEventEmitter?.emit(name, data);
   const emitter = {addListener() {}, removeListeners() {}};
@@ -151,7 +151,7 @@
   }
   modules.NitroModules = {
     install() {
-      const error = nativeModuleProxy.NitroModules?.install();
+      const error = p.native.NitroModules?.install();
       if (error) return error;
       const real = globalThis.NitroModulesProxy;
       const methods = {
@@ -161,7 +161,8 @@
         isHybridObject: obj => objects.has(obj) || !!real?.isHybridObject(obj),
         hasNativeState: obj => objects.has(obj) || !!real?.hasNativeState(obj),
         updateMemorySize: obj => objects.has(obj) ? obj : real.updateMemorySize(obj),
-        box: obj => objects.has(obj) ? {unbox: () => obj} : real.box(obj),
+        // Libraries box the proxy itself to use it in worklets. Other runtimes can only take the host's own.
+        box: obj => objects.has(obj) ? {unbox: () => obj} : real.box(obj === globalThis.NitroModulesProxy ? real : obj),
       };
       globalThis.NitroModulesProxy = new Proxy(methods, {get(target, key) {
         if (Object.hasOwn(target, key)) return target[key];

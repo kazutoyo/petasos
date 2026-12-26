@@ -66,7 +66,8 @@ struct PlatformContext final : mmkv::HybridMMKVPlatformContextSpec {
   }
 
   std::optional<std::string> getAppGroupDirectory() override {
-    throw std::runtime_error("getAppGroupDirectory() is not supported on Android! It's iOS only.");
+    // Only the iOS JavaScript of MMKV asks for it. The app shares it with extensions, which do not run here.
+    return (files.path / "app-group").string();
   }
 };
 

@@ -127,3 +127,17 @@ index d4ccd0e..9c5b252 100644
        providerRegistry->add(concreteComponentDescriptorProvider<ImageComponentDescriptor>());
        providerRegistry->add(concreteComponentDescriptorProvider<LayoutConformanceComponentDescriptor>());
        providerRegistry->add(concreteComponentDescriptorProvider<ParagraphComponentDescriptor>());
+diff --git a/packages/react-native/ReactCommon/react/nativemodule/core/ReactCommon/TurboModuleBinding.cpp b/packages/react-native/ReactCommon/react/nativemodule/core/ReactCommon/TurboModuleBinding.cpp
+index 574d2f7..ee97dc2 100644
+--- a/packages/react-native/ReactCommon/react/nativemodule/core/ReactCommon/TurboModuleBinding.cpp
++++ b/packages/react-native/ReactCommon/react/nativemodule/core/ReactCommon/TurboModuleBinding.cpp
+@@ -148,7 +148,8 @@ void TurboModuleBinding::install(
+     return;
+   }
+ 
+-  defineReadOnlyGlobal(
++  // petasos: writable, so that stand-ins also reach code that uses NativeModules.
++  runtime.global().setProperty(
+       runtime,
+       "nativeModuleProxy",
+       jsi::Object::createFromHostObject(
