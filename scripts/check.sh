@@ -8,6 +8,6 @@ run ios scripts/test.sh ios & run android scripts/test.sh android & wait
 report ios android
 run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run nitro node test/nitro.mjs & run modules node test/modules.mjs &
 run engine npm test --prefix engine & run e2e sh -c 'cd engine/example && ../node_modules/.bin/e2e run' &
-run network node test/network.mjs & run e2e-network sh -c 'cd engine/example && ../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & wait
-report keyboard expo nitro modules network engine e2e e2e-network
+run network node test/network.mjs & run text node test/text.mjs & run e2e-network sh -c 'cd engine/example && ../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & wait
+report keyboard expo nitro modules network text engine e2e e2e-network
 exit $failed

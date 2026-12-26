@@ -141,19 +141,6 @@ index 574d2f7..ee97dc2 100644
        runtime,
        "nativeModuleProxy",
        jsi::Object::createFromHostObject(
-diff --git a/private/react-native-fantom/tester/src/NativeFantom.cpp b/private/react-native-fantom/tester/src/NativeFantom.cpp
-index 46c1b22..69f6a9c 100644
---- a/private/react-native-fantom/tester/src/NativeFantom.cpp
-+++ b/private/react-native-fantom/tester/src/NativeFantom.cpp
-@@ -192,4 +192,8 @@ jsi::Object NativeFantom::getFabricUpdateProps(
-   auto props = appDelegate_.mountingManager_->getViewFabricUpdateProps(
-       shadowNode->getTag());
-+#ifdef PETASOS_REANIMATED
-+  extern void readMountedProps(jsi::Runtime&, const TesterMountingManager&, const ShadowNode&, folly::dynamic&);
-+  readMountedProps(runtime, *appDelegate_.mountingManager_, *shadowNode, props);
-+#endif
-   return facebook::jsi::valueFromDynamic(runtime, props).asObject(runtime);
- }
 diff --git a/private/react-native-fantom/tester/src/TesterMountingManager.h b/private/react-native-fantom/tester/src/TesterMountingManager.h
 index b8a8e50..3a22d90 100644
 --- a/private/react-native-fantom/tester/src/TesterMountingManager.h
@@ -170,3 +157,664 @@ index b8a8e50..3a22d90 100644
 +
    StubViewTree getViewTree(SurfaceId surfaceId);
    void initViewTree(SurfaceId surfaceId, const StubViewTree &viewTree)
+diff --git a/private/react-native-fantom/tester/src/NativeFantom.cpp b/private/react-native-fantom/tester/src/NativeFantom.cpp
+index 46c1b22..49eddca 100644
+--- a/private/react-native-fantom/tester/src/NativeFantom.cpp
++++ b/private/react-native-fantom/tester/src/NativeFantom.cpp
+@@ -49,6 +49,11 @@ SurfaceId NativeFantom::startSurface(
+     double fontScale,
+     double viewportOffsetX,
+     double viewportOffsetY) {
++  auto config = runtime.global().getProperty(runtime, "__petasosConfig");
++  if (config.isObject()) {
++    configureText(config.asObject(runtime).getProperty(runtime, "platform").asString(runtime).utf8(runtime) == "ios",
++                  static_cast<float>(devicePixelRatio));
++  }
+   SurfaceId surfaceId = nextSurfaceId_;
+   nextSurfaceId_ += 10;
+   appDelegate_.startSurface(
+@@ -192,4 +197,8 @@ jsi::Object NativeFantom::getFabricUpdateProps(
+   auto props = appDelegate_.mountingManager_->getViewFabricUpdateProps(
+       shadowNode->getTag());
++#ifdef PETASOS_REANIMATED
++  extern void readMountedProps(jsi::Runtime&, const TesterMountingManager&, const ShadowNode&, folly::dynamic&);
++  readMountedProps(runtime, *appDelegate_.mountingManager_, *shadowNode, props);
++#endif
+   return facebook::jsi::valueFromDynamic(runtime, props).asObject(runtime);
+ }
+diff --git a/private/react-native-fantom/tester/src/render/TextLayout.cpp b/private/react-native-fantom/tester/src/render/TextLayout.cpp
+index 89e3c13..6803894 100644
+--- a/private/react-native-fantom/tester/src/render/TextLayout.cpp
++++ b/private/react-native-fantom/tester/src/render/TextLayout.cpp
+@@ -22,7 +22,9 @@
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
++#include <map>
+ #include <memory>
++#include <include/core/SkFontArguments.h>
+ #include <mutex>
+ #include <span>
+ #include <stdexcept>
+@@ -37,7 +39,10 @@
+ namespace facebook::react {
+ namespace {
+
+-constexpr auto defaultFontFamily = "DejaVu Sans";
++bool ios = false;
++Float density = 1;
++std::string systemFamily;
++std::string japaneseFamily;
+ constexpr auto emojiFontFamily = "Noto Color Emoji";
+
+ struct RegisteredFont {
+@@ -86,7 +91,29 @@ struct ShapedText {
+   sk_sp<SkTextBlob> blob;
+ };
+
+-ShapedText shapeEmoji(const SkFont& font, const std::string& text) {
++ShapedText shape(const SkFont& font, const std::string& text, const TextAttributes& style) {
++  const float size = font.getSize();
++  const float spacing =
++      std::isfinite(style.letterSpacing) ? style.letterSpacing : 0;
++  auto weight =
++      static_cast<float>(style.fontWeight.value_or(FontWeight::Regular));
++  // SFNS named instances, from the font's fvar table.
++  if (ios && systemFamily != "Roboto") {
++    constexpr std::array<float, 9> weights{30.925, 110.725, 274.315, 400, 510,
++                                           590,    700,     860,     1000};
++    weight = weights[std::clamp(static_cast<int>(weight) / 100, 1, 9) - 1];
++  }
++  const auto variant =
++      static_cast<int>(style.fontVariant.value_or(FontVariant::Default));
++  const auto faceKey = std::make_tuple(font.getTypeface()->uniqueID(), size,
++                                       weight, style.fontStyle);
++  const auto key =
++      std::make_tuple(faceKey, spacing, variant, text, density, ios);
++  static thread_local std::map<decltype(key), ShapedText> cache;
++  if (auto found = cache.find(key); found != cache.end()) {
++    return found->second;
++  }
++  if (cache.size() >= 4096) cache.clear();
+   if (text.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+     throw std::runtime_error("Fantom text is too long to shape");
+   }
+@@ -108,10 +135,42 @@ ShapedText shapeEmoji(const SkFont& font, const std::string& text) {
+       std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>(
+           hb_buffer_create(), hb_buffer_destroy);
+   hb_buffer_set_flags(buffer.get(), HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES);
+-  hb_buffer_add_utf8(
+-      buffer.get(), text.data(), static_cast<int>(text.size()), 0, -1);
++  hb_buffer_add_utf8(buffer.get(), text.data(), static_cast<int>(text.size()),
++                     0, -1);
+   hb_buffer_guess_segment_properties(buffer.get());
+-  hb_shape(shapingFont.get(), buffer.get(), nullptr, 0);
++  const auto child = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>(
++      hb_font_create_sub_font(shapingFont.get()), hb_font_destroy);
++  const int units =
++      static_cast<int>(hb_face_get_upem(hb_font_get_face(child.get()))) * 64;
++  hb_ot_font_set_funcs(child.get());
++  hb_font_set_scale(child.get(), units, units);
++  SkFont drawable = font;
++  if (style.fontFamily != emojiFontFamily &&
++      (ios || weight != 400 || style.fontStyle == FontStyle::Italic) &&
++      (!ios || japaneseFamily.empty() || style.fontFamily != japaneseFamily)) {
++    const hb_variation_t axes[] = {
++        {HB_TAG('o', 'p', 's', 'z'), size},
++        {HB_TAG('w', 'g', 'h', 't'), weight},
++        {HB_TAG('i', 't', 'a', 'l'),
++         style.fontStyle == FontStyle::Italic ? 1.f : 0.f}};
++    hb_font_set_variations(child.get(), axes, 3);
++    if (ios) hb_font_set_ptem(child.get(), size);
++    SkFontArguments::VariationPosition::Coordinate coords[] = {
++        {axes[0].tag, size},
++        {axes[1].tag, weight},
++        {axes[2].tag, axes[2].value}};
++    static thread_local std::map<decltype(faceKey), sk_sp<SkTypeface>>
++        instances;
++    if (instances.size() >= 128) instances.clear();
++    auto [it, added] = instances.try_emplace(faceKey);
++    if (added)
++      it->second = font.getTypeface()->makeClone(
++          SkFontArguments().setVariationDesignPosition({coords, 3}));
++    if (it->second) drawable.setTypeface(it->second);
++  }
++  hb_feature_t tnum{HB_TAG('t', 'n', 'u', 'm'), 1, 0, HB_FEATURE_GLOBAL_END};
++  hb_shape(child.get(), buffer.get(), &tnum,
++           (variant & static_cast<int>(FontVariant::TabularNums)) ? 1 : 0);
+   if (hb_buffer_allocation_successful(buffer.get()) == 0) {
+     throw std::runtime_error("Cannot allocate Fantom text shaping buffer");
+   }
+@@ -129,24 +188,44 @@ ShapedText shapeEmoji(const SkFont& font, const std::string& text) {
+   const auto glyphs = std::span(glyphInfo, count);
+   const auto positions = std::span(glyphPositions, count);
+   SkTextBlobBuilder builder;
+-  const auto& run = builder.allocRunPos(font, static_cast<int>(count));
++  const auto& run = builder.allocRunPos(drawable, static_cast<int>(count));
+   auto* points = run.points();
+   if (run.glyphs == nullptr || points == nullptr) {
+     throw std::runtime_error("Cannot allocate Fantom shaped glyphs");
+   }
+   const auto outputGlyphs = std::span(run.glyphs, count);
+   const auto outputPositions = std::span(points, count);
+-  const auto scale = font.getSize() /
+-      static_cast<Float>(hb_face_get_upem(hb_font_get_face(shapingFont.get())));
++  auto hinted = drawable;
++  hinted.setSize(std::round(size * density));
++  hinted.setLinearMetrics(false);
++  hinted.setSubpixel(false);
++  hinted.setHinting(SkFontHinting::kSlight);
++  const auto scale = size / units;
+   Float width = 0;
+   for (unsigned i = 0; i < count; ++i) {
+     outputGlyphs[i] = static_cast<SkGlyphID>(glyphs[i].codepoint);
+     outputPositions[i] = {
+         .fX = width + static_cast<Float>(positions[i].x_offset) * scale,
+         .fY = -static_cast<Float>(positions[i].y_offset) * scale};
+-    width += static_cast<Float>(positions[i].x_advance) * scale;
++    auto advance = static_cast<Float>(positions[i].x_advance) * scale;
++    if (!ios) {
++      // Minikin hints individual advances before applying pair positioning.
++      const auto nominal =
++          hb_font_get_glyph_h_advance(child.get(), glyphs[i].codepoint) * scale;
++      SkScalar hintedWidth = std::round(nominal * density);
++      if (weight != 400) hinted.getWidths(&outputGlyphs[i], 1, &hintedWidth);
++      advance += hintedWidth / density - nominal;
++    }
++    if (style.fontFamily == emojiFontFamily && advance > 0) {
++      advance = ios ? std::round(std::clamp(.6f * size + 13, 1.125f * size,
++                                            1.43f * size))
++                    : std::round(size * density * 1.245f) / density;
++    }
++    width += advance + spacing;
+   }
+-  return {.width = width, .blob = builder.make()};
++  ShapedText result{width, builder.make()};
++  cache.emplace(key, result);
++  return result;
+ }
+
+ size_t nextTextUnitEnd(const std::string& text, size_t start) {
+@@ -169,6 +248,21 @@ size_t nextTextUnitEnd(const std::string& text, size_t start) {
+       cursor = next;
+     }
+   }
++  // Keep combining marks, emoji modifiers, flags and ZWJ sequences intact.
++  bool joined = false;
++  bool regional = codepoint >= 0x1f1e6 && codepoint <= 0x1f1ff;
++  while (cursor < end) {
++    next = cursor;
++    const auto c = SkUTF::NextUTF8(&next, end);
++    if (!joined && c != 0x200d && c != 0xfe0f &&
++        !(c >= 0x1f3fb && c <= 0x1f3ff) &&
++        !(regional && c >= 0x1f1e6 && c <= 0x1f1ff) &&
++        !hb_unicode_combining_class(hb_unicode_funcs_get_default(), c))
++      break;
++    regional = false;
++    joined = c == 0x200d;
++    cursor = next;
++  }
+   return static_cast<size_t>(cursor - text.data());
+ }
+
+@@ -177,21 +271,21 @@ Float getFontSizeMultiplier(const TextAttributes& attributes) {
+     return 1;
+   }
+   const auto multiplier = std::isfinite(attributes.fontSizeMultiplier)
+-      ? attributes.fontSizeMultiplier
+-      : 1;
++                              ? attributes.fontSizeMultiplier
++                              : 1;
+   return std::isfinite(attributes.maxFontSizeMultiplier) &&
+-          attributes.maxFontSizeMultiplier >= 1
+-      ? std::min(multiplier, attributes.maxFontSizeMultiplier)
+-      : multiplier;
++                 attributes.maxFontSizeMultiplier >= 1
++             ? std::min(multiplier, attributes.maxFontSizeMultiplier)
++             : multiplier;
+ }
+
+ sk_sp<SkTypeface> typeface(const TextAttributes& attributes) {
+   auto& registry = fontRegistry();
+   std::lock_guard lock(registry.mutex);
+-  const auto family =
+-      attributes.fontFamily.empty() ? defaultFontFamily : attributes.fontFamily;
+-  const bool bold = attributes.fontWeight.value_or(FontWeight::Regular) >=
+-      FontWeight::Semibold;
++  auto family = attributes.fontFamily;
++  if (family.empty() || family == "System" || family == "sans-serif") family = systemFamily;
++  if (family == "serif") family = ios ? systemFamily : "Noto Serif";
++  const auto weight = static_cast<int>(attributes.fontWeight.value_or(FontWeight::Regular));
+   const bool italic = attributes.fontStyle == FontStyle::Italic;
+   sk_sp<SkTypeface> closest;
+   int closestDistance = std::numeric_limits<int>::max();
+@@ -200,7 +294,7 @@ sk_sp<SkTypeface> typeface(const TextAttributes& attributes) {
+       continue;
+     }
+     const auto style = font.face->fontStyle();
+-    const auto distance = std::abs(style.weight() - (bold ? 700 : 400)) +
++    const auto distance = std::abs(style.weight() - weight) +
+         ((style.slant() != SkFontStyle::kUpright_Slant) != italic ? 1000 : 0);
+     if (distance < closestDistance) {
+       closest = font.face;
+@@ -210,12 +304,7 @@ sk_sp<SkTypeface> typeface(const TextAttributes& attributes) {
+   if (closest) {
+     return closest;
+   }
+-  for (const auto& font : registry.fonts) {
+-    if (font.family == defaultFontFamily &&
+-        font.face->fontStyle() == SkFontStyle::Normal()) {
+-      return font.face;
+-    }
+-  }
++  if (!registry.fonts.empty()) return registry.fonts.front().face;
+   throw std::runtime_error(
+       "Fantom requires its bundled default font before measuring text");
+ }
+@@ -361,28 +450,40 @@ AttributedString resolveFontFallback(
+
+ } // namespace
+
++void configureText(bool isIOS, Float scale) {
++  ios = isIOS;
++  density = scale > 0 ? scale : 1;
++}
++
+ void registerFont(const std::string& filePath) {
+   auto& registry = fontRegistry();
+   std::lock_guard lock(registry.mutex);
++  static std::vector<std::string> paths;
++  if (std::ranges::find(paths, filePath) != paths.end()) return;
+   static const auto manager = SkFontMgr_New_Custom_Empty();
+   auto face = manager->makeFromFile(filePath.c_str());
+   if (!face) {
+     throw std::runtime_error("Cannot register Fantom font: " + filePath);
+   }
++  paths.push_back(filePath);
+   SkString family;
+   face->getFamilyName(&family);
+-  auto shapingFont = std::string_view(family.c_str()) == emojiFontFamily
+-      ? makeShapingFont(face.get())
+-      : nullptr;
++  if (systemFamily.empty()) systemFamily = family.c_str();
++  if (face->unicharToGlyph(U'日')) japaneseFamily = family.c_str();
++  auto shapingFont = makeShapingFont(face.get());
+   registry.fonts.push_back(
+       {family.c_str(), std::move(face), std::move(shapingFont)});
+ }
+
+ SkFont applyFont(SkCanvas* /*canvas*/, const TextAttributes& attributes) {
+-  SkFont font(
+-      typeface(attributes),
+-      (std::isfinite(attributes.fontSize) ? attributes.fontSize : 14) *
+-          getFontSizeMultiplier(attributes));
++  SkFont font(typeface(attributes),
++              (std::isfinite(attributes.fontSize) ? attributes.fontSize : 14) *
++                  getFontSizeMultiplier(attributes));
++  if (!ios) font.setSize(std::ceil(font.getSize() * density) / density);
++  if (ios && !japaneseFamily.empty() &&
++      attributes.fontFamily == japaneseFamily) {
++    font.setScaleX(.93545f);
++  }
+   font.setEdging(SkFont::Edging::kAntiAlias);
+   font.setHinting(SkFontHinting::kNone);
+   font.setSubpixel(true);
+@@ -391,273 +492,10 @@ SkFont applyFont(SkCanvas* /*canvas*/, const TextAttributes& attributes) {
+   return font;
+ }
+
+-// Where `text` must end, at a text unit boundary, to fit in `limit` with
+-// `font`, and how wide that start of it is.
+-static std::pair<size_t, Float>
+-fittingPrefix(const std::string& text, const SkFont& font, Float limit) {
+-  Float width = 0;
+-  size_t end = 0;
+-  while (end < text.size()) {
+-    const auto next = nextTextUnitEnd(text, end);
+-    const auto unit = std::string_view(text).substr(end, next - end);
+-    const auto advance =
+-        font.measureText(unit.data(), unit.size(), SkTextEncoding::kUTF8);
+-    if (width + advance > limit) {
+-      break;
+-    }
+-    width += advance;
+-    end = next;
+-  }
+-  return {end, width};
+-}
+-
+-// Ends a cut paragraph's last line with "…", keeping the longest start of it
+-// that fits with the ellipsis. Runs are unshaped text (see the caller).
+-static void ellipsizeTail(TextLine& line, Float maximumWidth) {
+-  if (line.runs.empty() && !line.breakAttributes.has_value()) {
+-    return;
+-  }
+-  const std::string ellipsis = "\u2026";
+-  auto attributes =
+-      line.runs.empty() ? *line.breakAttributes : line.runs.back().attributes;
+-  // An emoji font has no ellipsis glyph.
+-  if (!hasGlyphs(applyFont(nullptr, attributes), ellipsis)) {
+-    attributes.fontFamily = fallbackFamily(ellipsis, attributes);
+-  }
+-  const auto ascent = line.runs.empty() ? line.ascent : line.runs.back().ascent;
+-  const auto ellipsisFont = applyFont(nullptr, attributes);
+-  const auto ellipsisWidth = ellipsisFont.measureText(
+-      ellipsis.data(), ellipsis.size(), SkTextEncoding::kUTF8);
+-  while (!line.runs.empty() && line.width + ellipsisWidth > maximumWidth) {
+-    auto& run = line.runs.back();
+-    const auto [end, width] = fittingPrefix(
+-        run.text,
+-        applyFont(nullptr, run.attributes),
+-        maximumWidth - ellipsisWidth - run.x);
+-    if (end > 0) {
+-      run.text.resize(end);
+-      run.width = width;
+-      line.width = run.x + width;
+-      break;
+-    }
+-    line.width = run.x;
+-    line.runs.pop_back();
+-  }
+-  SkFontMetrics metrics{};
+-  ellipsisFont.getMetrics(&metrics);
+-  line.capHeight =
+-      std::max(line.capHeight, static_cast<Float>(metrics.fCapHeight));
+-  line.xHeight = std::max(line.xHeight, static_cast<Float>(metrics.fXHeight));
+-  line.runs.push_back(
+-      {ellipsis, attributes, line.width, ellipsisWidth, ascent, nullptr});
+-  line.width += ellipsisWidth;
+-}
+-
+-// Inline views are not runs, and shaped runs (emoji) cannot be cut at a
+-// character, so a last line with either is cut without an ellipsis instead.
+-static bool canEllipsize(const TextLayout& layout) {
+-  Float lastLineTop = 0;
+-  for (size_t i = 0; i + 1 < layout.lines.size(); ++i) {
+-    lastLineTop += layout.lines[i].height;
+-  }
+-  const auto& attachments = layout.measurement.attachments;
+-  const bool hasInlineViewOnLastLine = std::any_of(
+-      attachments.begin(), attachments.end(), [&](const auto& attachment) {
+-        return !attachment.isClipped &&
+-            attachment.frame.origin.y >= lastLineTop;
+-      });
+-  if (hasInlineViewOnLastLine) {
+-    return false;
+-  }
+-  return std::none_of(
+-      layout.lines.back().runs.begin(),
+-      layout.lines.back().runs.end(),
+-      [](const TextRun& run) { return run.blob != nullptr; });
+-}
+-
+-// A line a hard break ends before any text keeps the break's height, ascent
+-// and style.
+-static void endWithHardBreak(
+-    TextLine& line,
+-    Float height,
+-    Float ascent,
+-    const TextAttributes& attributes) {
+-  line.height = std::max(line.height, height);
+-  if (!line.runs.empty()) {
+-    return;
+-  }
+-  line.ascent = std::max(line.ascent, ascent);
+-  line.breakAttributes = attributes;
+-}
+-
+-static bool hasText(const TextLine& line) {
+-  return std::any_of(line.runs.begin(), line.runs.end(), [](const auto& run) {
+-    return run.text.find_first_not_of(" \t") != std::string::npos;
+-  });
+-}
+-
+-// Whether the lines after the first `count` show anything: text other than
+-// spaces, or an inline view. Spaces wrapped before a final line break leave an
+-// empty line that cuts nothing.
+-static bool hasContentAfter(const TextLayout& layout, int count) {
+-  const auto& attachments = layout.measurement.attachments;
+-  if (std::any_of(
+-          attachments.begin(), attachments.end(), [](const auto& attachment) {
+-            return attachment.isClipped;
+-          })) {
+-    return true;
+-  }
+-  for (auto i = static_cast<size_t>(count); i < layout.lines.size(); ++i) {
+-    if (hasText(layout.lines[i])) {
+-      return true;
+-    }
+-  }
+-  return false;
+-}
++#include "PlatformText.inc"
+
+-TextLayout layoutText(
+-    SkCanvas* canvas,
+-    const AttributedString& text,
+-    const ParagraphAttributes& paragraph,
+-    Float maximumWidth) {
+-  TextLayout result;
+-  TextLine line;
+-  const auto maxLines = paragraph.maximumNumberOfLines > 0
+-      ? paragraph.maximumNumberOfLines
+-      : std::numeric_limits<int>::max();
+-  auto finishLine = [&] {
+-    result.measurement.size.width =
+-        std::max(result.measurement.size.width, line.width);
+-    result.measurement.size.height += line.height;
+-    result.lines.push_back(std::move(line));
+-    line = {};
+-  };
+-
+-  const auto resolved = resolveFontFallback(canvas, text);
+-  for (const auto& fragment : resolved.getFragments()) {
+-    const auto selectedFont = applyFont(canvas, fragment.textAttributes);
+-    SkFontMetrics font{};
+-    selectedFont.getMetrics(&font);
+-    const auto height = std::isfinite(fragment.textAttributes.lineHeight)
+-        ? fragment.textAttributes.lineHeight *
+-            getFontSizeMultiplier(fragment.textAttributes)
+-        : static_cast<Float>((font.fDescent - font.fAscent + font.fLeading));
+-    const auto measure = [&](const std::string& token) -> ShapedText {
+-      if (fragment.textAttributes.fontFamily == emojiFontFamily &&
+-          SkUTF::CountUTF8(token.data(), token.size()) > 1) {
+-        return shapeEmoji(selectedFont, token);
+-      }
+-      return {
+-          .width = selectedFont.measureText(
+-              token.data(), token.size(), SkTextEncoding::kUTF8),
+-          .blob = nullptr};
+-    };
+-    auto append = [&](const std::string& token, ShapedText shaped) {
+-      line.runs.push_back(
+-          {token,
+-           fragment.textAttributes,
+-           line.width,
+-           shaped.width,
+-           static_cast<Float>(-font.fAscent),
+-           std::move(shaped.blob)});
+-      line.width += shaped.width;
+-      line.height = std::max(line.height, height);
+-      line.ascent = std::max(line.ascent, static_cast<Float>(-font.fAscent));
+-      line.capHeight =
+-          std::max(line.capHeight, static_cast<Float>(font.fCapHeight));
+-      line.xHeight = std::max(line.xHeight, static_cast<Float>(font.fXHeight));
+-    };
+-
+-    if (fragment.isAttachment()) {
+-      const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+-      if (line.width > 0 && line.width + size.width > maximumWidth) {
+-        finishLine();
+-      }
+-      result.measurement.attachments.push_back(
+-          {.frame =
+-               {.origin =
+-                    {.x = line.width, .y = result.measurement.size.height},
+-                .size = size},
+-           .isClipped = static_cast<int>(result.lines.size()) >= maxLines});
+-      line.width += size.width;
+-      line.height = std::max(line.height, size.height);
+-      continue;
+-    }
+-
+-    // Break at whitespace, then at UTF-8 character boundaries for long words.
+-    for (size_t start = 0; start < fragment.string.size();) {
+-      if (fragment.string[start] == '\n') {
+-        endWithHardBreak(
+-            line,
+-            height,
+-            static_cast<Float>(-font.fAscent),
+-            fragment.textAttributes);
+-        finishLine();
+-        ++start;
+-        continue;
+-      }
+-      auto end = start + 1;
+-      const bool whitespace =
+-          fragment.string[start] == ' ' || fragment.string[start] == '\t';
+-      while (end < fragment.string.size() && fragment.string[end] != '\n' &&
+-             (fragment.string[end] == ' ' || fragment.string[end] == '\t') ==
+-                 whitespace) {
+-        ++end;
+-      }
+-      auto token = fragment.string.substr(start, end - start);
+-      auto shaped = measure(token);
+-      if (line.width > 0 && line.width + shaped.width > maximumWidth) {
+-        finishLine();
+-        if (whitespace) {
+-          start = end;
+-          continue;
+-        }
+-      }
+-      if (shaped.width <= maximumWidth || whitespace) {
+-        append(token, std::move(shaped));
+-      } else {
+-        for (size_t i = 0; i < token.size();) {
+-          const auto next = nextTextUnitEnd(token, i);
+-          auto character = token.substr(i, next - i);
+-          shaped = measure(character);
+-          if (line.width > 0 && line.width + shaped.width > maximumWidth) {
+-            finishLine();
+-          }
+-          append(character, std::move(shaped));
+-          i = next;
+-        }
+-      }
+-      start = end;
+-    }
+-  }
+-  if (!line.runs.empty() || line.height > 0) {
+-    finishLine();
+-  }
+-  if (static_cast<int>(result.lines.size()) > maxLines) {
+-    const bool cutsContent = hasContentAfter(result, maxLines);
+-    result.lines.resize(maxLines);
+-    result.measurement.size = {};
+-    for (const auto& visibleLine : result.lines) {
+-      result.measurement.size.width =
+-          std::max(result.measurement.size.width, visibleLine.width);
+-      result.measurement.size.height += visibleLine.height;
+-    }
+-    if (paragraph.ellipsizeMode == EllipsizeMode::Tail && cutsContent &&
+-        canEllipsize(result)) {
+-      ellipsizeTail(result.lines.back(), maximumWidth);
+-      // Wide enough for the lines before and after the ellipsis, so laying
+-      // out again at the measured width gives the same lines.
+-      result.measurement.size.width =
+-          std::max(result.measurement.size.width, result.lines.back().width);
+-    }
+-  }
+-
+-  return result;
+-}
+-
+-// How far below the line's top `paintText` puts its baseline.
+ static Float getLineBaseline(const TextLine& line) {
+-  return (line.height - line.ascent) / 2 + line.ascent;
++  return line.ascent;
+ }
+
+ // Where a line starts in a paragraph `width` wide, from its alignment.
+@@ -683,7 +521,6 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
+   for (const auto& line : layout.lines) {
+     const auto offset = getLineOffset(line, width);
+     for (const auto& run : line.runs) {
+-      const auto font = applyFont(canvas, run.attributes);
+       const auto opacity =
+           std::isfinite(run.attributes.opacity) ? run.attributes.opacity : 1;
+       const auto paintFor = [&](SharedColor color) {
+@@ -716,7 +553,7 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
+             SkTextEncoding::kUTF8,
+             offset + run.x,
+             baseline,
+-            font,
++            applyFont(canvas, run.attributes),
+             paintFor(color));
+       }
+     }
+@@ -749,6 +586,7 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
+     for (const auto& run : line.runs) {
+       lineText += run.text;
+     }
++    if (line.breakAttributes) lineText += '\n';
+     const auto ascender = getLineBaseline(line);
+     lines.emplace_back(
+         std::move(lineText),
+@@ -761,6 +599,12 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
+         line.xHeight);
+     y += line.height;
+   }
++  // TextKit reports the full remaining character range on the truncated line.
++  if (ios && !lines.empty() && paragraph.maximumNumberOfLines == static_cast<int>(lines.size())) {
++    size_t start = 0;
++    for (size_t i = 1; i < lines.size(); ++i) start += lines[i - 1].text.size();
++    lines.back().text = text.getValue().getString().substr(start);
++  }
+   // Like Android, a paragraph with no text still has one empty line.
+   if (lines.empty()) {
+     lines.emplace_back(
+diff --git a/private/react-native-fantom/tester/src/render/TextLayout.h b/private/react-native-fantom/tester/src/render/TextLayout.h
+index bcb110f..9fd9100 100644
+--- a/private/react-native-fantom/tester/src/render/TextLayout.h
++++ b/private/react-native-fantom/tester/src/render/TextLayout.h
+@@ -46,6 +46,7 @@ struct TextLayout {
+ using TextCanvas = SkCanvas;
+ SkFont applyFont(TextCanvas *canvas, const TextAttributes &attributes);
+
++void configureText(bool ios, Float scale);
+ void registerFont(const std::string &filePath);
+ TextLayout
+ layoutText(TextCanvas *canvas, const AttributedString &text, const ParagraphAttributes &paragraph, Float maximumWidth);
+diff --git a/private/react-native-fantom/tester/src/stubs/FantomTextInput.h b/private/react-native-fantom/tester/src/stubs/FantomTextInput.h
+index 33620e4..84973cc 100644
+--- a/private/react-native-fantom/tester/src/stubs/FantomTextInput.h
++++ b/private/react-native-fantom/tester/src/stubs/FantomTextInput.h
+@@ -29,7 +29,7 @@ class FantomTextInputProps : public BaseTextInputProps {
+ // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
+ inline constexpr char FantomAndroidTextInputName[] = "AndroidTextInput";
+ // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
+-inline constexpr char FantomSinglelineTextInputName[] = "RCTSinglelineTextInputView";
++inline constexpr char FantomSinglelineTextInputName[] = "TextInput";
+ // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
+ inline constexpr char FantomMultilineTextInputName[] = "RCTMultilineTextInputView";
+
+@@ -60,12 +60,18 @@ class FantomTextInputShadowNode : public ConcreteViewShadowNode<Name, FantomText
+     if (!props.multiline) {
+       paragraph.maximumNumberOfLines = 1;
+     }
+-    return textLayoutManager
++    auto size = textLayoutManager
+         ->measure(
+             AttributedStringBox{text},
+             paragraph,
+             {.pointScaleFactor = context.pointScaleFactor, .surfaceId = this->getSurfaceId()},
+             constraints)
+         .size;
++    if constexpr (Name == FantomAndroidTextInputName) {
++      // Pixel EditText background insets, in addition to text metrics.
++      size.width += 2 * std::floor(4 * context.pointScaleFactor) / context.pointScaleFactor;
++      size.height += std::round(21 * context.pointScaleFactor) / context.pointScaleFactor;
++    }
++    return constraints.clamp(size);
+   }
+ };
