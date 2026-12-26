@@ -47,7 +47,7 @@ when many tests use one bundle.
 The host contains the C++ of Nitro Modules, MMKV, Unistyles, Worklets, Reanimated
 and Gesture Handler in the versions that `host.json` lists. If `petasos doctor`
 says that your app has others, build a host for the app in a checkout of petasos,
-see "Build the host yourself" in the [README](../README.md). Then point petasos at it:
+see [Build the host yourself](../CONTRIBUTING.md#build-the-host-yourself). Then point petasos at it:
 
 ```sh
 export PETASOS_RN=/path/to/petasos/.rn

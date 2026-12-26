@@ -1,0 +1,25 @@
+# Work on petasos
+
+```bash
+npm install
+scripts/setup.sh                  # downloads the compiled host into .rn/
+scripts/test.sh                   # runs example/flow.mjs against example/App.js
+scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
+scripts/check.sh                  # runs all checks
+```
+
+There is also a `Dockerfile`.
+
+## Build the host yourself
+
+The host is the command-line program that runs the app. You only need to build it when you change its C++ code, or when your app has other versions of the libraries in [host.json](host.json).
+
+This needs a checkout of this repository, JDK 17 or later, about 6 GB of free disk space and some parts of the Android SDK. It took about 6 minutes on an M2 Max. On GitHub's runners, building and checking it took 25 to 35 minutes. Install the parts with the SDK's command-line tools ("Android SDK Command-line Tools" in Android Studio's SDK Manager):
+
+```bash
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5'
+scripts/setup.sh --build                    # fetches a pinned React Native into .rn/ and builds the host
+scripts/build-native.sh <app directory>     # adds the C++ code of your app's packages
+```
+
+Then [point petasos at it](engine/README.md#other-library-versions) with `PETASOS_RN`. On Linux, `docker build --build-arg SETUP=--build -t petasos .` does the first two steps without an Android SDK. The image takes 4.2 GB.
