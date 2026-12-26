@@ -19,7 +19,7 @@ React Native 自身の C++ コードから作った小さなコマンドライ�
 
 ## 現在の状態
 
-初期の実験段階です。macOS では iOS と Android のアプリ、Linux では Android のアプリを対象にしています。
+アルファ版です。コマンドや設定は今後変わることがあります。macOS では iOS と Android のアプリ、Linux では Android のアプリを対象にしています。
 
 - このリポジトリのサンプルアプリと、Expo Router、Reanimated、Gesture Handler、Nitro Modules を使った大きな製品アプリ 1 つの E2E テスト 5 本が動きます。
 - ほかのアプリでは、手を加える必要があるかもしれません。Kotlin、Swift、Objective-C で書かれたネイティブモジュールには、JavaScript で書いた代わりの実装が要ります。よく使われる Expo とコミュニティのモジュールの分は用意してあり、自分で足すこともできます。

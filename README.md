@@ -19,7 +19,7 @@ The name comes from the petasos, the winged hat of the Greek god Hermes.
 
 ## Status
 
-This is an early experiment, for iOS and Android apps on macOS, and for Android apps on Linux.
+Petasos is in alpha: commands and settings can still change. It is for iOS and Android apps on macOS, and for Android apps on Linux.
 
 - It runs the sample app in this repository, and five end-to-end tests of one large production app built with Expo Router, Reanimated, Gesture Handler and Nitro Modules.
 - Your app may still need work. Native modules written in Kotlin, Swift or Objective-C need a stand-in in JavaScript. petasos has them for common Expo and community modules, and you can add your own.

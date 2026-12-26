@@ -1,6 +1,6 @@
 {
   "name": "petasos",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.0",
   "description": "Fast headless end-to-end tests for React Native, without a simulator or an emulator",
   "license": "MIT",
   "repository": "github:kazutoyo/petasos",

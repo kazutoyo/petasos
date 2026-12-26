@@ -138,7 +138,7 @@ export function petasos(options: PetasosOptions) {
   }
 
   return defineEngine({
-    name: 'petasos', version: '0.1.0', spiVersion: 1, platform, isolation: 'attempt',
+    name: 'petasos', version: '0.1.0-alpha.0', spiVersion: 1, platform, isolation: 'attempt',
     async startAttempt(context) {
       attempt = context
       unsupported = undefined
