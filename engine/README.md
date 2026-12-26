@@ -70,6 +70,9 @@ What is off screen cannot be found, as on a device. Scroll to it first, for
 example with `scrollUntilVisible`.
 `app.restart()` preserves storage and `app.clearState()` empties it.
 
+e2e sends anonymous usage data at the end of a run, which can take longer than
+the tests. `E2E_TELEMETRY_DISABLED=1` turns it off.
+
 Set `PETASOS_RN` to use a different React Native checkout, or pass `tester`
 for a custom executable. Use `appKey` to select a registered app and `env`
 for host environment variables. Secure fields omit text and values.
