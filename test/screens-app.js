@@ -1,7 +1,8 @@
 import 'react-native/Libraries/Core/InitializeCore';
 import React, {useState} from 'react';
-import {AppRegistry, BackHandler, Platform, Pressable, StyleSheet, View, Text, TextInput} from 'react-native';
+import {AppRegistry, BackHandler, Platform, Pressable, SafeAreaView as OwnSafeAreaView, StyleSheet, View, Text, TextInput} from 'react-native';
 import {Screen, ScreenStack, ScreenStackHeaderConfig, ScreenStackHeaderCenterView, ScreenStackHeaderLeftView, ScreenStackHeaderRightView} from 'react-native-screens';
+import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 
 function App() {
   const [step, next] = useState(0);
@@ -60,3 +61,12 @@ function Sheet() {
   </View>;
 }
 AppRegistry.registerComponent('sheet', () => Sheet);
+
+// Four safe area views on top of each other, each with a child that fills it.
+const fill = id => <View testID={id} style={{flex: 1}} />;
+AppRegistry.registerComponent('safe', () => () => <SafeAreaProvider>
+  <SafeAreaView style={[StyleSheet.absoluteFill, {padding: 10}]}>{fill('added')}</SafeAreaView>
+  <SafeAreaView edges={{bottom: 'maximum'}} style={[StyleSheet.absoluteFill, {padding: 10, paddingBottom: 100}]}>{fill('maximum')}</SafeAreaView>
+  <SafeAreaView mode="margin" edges={['top']} style={StyleSheet.absoluteFill}>{fill('margin')}</SafeAreaView>
+  <OwnSafeAreaView style={StyleSheet.absoluteFill}>{fill('own')}</OwnSafeAreaView>
+</SafeAreaProvider>);

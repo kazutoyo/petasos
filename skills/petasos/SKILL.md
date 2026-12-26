@@ -160,6 +160,7 @@ bash .petasos/build.sh ios && (cd .petasos && npx e2e run --target ios)
 |---|---|
 | `FAIL launch`, or `APP_CRASHED` | Read the first JavaScript error in the output. Most often a native module is missing, see below. Run without `--quiet` for the app's log |
 | `Not in petasos: X.y` | The app used native code without a stand-in. The test fails even when the app caught the error, because a phone would have gone on differently. Add a stand-in for each name. If the app does not have the module on a phone of this platform either, write `__petasos.absent.add('X')` instead |
+| `Not in petasos: native view X` | The app shows a native view that is an empty box here. If the tests do not need what it shows, such as an ad or an animation, add `__petasos.empty.add('X')` to the stand-ins, and tell the user which views you accepted. If a user reads or presses something in it, test that screen on a device. Do not accept it only to get a pass |
 | The report lists a module under `turboModules` or `missingModules` | Usually fine: the app asked whether it is there and can do without. Check it when a feature is missing that the phone has |
 | `Host failed: spawn ... ENOENT` | The host is not built, or the engine was copied and not linked. With bun use `link:` in front of the path |
 | Error about Nitro, Worklets or Unistyles at start | Run `scripts/build-native.sh` for this app |
@@ -196,7 +197,8 @@ Every function is a comment, so using it still fails the test. Open the source a
   // A module from requireNativeModule('MyExpoModule'). A function without an entry throws and names itself.
   expoModule('MyExpoModule', { version: '1.0', load: async () => [] })
 
-  // A module from NativeModules or TurboModuleRegistry.
+  // A module from NativeModules or TurboModuleRegistry. Here too a function without an entry fails. Write `name: undefined`
+  // for a function that the app checks for and the native module does not have.
   modules.MyModule = { getConstants: () => ({}), addListener() {}, removeListeners() {}, open: async () => null }
 })()
 ```

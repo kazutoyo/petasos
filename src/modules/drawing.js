@@ -69,7 +69,11 @@
     return [{path: box(0, 0, width, height), backdrop: intensity / 4, fill: /dark/i.test(tint) ? 0xbf191919 : 0x99f5f5f5, fillOpacity: intensity / 100}];
   };
 
-  // --- react-native-svg ---
+  // Only the material behind the children is missing.
+  p.plain.add('ViewManagerAdapter_ExpoGlassEffect_GlassView').add('ViewManagerAdapter_ExpoGlassEffect_GlassContainer');
+
+  // --- react-native-svg. What is left out below is only a difference in the picture. ---
+  for (const name of ['SvgView', 'SvgViewAndroid', 'Circle', 'ClipPath', 'Defs', 'Ellipse', 'FeBlend', 'FeColorMatrix', 'FeComposite', 'FeFlood', 'FeGaussianBlur', 'FeMerge', 'FeOffset', 'Filter', 'Group', 'Image', 'Line', 'LinearGradient', 'Marker', 'Mask', 'Path', 'Pattern', 'RadialGradient', 'Rect', 'Symbol', 'TSpan', 'Text', 'TextPath', 'Use']) p.plain.add('RNSVG' + name);
   const number = (v, whole = 0) => (typeof v === 'string' && v.endsWith('%') ? parseFloat(v) / 100 * whole : Number(v ?? 0) || 0);
   const ellipse = (cx, cy, rx, ry) => (rx > 0 && ry > 0 ? `M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z` : '');
   const shapes = {

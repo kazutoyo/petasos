@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {execFileSync, spawn} from 'node:child_process';
-import {copyFileSync, mkdtempSync, rmSync} from 'node:fs';
+import {copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {basename, join, resolve} from 'node:path';
 
 const app = resolve(process.argv[2]);
@@ -85,9 +85,21 @@ async function sheet(hbc, platform) {
   assert.ok(closed.beside);
   console.log(`${platform}: a sheet's size, what is behind it, and a tap next to it passed`);
 }
+// The padding of the views follows RNCSafeAreaViewShadowNode.cpp and, on iOS, RCTSafeAreaViewComponentView.mm.
+async function safeArea(hbc, platform) {
+  const ios = platform === 'ios', [top, bottom] = ios ? [62, 34] : [24, 24], [shot] = await run(hbc, [['launch', {width: 400, height: 800, appKey: 'safe'}], ['observe', {advance: 400}]]);
+  const sides = Object.fromEntries(Object.entries(shot).map(([id, {rect}]) => [id, [rect.x, rect.y, 800 - rect.y - rect.height]]));
+  const expected = {added: [10, top + 10, bottom + 10], maximum: [10, 10, 100], margin: [0, top, 0], own: ios ? [0, top, bottom] : [0, 0, 0]};
+  assert.deepEqual(Object.keys(sides).sort(), Object.keys(expected).sort());
+  for (const [id, values] of Object.entries(expected)) values.forEach((value, i) => near(sides[id][i], value)); // Android rounds to its pixels
+  console.log(`${platform}: safe area views passed`);
+}
 
 try {
-  copyFileSync('src/bundle.js', join(dir, 'bundle.js'));
+  // src/bundle.js is part of the compiled host's name, so a change there would rebuild the host. Add the second library here.
+  const line = "const packages = {'react-native-screens': screens", bundler = readFileSync('src/bundle.js', 'utf8');
+  assert.ok(bundler.includes(line));
+  writeFileSync(join(dir, 'bundle.js'), bundler.replace(line, `${line}, 'react-native-safe-area-context': path.dirname(require.resolve('react-native-safe-area-context/package.json', {paths: [process.env.SCREENS_APP]}))`));
   copyFileSync('test/screens-app.js', join(dir, 'app.js'));
   for (const platform of ['ios', 'android']) {
     const bundle = join(dir, platform + '.js'), hbc = bundle + '.hbc';
@@ -96,6 +108,7 @@ try {
     execFileSync(process.execPath, ['src/pack.mjs', platform, bundle, hbc], {stdio: 'inherit'});
     await exercise(hbc, platform);
     await sheet(hbc, platform);
+    await safeArea(hbc, platform);
   }
 } finally {
   rmSync(dir, {recursive: true, force: true});

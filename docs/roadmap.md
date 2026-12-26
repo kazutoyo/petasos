@@ -6,11 +6,11 @@ Today a user has to clone this repository, write a build script and a configurat
 
 | Step | What a user can do afterwards | Done when |
 |---|---|---|
-| 1. Nothing missing goes unnoticed | See the name of every native view and function that petasos lacks, instead of an empty box or `undefined` | A test fails on a mounted view without a stand-in and on a function missing from a stand-in. The sample apps still pass. |
+| 1. Nothing missing goes unnoticed (done, except in minified bundles) | See the name of every native view and function that petasos lacks, instead of an empty box or `undefined` | A test fails on a mounted view without a stand-in and on a function missing from a stand-in. The sample apps still pass. |
 | 2. A package with `doctor` and a safe download | Install petasos like any other development tool, and learn before a large download whether the app fits | The packed file works in an empty project without a link to this repository. A damaged or missing download stops with a reason and never starts a long build. |
-| 3. `petasos init` and `petasos run` | Set up an app with one command and test it with another. `run` builds again only when something changed | Both commands work on an Expo app and a bare React Native app. A second `init` keeps edited files. A change to the app always shows in the next run. |
+| 3. `petasos init` and `petasos run` | Set up an app with one command and test it with another. `run` builds again only when something changed. `init` lists the native modules that the app used and petasos lacks, with drafts that a coding agent fills in from the native source | Both commands work on an Expo app and a bare React Native app. A second `init` keeps edited files. A change to the app always shows in the next run. |
 | 4. Small and cloud machines | Run on a plain Ubuntu machine with 1 CPU, without a JDK, the Android SDK or a network connection during the tests | A clean container in CI does it, and prints the time of bundling, packing and testing separately. |
-| 5. Stand-ins compared with devices | See which answers of a stand-in were measured on a device, read from the native source, or simplified | A small app asks the same questions on a device and in petasos. A wrong answer put in on purpose is found. |
+| 5. Stand-ins compared with devices | See which answers of a stand-in were recorded on a device, read from the native source, or simplified | A recorder notes what native modules answer while tests or `e2e explore` use the app on a device. Without a list of allowed values it keeps only their types. petasos gives the same answers, and a wrong one put in on purpose is found. |
 | 6. A second set of library versions | Use a downloaded host with more than one version of React Native, Reanimated and the others | Two sets are built in CI and the right one is chosen for an app. |
 
 ## Decisions

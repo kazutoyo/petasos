@@ -14,7 +14,9 @@ const lookups = `
   function requireOptionalNativeModule(name) { return expo.modules[name] ?? get(name); }
   function requireNativeModule(name) { const m = requireOptionalNativeModule(name); if (!m) throw new Error('no ' + name); return m; }
   function requireNativeViewManager(name) { return caught(() => requireNativeModule(name)); }
-  const caught = f => { try { f(); } catch {} };`;
+  const caught = f => { try { f(); } catch {} };
+  // What React reports when an app shows a view.
+  function show(type) { const view = {tag: 5, type, stateNode: {canonical: {nativeTag: 1, currentProps: {}}}}; __REACT_DEVTOOLS_GLOBAL_HOOK__.onCommitFiberRoot(1, {containerInfo: null, current: {child: view}}); }`;
 const cases = {
   'nothing special': ["get('DeviceInfo').getConstants(); requireNativeModule('ExpoClipboard').setStringAsync('x')", null],
   'an optional module': ["get('Absent'); requireOptionalNativeModule('Absent')", null],
@@ -28,8 +30,13 @@ const cases = {
   'a caught call, React Native': ["caught(() => getEnforcing('RNSVGSvgViewModule').toDataURL())", 'RNSVGSvgViewModule.toDataURL'],
   'an SDK that only sends': ["getEnforcing('Sender').send(); getEnforcing('Sender').getConstants()", null],
   'another function of that SDK': ["getEnforcing('Sender').send(); caught(() => getEnforcing('Sender').crash())", 'Sender.crash'],
+  'a function that a stand-in does not have': ["caught(() => getEnforcing('Appearance').setAccent())", 'Appearance.setAccent'],
+  'a function that the library does not have either': ["if (getEnforcing('Mine').later) throw new Error('later'); getEnforcing('Mine').now()", null],
+  'views that petasos draws': ["show('RCTView'); show('RCTSinglelineTextInputView'); show('RNSVGPath'); show('RNSScreenStack')", null],
+  'a view without a stand-in': ["show('MapView')", 'native view MapView'],
+  'a view that the app can do without': ["show('AdView')", null],
 };
-writeFileSync(join(dir, 'stand-ins.js'), "__petasos.ignore('Sender', ['send']); __petasos.absent.add('IosOnly');");
+writeFileSync(join(dir, 'stand-ins.js'), "__petasos.ignore('Sender', ['send']); __petasos.absent.add('IosOnly'); __petasos.empty.add('AdView'); __petasos.modules.Mine = {now() {}, later: undefined};");
 try {
   await Promise.all(Object.entries(cases).map(async ([name, [code, lacks]], i) => {
     const js = join(dir, `${i}.js`), hbc = join(dir, `${i}.hbc`);

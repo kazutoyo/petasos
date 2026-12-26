@@ -5,6 +5,7 @@
   const nothing = names => Object.fromEntries(names.map(name => [name, () => {}]));
   const unsupported = (module, names) => Object.fromEntries(names.map(name => [name, () => globalThis.__petasos.unsupported(`${module}.${name}`)]));
 
+  globalThis.__petasos.plain.add('KeyboardControllerView').add('RNGestureHandlerRootView').add('RNGestureHandlerDetector').add('RNGestureHandlerButton');
   modules.RNSModule = {};
   const insets = {top: device.insets.top, right: 0, bottom: device.insets.bottom, left: 0};
   modules.RNCSafeAreaContext = {getConstants: () => ({initialWindowMetrics: {insets, verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets,

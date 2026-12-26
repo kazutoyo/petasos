@@ -6,6 +6,7 @@
   const HOST = ios ? 'RNSTabsHostIOS' : 'RNSTabsHostAndroid', SCREEN = ios ? 'RNSTabsScreenIOS' : 'RNSTabsScreenAndroid', ACCESSORY = 'RNSTabsBottomAccessory';
   // iOS 26 and later: a floating bar, with a round search tab beside it and the accessory above. Android: Material 3.
   const BAR = ios ? {side: 21, bottom: 21, height: 62, gap: 8, accessory: 48, safe: 83} : {side: 0, bottom: 0, height: 80, gap: 0};
+  p.plain.add(SCREEN).add('RNSTabsBottomAccessoryContent');
   const hosts = new Map(); // host tag -> {key, provenance, byUser, asked}
   const screens = f => view.children(f).filter(c => c.type === SCREEN);
   const keyOf = screen => view.props(screen).screenKey;

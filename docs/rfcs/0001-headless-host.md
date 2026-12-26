@@ -36,7 +36,9 @@ No pull requests go to React Native for now, because this project is still an ex
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
 - A test must not pass after the app used native code that petasos does not have. A phone would have gone on differently, so nothing after that counts. The driver records the use, and every later command fails with the names, also when the app caught the error. The engine reports it once more before the verdict, in case the test caught it too. `petasos.unsupported` records a function. A module counts when the app looked it up with `getEnforcing` or `requireNativeModule`, which throw. With `get` or `requireOptionalNativeModule` the app can do without it.
-- Not covered by this: a view without a stand-in, which is an empty box; a function missing from a stand-in for a React Native module, which is `undefined` as if the module did not have it; and a wrong answer from a stand-in. In a minified bundle a caught lookup of a missing module is not noticed either.
+- A view counts as soon as React has it on screen, or on a screen behind that, because it is an empty box where a phone shows something. `petasos.plain` lists the views that lack nothing. It also has views that are only drawn differently, such as SVG text and masks, because no test step can see that. A function that a stand-in for a React Native module does not mention fails like one of an Expo module.
+- An app can accept a gap in its stand-ins: `petasos.empty` for a view and `name: undefined` for a function that the library does not have on that platform.
+- Not covered by this: a wrong answer from a stand-in, and a caught lookup of a missing module in a minified bundle.
 
 - While iOS shows a sheet, tests cannot find anything behind it, on a simulator and here. The driver starts its search for elements and touches at the sheet (`petasos.presented`), and the host paints the sheet above views next to the stack.
 - Hermes is built with `Intl`, as in the builds for devices. It uses `en-US` unless the environment sets `_HERMES_TEST_LOCALE`. The time zone is that of the computer, which is UTC in most containers. Set `TZ` to change it.
@@ -140,7 +142,7 @@ Input and views
 - Android's keyboard sends no events, covers nothing and moves no sheet. e2e's mobile engine types on Android through an input method without a window, so a test sees the same there. A person's keyboard on a phone does cover the app.
 - Autocapitalisation and autocorrection are missing.
 - Header sizes, pager and gesture timings come from the libraries' sources or are estimates, see [RFC 0002](0002-stack-headers.md). None was measured on a device.
-- `SafeAreaView`'s own layout, keyboard animation and sensors in Reanimated are missing.
+- Keyboard animation and sensors in Reanimated are missing.
 
 System
 

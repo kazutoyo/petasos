@@ -108,11 +108,20 @@
   petasos.ignored = new Set();
   petasos.ignore = (name, sends, entries = {}) => {
     const send = key => [key, () => { petasos.ignored.add(`${name}.${key}`); return Promise.resolve(null); }];
-    modules[name] = new Proxy({...emitterMethods, getConstants: () => ({}), ...Object.fromEntries(sends.map(send)), ...entries}, {get(target, key) {
-      return key in target || typeof key !== 'string' || key === 'then' ? target[key] : () => petasos.unsupported(`${name}.${key}`);
-    }});
+    modules[name] = {...emitterMethods, getConstants: () => ({}), ...Object.fromEntries(sends.map(send)), ...entries};
   };
-  globalThis.__turboModuleProxy = name => modules[name] ?? nativeModules[name] ?? petasos.missing(name);
+  // A stand-in may lack a function that the native module has. The app would see `undefined`, as if this version of the library
+  // did not have it, so every name that a stand-in does not mention answers with a function that fails. A stand-in says
+  // `name: undefined` for what the native module lacks.
+  const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx']); // these answer for themselves
+  const guarded = name => {
+    const module = modules[name];
+    if (!module || complete.has(name)) return module;
+    if (!whole.has(module)) whole.set(module, new Proxy(module, {get: (target, key) =>
+      (key in target || typeof key !== 'string' || ['then', 'toJSON', '__esModule', 'getConstants'].includes(key) ? target[key] : () => petasos.unsupported(`${name}.${key}`))}));
+    return whole.get(module);
+  };
+  globalThis.__turboModuleProxy = name => guarded(name) ?? nativeModules[name] ?? petasos.missing(name);
   petasos.native = nativeModules;
   globalThis.nativeModuleProxy = new Proxy({}, {get: (_, name) => (typeof name === 'string' ? globalThis.__turboModuleProxy(name) : undefined)});
 
@@ -162,6 +171,20 @@
   // petasos.draws maps a component name to a function that says what the native view draws: a list of paths, images, texts
   // and gradients in the view's own coordinates. native/Drawing.inc has their fields.
   const draws = (petasos.draws = Object.create(null));
+  // The host draws these, or their native half only holds its children, so nothing is missing without a stand-in.
+  // iOS puts RCT in front of some names. The stand-ins in src/modules add those of the libraries.
+  petasos.plain = new Set(['View', 'Text', 'VirtualText', 'SelectableText', 'ScrollView', 'ScrollContentView', 'AndroidHorizontalScrollView', 'AndroidHorizontalScrollContentView',
+    'AndroidTextInput', 'SinglelineTextInputView', 'MultilineTextInputView', 'ModalHostView', 'PullToRefreshView', 'AndroidSwipeRefreshLayout', 'ActivityIndicatorView', 'AndroidProgressBar',
+    'Switch', 'AndroidSwitch', 'LayoutConformance', 'DebuggingOverlay']);
+  // Any other view is an empty box where a phone shows something, so a test that has one on screen fails. An app that can do
+  // without its content adds the name here, and the report lists it.
+  petasos.empty = new Set();
+  const emptied = new Set(), checked = new Set();
+  function check(type) {
+    checked.add(type);
+    if (petasos.plain.has(type.replace(/^RCT/, '')) || [behaviors, draws, covers, viewCommands].some(known => type in known)) return;
+    if (petasos.empty.has(type)) emptied.add(type); else lacking.add('native view ' + type);
+  }
   petasos.now = () => now;
   // What users see and press although React has no view for it: id -> {config, screen, node, press}. Header titles, back
   // buttons and tabs. `node` belongs to the view `config` and is on screen where `screen` is.
@@ -175,6 +198,7 @@
     find(0);
     let answered = false;
     for (const f of byTag.values()) {
+      if (!checked.has(f.type)) check(f.type);
       if (behaviors[f.type]?.(f)) answered = true;
       if (isInput(f) && propsOf(f).autoFocus && !autoFocused.has(f.stateNode)) {
         autoFocused.add(f.stateNode);
@@ -702,7 +726,7 @@
     },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
+    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
     record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },
