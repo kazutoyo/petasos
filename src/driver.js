@@ -256,6 +256,7 @@
   petasos.view = {style: styleOf, find: tag => find(tag), children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
   petasos.frame = FRAME;
   const hidden = f => { const p = parentView(f); return p && covers[p.type]?.(p)?.has(tagOf(f)); };
+  petasos.hidden = f => { for (; f; f = parentView(f)) if (hidden(f)) return true; return false; };
   function hit(point, tops = [...children(fiberRoot?.current)]) {
     let found = null;
     for (const top of tops.reverse()) {
@@ -408,7 +409,7 @@
 
   // --- Scrolling ---
   function scrollInfo(f) {
-    const frame = rectOf(f), [content] = children(f);
+    const frame = rectOf(f), content = children(f).at(-1); // iOS puts a RefreshControl before the content
     if (!content) return null;
     const c = rectOf(content);
     return {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), maxY: Math.max(0, c.height - frame.height)};
@@ -607,8 +608,10 @@
     dismissKeyboard() { blur(); advance(FRAME); },
     openLink({url}) { petasos.linkingUrl = url; emit('url', {url}); flush(); advance(FRAME); },
     back() {
-      if (ios) fail('UNSUPPORTED', 'iOS has no back button');
-      globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => emit('hardwareBackPress'));
+      if (ios) {
+        if (!petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');
+        committed = true;
+      } else globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => emit('hardwareBackPress'));
       flush();
       advance(FRAME);
     },

@@ -89,18 +89,27 @@
     }
     return changed;
   }
+  function dismiss(screen) {
+    dismissed.add(screen.stateNode);
+    layout(screen, {display: 'none'});
+    view.emit(screen, 'dismissed', {dismissCount: 1});
+  }
   p.pressHeader = ({screen, node}) => {
     if (node.role !== 'button') return;
     const props = view.props(screen);
-    if (!ios && props.nativeBackButtonDismissalEnabled === false) {
-      view.emit(screen, 'headerBackButtonClicked');
-    } else if (ios && props.preventNativeDismiss) {
-      view.emit(screen, 'nativeDismissCancelled', {dismissCount: 1});
-    } else {
-      dismissed.add(screen.stateNode);
-      layout(screen, {display: 'none'});
-      view.emit(screen, 'dismissed', {dismissCount: 1});
-    }
+    if (!ios && props.nativeBackButtonDismissalEnabled === false) view.emit(screen, 'headerBackButtonClicked');
+    else if (ios && props.preventNativeDismiss) view.emit(screen, 'nativeDismissCancelled', {dismissCount: 1});
+    else dismiss(screen);
+  };
+  // iOS: a swipe from the left edge pops the innermost stack on screen. Answers false when nothing can be popped.
+  p.swipeBack = () => {
+    const f = [...stacks.keys()].map(view.find).filter(s => s && !p.hidden(s) && screensOf(s).filter(c => !dismissed.has(c.stateNode)).length > 1).at(-1);
+    if (!f) return false;
+    const screen = screensOf(f).filter(c => !dismissed.has(c.stateNode)).at(-1), props = view.props(screen);
+    if (props.gestureEnabled === false) return false;
+    if (props.preventNativeDismiss) view.emit(screen, 'nativeDismissCancelled', {dismissCount: 1});
+    else dismiss(screen);
+    return true;
   };
   const TRANSITION_MS = 350;
   const stacks = new Map(); // stack tag -> {top, moving}

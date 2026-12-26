@@ -15,7 +15,7 @@ async function exercise(hbc, platform) {
   const tap = ['tapAt', {x: 180, y: 400}];
   const back = ['tapAt', {x: 28, y: ios ? 85 : 50}];
   const steps = [['launch'], observe, tap, observe, tap, observe, tap, observe, back, observe,
-    ios ? back : ['back'], observe];
+    ['back'], observe];
   const input = steps.map(([name, arg]) => {
     const js = `$$petasos("${name}", ${JSON.stringify(arg)})`;
     return Buffer.byteLength(js) + '\n' + js;

@@ -61,7 +61,17 @@
   module('ExponentFileSystem', {documentDirectory: 'file:///petasos/documents/', cacheDirectory: 'file:///petasos/cache/', bundleDirectory: null});
   class ObservableState extends SharedObject { constructor(value) { super(); this.value = value; } }
   class WorkletCallback extends SharedObject {}
-  module('ExpoUI', {ObservableState, WorkletCallback});
+  // Material 3's light baseline. A device takes the colors from the wallpaper.
+  const material = {};
+  for (const [hex, names] of Object.entries({
+    '6750A4': 'primary surfaceTint', 'FFFFFF': 'onPrimary onSecondary onTertiary onError surfaceContainerLowest', 'EADDFF': 'primaryContainer primaryFixed', '4F378B': 'onPrimaryContainer onPrimaryFixedVariant', 'D0BCFF': 'inversePrimary primaryFixedDim', '21005D': 'onPrimaryFixed',
+    '625B71': 'secondary', 'E8DEF8': 'secondaryContainer secondaryFixed', '4A4458': 'onSecondaryContainer onSecondaryFixedVariant', 'CCC2DC': 'secondaryFixedDim', '1D192B': 'onSecondaryFixed',
+    '7D5260': 'tertiary', 'FFD8E4': 'tertiaryContainer tertiaryFixed', '633B48': 'onTertiaryContainer onTertiaryFixedVariant', 'EFB8C8': 'tertiaryFixedDim', '31111D': 'onTertiaryFixed',
+    'FEF7FF': 'background surface surfaceBright', '1D1B20': 'onBackground onSurface', 'E7E0EC': 'surfaceVariant', '49454F': 'onSurfaceVariant', '322F35': 'inverseSurface', 'F5EFF7': 'inverseOnSurface', 'DED8E1': 'surfaceDim',
+    'F7F2FA': 'surfaceContainerLow', 'F3EDF7': 'surfaceContainer', 'ECE6F0': 'surfaceContainerHigh', 'E6E0E9': 'surfaceContainerHighest',
+    'B3261E': 'error', 'F9DEDC': 'errorContainer', '8C1D18': 'onErrorContainer', '79747E': 'outline', 'CAC4D0': 'outlineVariant', '000000': 'scrim',
+  })) for (const name of names.split(' ')) material[name] = `#${hex}FF`;
+  module('ExpoUI', {ObservableState, WorkletCallback, getMaterialColors: () => ({...material})});
 
   // expo-notifications
   let badge = 0, response = null;

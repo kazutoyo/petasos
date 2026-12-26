@@ -47,7 +47,7 @@ function Home() {
   return (
     <View style={s.fill}>
       <Text testID="cart" style={s.h1}>{`Cart: ${cart.length}`}</Text>
-      <FlatList testID="list" data={ITEMS} keyExtractor={i => i.id}
+      <FlatList testID="list" refreshing={false} onRefresh={() => {}} data={ITEMS} keyExtractor={i => i.id}
         renderItem={({item}) => (
           <Pressable testID={`row-${item.id}`} style={s.row} onPress={() => setOpen(item)}>
             <Text>{item.title}</Text>
