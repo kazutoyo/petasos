@@ -114,17 +114,23 @@
     onPostCommitFiberRoot() {}, onScheduleFiberRoot() {},
   };
   const HOST = 5, HOST_TEXT = 6, OFFSCREEN = 22; // React's WorkTag
-  function* children(fiber) {
+  function children(fiber, out = []) {
     for (let f = fiber?.child; f; f = f.sibling) {
-      if (f.tag === HOST) yield f;
-      else if (f.tag !== OFFSCREEN || f.memoizedState === null) yield* children(f);
+      if (f.tag === HOST) out.push(f);
+      else if (f.tag !== OFFSCREEN || f.memoizedState === null) children(f, out);
     }
+    return out;
   }
-  function* views(fiber = fiberRoot?.current) { for (const f of children(fiber)) { yield f; yield* views(f); } }
   const tagOf = f => f.stateNode.canonical.nativeTag;
   const propsOf = f => f.stateNode.canonical.currentProps;
   let byTag = null; // built once per commit
-  const find = tag => { byTag ??= new Map([...views()].map(f => [tagOf(f), f])); return byTag.get(Number(tag)) ?? null; };
+  function index(fiber) {
+    for (let f = fiber?.child; f; f = f.sibling) {
+      if (f.tag === HOST) byTag.set(tagOf(f), f);
+      if (f.tag !== OFFSCREEN || f.memoizedState === null) index(f);
+    }
+  }
+  const find = tag => { if (!byTag) { byTag = new Map(); index(fiberRoot?.current); } return byTag.get(Number(tag)) ?? null; };
   // What the native half of a library does when React changes its views. petasos.views maps a component name to a function
   // that gets the view after each commit, and says with petasos.covers which of its children a user cannot see.
   const behaviors = (petasos.views = Object.create(null)), covers = (petasos.covers = Object.create(null));
