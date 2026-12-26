@@ -35,6 +35,9 @@ No pull requests go to React Native for now, because this project is still an ex
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
+- A test must not pass after the app used native code that petasos does not have. A phone would have gone on differently, so nothing after that counts. The driver records the use, and every later command fails with the names, also when the app caught the error. The engine reports it once more before the verdict, in case the test caught it too. `petasos.unsupported` records a function. A module counts when the app looked it up with `getEnforcing` or `requireNativeModule`, which throw. With `get` or `requireOptionalNativeModule` the app can do without it.
+- Not covered by this: a view without a stand-in, which is an empty box; a function missing from a stand-in for a React Native module, which is `undefined` as if the module did not have it; and a wrong answer from a stand-in. In a minified bundle a caught lookup of a missing module is not noticed either.
+
 - While iOS shows a sheet, tests cannot find anything behind it, on a simulator and here. The driver starts its search for elements and touches at the sheet (`petasos.presented`), and the host paints the sheet above views next to the stack.
 - Hermes is built with `Intl`, as in the builds for devices. It uses `en-US` unless the environment sets `_HERMES_TEST_LOCALE`. The time zone is that of the computer, which is UTC in most containers. Set `TZ` to change it.
 - `native/Drawing.inc` paints what stand-ins put on a view (`petasos.draws`): paths, gradients, images, text and blurred backgrounds.
@@ -47,7 +50,7 @@ No pull requests go to React Native for now, because this project is still an ex
 These tools check the host:
 
 - `scripts/check.sh` runs all checks that need no app, and those of Nitro Modules, MMKV and Unistyles when `scripts/build-native.sh` has linked them. `test/worklets.mjs`, `test/screens.mjs` and `test/gestures.mjs` take the directory of an app that has the libraries installed.
-- The `report` step of `src/run.mjs` lists the native modules an app asked for and did not get. `src/report.mjs` runs only that.
+- The `report` step of `src/run.mjs` lists the native modules and functions an app asked for and did not get. `src/report.mjs` opens an app with `explore`, which goes on where a test would fail, and prints that list.
 - `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 

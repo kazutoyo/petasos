@@ -88,7 +88,7 @@ for (const [name, arg] of flow) {
   } catch (e) { error = e; failed++; }
   first ??= performance.now() - t0;
   if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name} ${JSON.stringify(arg) ?? ''}${error ? '\n' + error.message : ''}`);
-  if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`));
+  if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${e.message.split('\n')[0]}`));
   if (error && child.exitCode != null) break;
 }
 const totalMs = performance.now() - t0;

@@ -52,7 +52,6 @@ try {
   const report = JSON.parse(output.split('\n').find(l => l.includes('"type":"lc"'))).value.expo;
   assert.deepEqual(report, {
     missingModules: ['Absent', 'Absent', 'AsyncCheckPassed'],
-    unimplemented: ['ExpoClipboard.getUrlAsync'],
     simulated: ['ExponentConstants.getWebViewUserAgentAsync']
   });
   console.log('PASS Expo events, optional lookup, sync/async calls, missing method and report');

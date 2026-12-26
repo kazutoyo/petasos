@@ -70,6 +70,9 @@ What is off screen cannot be found, as on a device. Scroll to it first, for
 example with `scrollUntilVisible`.
 `app.restart()` preserves storage and `app.clearState()` empties it.
 
+A test fails with `Not in petasos: ...` when the app used a native function or
+module without a stand-in, also when the app or the test caught the error.
+
 e2e sends anonymous usage data at the end of a run, which can take longer than
 the tests. `E2E_TELEMETRY_DISABLED=1` turns it off.
 

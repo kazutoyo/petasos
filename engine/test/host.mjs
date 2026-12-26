@@ -23,7 +23,7 @@ function run(command, arg) {
           node('Start', { testId: 'start' }),
           node('Email', { role: 'textbox', value: existsSync(file) ? readFileSync(file, 'utf8') : '' }),
           ...existsSync(file) ? [node('Password', { role: 'textbox', states: { secure: true }, text: 'private', value: 'private' })] : [],
-          node('Disabled', { states: { disabled: true } }), node('Crash'), node('Hang'),
+          node('Disabled', { states: { disabled: true } }), node('Crash'), node('Hang'), node('Lacking'),
           node('toast', { role: 'text', text: 'Ready', states: { hidden: virtualMs < timer || virtualMs >= timer + 3000 } }),
         ] }) }
     case 'fill':
@@ -45,6 +45,7 @@ function run(command, arg) {
         setInterval(() => {}, 1000)
         return
       }
+      if (arg.id === 'Lacking') throw Object.assign(Error('no stand-in\nNot in petasos: Pay.now'), { code: 'UNSUPPORTED_NATIVE' })
       if (arg.id === 'Disabled') throw Object.assign(Error('button is disabled'), { code: 'NOT_ACTIONABLE' })
       timer = virtualMs + 3000
       return {}

@@ -8,7 +8,7 @@
   const emit = (name, body) => globalThis.__rctDeviceEventEmitter?.emit('rnfb_' + name, body);
   const failure = (code, message) => Object.assign(new Error(message), {userInfo: {code, message}});
   const done = names => Object.fromEntries(names.map(name => [name, () => Promise.resolve(null)]));
-  const missing = (module, names) => Object.fromEntries(names.map(name => [name, () => { throw new Error(`petasos has no Firebase ${module}.${name}`); }]));
+  const missing = (module, names) => Object.fromEntries(names.map(name => [name, () => globalThis.__petasos.unsupported(`Firebase ${module}.${name}`)]));
 
   const apps = {'[DEFAULT]': options};
   modules.NativeRNFBTurboApp = {

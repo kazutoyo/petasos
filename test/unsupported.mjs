@@ -1,0 +1,49 @@
+// A test must not pass after the app used native code that petasos does not have, also when the app caught the error.
+import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+const tester = join(process.env.PETASOS_RN ?? '.rn', 'private/react-native-fantom/build/tester-opt/fantom_tester');
+const dir = mkdtempSync(join(tmpdir(), 'unsupported-'));
+// The lookups of React Native and Expo, with their names.
+const lookups = `
+  function get(name) { return __turboModuleProxy(name) ?? nativeModuleProxy[name] ?? null; }
+  function getEnforcing(name) { const m = get(name); if (!m) throw new Error(name + ' could not be found'); return m; }
+  function requireOptionalNativeModule(name) { return expo.modules[name] ?? get(name); }
+  function requireNativeModule(name) { const m = requireOptionalNativeModule(name); if (!m) throw new Error('no ' + name); return m; }
+  function requireNativeViewManager(name) { return caught(() => requireNativeModule(name)); }
+  const caught = f => { try { f(); } catch {} };`;
+const cases = {
+  'nothing special': ["get('DeviceInfo').getConstants(); requireNativeModule('ExpoClipboard').setStringAsync('x')", null],
+  'an optional module': ["get('Absent'); requireOptionalNativeModule('Absent')", null],
+  'a module that only React Native has': ["requireNativeModule('DeviceInfo')", null],
+  'the module of a view': ["requireNativeViewManager('Absent')", null],
+  'a module that is not on a phone either': ["caught(() => requireNativeModule('ExpoGo')); caught(() => getEnforcing('IosOnly'))", null],
+  'a caught lookup, React Native': ["caught(() => getEnforcing('Absent'))", 'native module Absent'],
+  'a caught lookup, Expo': ["caught(() => requireNativeModule('Absent'))", 'native module Absent'],
+  'a caught call, Expo': ["caught(() => requireNativeModule('ExpoClipboard').getUrlAsync())", 'ExpoClipboard.getUrlAsync'],
+  'a rejected promise': ["(async () => requireNativeModule('ExpoClipboard').getUrlAsync())().catch(() => {})", 'ExpoClipboard.getUrlAsync'],
+  'a caught call, React Native': ["caught(() => getEnforcing('RNSVGSvgViewModule').toDataURL())", 'RNSVGSvgViewModule.toDataURL'],
+  'an SDK that only sends': ["getEnforcing('Sender').send(); getEnforcing('Sender').getConstants()", null],
+  'another function of that SDK': ["getEnforcing('Sender').send(); caught(() => getEnforcing('Sender').crash())", 'Sender.crash'],
+};
+writeFileSync(join(dir, 'stand-ins.js'), "__petasos.ignore('Sender', ['send']); __petasos.absent.add('IosOnly');");
+try {
+  await Promise.all(Object.entries(cases).map(async ([name, [code, lacks]], i) => {
+    const js = join(dir, `${i}.js`), hbc = join(dir, `${i}.hbc`);
+    writeFileSync(js, `${lookups}\n${code};`);
+    execFileSync('node', ['src/pack.mjs', 'android', js, hbc, join(dir, 'stand-ins.js')]);
+    const input = ['$$petasos("advance", {"ms": 16})', '$$petasos("dismissKeyboard")', '$$petasos("report")'].map(c => c.length + '\n' + c).join('');
+    const {stdout, stderr} = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input});
+    const [first, second, report] = stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.type === 'lc');
+    assert.ok(report?.ok, `${name}: ${report?.error ?? stderr.slice(-800)}`);
+    assert.deepEqual(report.value.unsupported, lacks ? [lacks] : [], name);
+    for (const reply of [first, second]) { // every command after it, not only the next one
+      assert.equal(reply.code, lacks ? 'UNSUPPORTED_NATIVE' : undefined, `${name}: ${reply.error}`);
+      if (lacks) assert.ok(reply.error.endsWith(`Not in petasos: ${lacks}`), reply.error);
+    }
+  }));
+  console.log(`PASS ${Object.keys(cases).length} cases`);
+} finally { rmSync(dir, {recursive: true, force: true}); }

@@ -30,6 +30,9 @@ try {
   assert.equal(cases.unsupported.error.code, 'UNSUPPORTED_CAPABILITY')
   assert.match(cases.crash.error.message, /host crashed with exit code 37/)
   assert.match(cases.hang.error.message, /host timed out during perform.*host ready.*started.*stuck in tap/s)
+  // The test caught the error and went on with a new app, and still fails with the reason.
+  assert.equal(cases.swallowed.status, 'failed')
+  assert.match(cases.swallowed.error.message, /Not in petasos: Pay\.now/)
   assert.ok(cases.crash.durationMs < 2000 && cases.hang.durationMs < 2000)
   assert.equal(cli.status, 3)
   // Exercise lifecycle paths that interrupt a normal CLI run.
@@ -48,13 +51,13 @@ try {
   await engine.dispose(context)
 
   const hosts = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  assert.equal(hosts.length, 10)
-  assert.equal(new Set(hosts.map(([, path]) => path)).size, 8)
+  assert.equal(hosts.length, 12)
+  assert.equal(new Set(hosts.map(([, path]) => path)).size, 9)
   for (const [pid, path] of hosts) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
     assert.ok(!existsSync(path))
   }
-  console.log('Verified 4 expected CLI failures, failed launch, abort, 0 hosts and 0 app directories left')
+  console.log('Verified 5 expected CLI failures, failed launch, abort, 0 hosts and 0 app directories left')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

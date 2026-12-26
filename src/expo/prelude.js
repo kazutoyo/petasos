@@ -1,6 +1,6 @@
 // Event classes adapted from expo-modules-core/src/polyfill/CoreModule.ts (see LICENSE).
 (function () {
-  const report = {missingModules: [], unimplemented: [], simulated: []};
+  const report = {missingModules: [], simulated: []};
   (globalThis.__petasos ??= {}).expo = report;
 
   class EventEmitter {
@@ -43,10 +43,7 @@
   }
 
   const modules = Object.create(null);
-  function unsupported(id) {
-    report.unimplemented.push(id);
-    throw new Error('Unimplemented Expo function ' + id);
-  }
+  const {unsupported} = globalThis.__petasos;
 
   const targets = Object.create(null);
   // Registering a name again adds to it, so an app can change single entries.
@@ -73,7 +70,11 @@
     },
     modules: new Proxy(modules, {
       get(obj, key) {
-        if (!(key in obj) && typeof key === 'string') report.missingModules.push(key);
+        if (!(key in obj) && typeof key === 'string') {
+          report.missingModules.push(key);
+          const {modules, native, missing} = globalThis.__petasos;
+          if (!modules[key] && !native[key]) missing(key);
+        }
         return obj[key];
       }
     })

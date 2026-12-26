@@ -45,6 +45,7 @@ export function petasos(options: PetasosOptions) {
   let lastRead: number | undefined
   let video: { frames: string, startedAt: string } | undefined
   let snapshot: EngineSnapshot | undefined
+  let unsupported: EngineError | undefined
   const nodes = new Map<string, SemanticNode>()
 
   function convert({ id, placeholder, children, value, text, name, ...node }: HostNode): SemanticNode {
@@ -88,7 +89,7 @@ export function petasos(options: PetasosOptions) {
     nodes.clear()
     host = spawnHost(tester, resolve(options.bundle), {
       ...process.env, ...options.env, PETASOS_FILES_DIR: files,
-    }, attempt, options.network)
+    }, attempt, options.network, error => { unsupported ??= error })
     try {
       if (video) await record(context)
       await act('launch', { platform, ...device, appKey }, context)
@@ -137,6 +138,7 @@ export function petasos(options: PetasosOptions) {
     name: 'petasos', version: '0.1.0', spiVersion: 1, platform, isolation: 'attempt',
     async startAttempt(context) {
       attempt = context
+      unsupported = undefined
       files = mkdtempSync(join(tmpdir(), 'petasos-'))
       try {
         // startAttempt has no operation budget.
@@ -145,6 +147,12 @@ export function petasos(options: PetasosOptions) {
         await cleanup()
         throw error
       }
+    },
+    // The app used native code that petasos does not have. The test may have caught that error, but it must not pass.
+    async settleAttempt() {
+      const error = unsupported
+      unsupported = undefined
+      if (error) throw error
     },
     endAttempt: cleanup,
     dispose: cleanup,

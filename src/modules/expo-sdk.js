@@ -50,7 +50,7 @@
     }
     setAudioSamplingEnabled() {} setActiveForLockScreen() {} updateLockScreenMetadata() {} clearLockScreenControls() {}
   }
-  const unusable = name => { const c = class extends SharedObject { constructor() { super(); throw new Error('petasos has no ' + name); } }; return c; };
+  const unusable = name => { const c = class extends SharedObject { constructor() { super(); globalThis.__petasos.unsupported(name); } }; return c; };
   module('ExpoAudio', {AudioPlayer, AudioRecorder: unusable('AudioRecorder'), AudioPlaylist: unusable('AudioPlaylist'), AudioStream: unusable('AudioStream'), setAudioModeAsync: later(), setIsAudioActiveAsync: later(),
     getRecordingPermissionsAsync: later(permission), requestRecordingPermissionsAsync: later(refused), preload() {}, preloadAsync: later()});
   class VideoPlayer extends Player {

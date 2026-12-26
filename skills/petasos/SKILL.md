@@ -120,7 +120,7 @@ On Linux only the `android` target is accurate. Leave the `ios` target out there
      .petasos/build/ios.hbc "$PETASOS/src/report.mjs" --quiet --shots=.petasos/build/shots
    ```
 
-   It opens the app offline, prints the views on screen and then the native modules it did not find, and saves pictures. Look at the last picture. If the app crashes it prints the error instead.
+   It opens the app offline, prints the views on screen and saves pictures. Look at the last picture. The last line names what is missing: tests fail because of what is under `unsupported`, so add stand-ins for that. Later screens may need more. If the app crashes it prints the error instead.
 
 ## Write a test
 
@@ -159,8 +159,8 @@ bash .petasos/build.sh ios && (cd .petasos && npx e2e run --target ios)
 | What you see | What to do |
 |---|---|
 | `FAIL launch`, or `APP_CRASHED` | Read the first JavaScript error in the output. Most often a native module is missing, see below. Run without `--quiet` for the app's log |
-| `Unimplemented Expo function X.y`, `petasos has no X.y` | Add a stand-in |
-| The report lists a module under `turboModules` or `missingModules` | Only a problem if the app needs it. Many are optional. Start with the one named in an error |
+| `Not in petasos: X.y` | The app used native code without a stand-in. The test fails even when the app caught the error, because a phone would have gone on differently. Add a stand-in for each name. If the app does not have the module on a phone of this platform either, write `__petasos.absent.add('X')` instead |
+| The report lists a module under `turboModules` or `missingModules` | Usually fine: the app asked whether it is there and can do without. Check it when a feature is missing that the phone has |
 | `Host failed: spawn ... ENOENT` | The host is not built, or the engine was copied and not linked. With bun use `link:` in front of the path |
 | Error about Nitro, Worklets or Unistyles at start | Run `scripts/build-native.sh` for this app |
 | An empty or loading screen | A request had no answer. Look for it in the log and add it to `network.ts` |
@@ -175,14 +175,15 @@ Do not change the app only to make petasos pass, and do not weaken a test. If pe
 
 ## Write a stand-in
 
-A stand-in is the JavaScript half of a native module that petasos does not have. Put those of the app in `.petasos/stand-ins.js`, which runs before the app. Answer as a freshly installed app on a phone would, and read the library's native source or types for names and values. If there is only a type, choose a plain value and tell the user which one. Do not invent a success that hides a problem: purchases, ads and logins should answer "nothing there".
+A stand-in is the JavaScript half of a native module that petasos does not have. Put those of the app in `.petasos/stand-ins.js`, which runs before the app. Answer as a freshly installed app on a phone would, and read the library's native source or types for names and values. A type does not say what a function answers. If there is only a type, ask the user, or leave the function out so that the test fails and names it. Do not invent a success that hides a problem: purchases, ads and logins should answer "nothing there".
 
 ```js
 (() => {
   const { expoModule, ignore, modules } = __petasos, ios = __petasosConfig.platform === 'ios'
 
-  // An SDK that only sends, such as analytics: every function does nothing. Entries are optional.
-  ignore('MyAnalytics', { isEnabled: () => false })
+  // An SDK that only sends, such as analytics. The listed functions do nothing. List only those whose result the app does
+  // not use, and give the others an answer. Any other function makes the test fail.
+  ignore('MyAnalytics', ['init', 'track', 'setUser'], { isEnabled: () => false })
 
   // A module from requireNativeModule('MyExpoModule'). A function without an entry throws and names itself.
   expoModule('MyExpoModule', { version: '1.0', load: async () => [] })

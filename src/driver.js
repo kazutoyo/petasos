@@ -11,7 +11,7 @@
 
   // iPhone 17 and Pixel 9.
   const device = petasos.device = ios ? {width: 402, height: 874, scale: 3, insets: {top: 62, bottom: 34}} : {width: 411.43, height: 923.43, scale: 2.625, insets: {top: 24, bottom: 24}};
-  let surface = null, fiberRoot = null, initialUrl = null, crash = null;
+  let surface = null, fiberRoot = null, initialUrl = null, crash = null, exploring = false;
 
   // --- Clock. Timers, animation frames, Date and performance.now() share it. ---
   const FRAME = 16;
@@ -87,17 +87,32 @@
   } else {
     modules.IntentAndroid = linking;
   }
+  // What the app used and petasos does not have. From then on every command fails, also when the app caught the error:
+  // on a phone it would have gone on in another way, so nothing that a test sees afterwards counts.
+  const lacking = new Set();
+  petasos.unsupported = id => { lacking.add(id); throw new Error('petasos has no ' + id); };
   // TurboModuleRegistry asks this function first, and `NativeModules.X` reads the proxy.
   const missing = new Set();
-  // For analytics and ads SDKs that only send. Every function does nothing and returns a promise, and the report lists the ones the app called.
+  // Modules that the app does not have on a phone either. ExpoGo is only in the Expo Go app.
+  petasos.absent = new Set(['ExpoGo']);
+  // An app may do without a module that it asked for with `get` or `requireOptionalNativeModule`. The other two throw, and
+  // the app may catch that. Their names are on the stack, unless the bundle is minified. Expo asks for the module of every
+  // view and goes on without it, so a view does not count.
+  petasos.missing = name => {
+    missing.add(name);
+    const {stack} = new Error();
+    if (!petasos.absent.has(name) && /\b(getEnforcing|requireNativeModule)\b/.test(stack) && !/\brequireNativeView/.test(stack)) lacking.add('native module ' + name);
+    return null;
+  };
+  // For analytics and ads SDKs that only send. The functions in `sends` do nothing, and the report lists the ones the app called.
   petasos.ignored = new Set();
-  petasos.ignore = (name, entries = {}) => {
-    modules[name] = new Proxy({getConstants: () => ({}), ...entries}, {get(target, key) {
-      if (key in target || typeof key !== 'string' || key === 'then') return target[key];
-      return () => { petasos.ignored.add(`${name}.${key}`); return Promise.resolve(null); };
+  petasos.ignore = (name, sends, entries = {}) => {
+    const send = key => [key, () => { petasos.ignored.add(`${name}.${key}`); return Promise.resolve(null); }];
+    modules[name] = new Proxy({...emitterMethods, getConstants: () => ({}), ...Object.fromEntries(sends.map(send)), ...entries}, {get(target, key) {
+      return key in target || typeof key !== 'string' || key === 'then' ? target[key] : () => petasos.unsupported(`${name}.${key}`);
     }});
   };
-  globalThis.__turboModuleProxy = name => modules[name] ?? nativeModules[name] ?? (missing.add(name), null);
+  globalThis.__turboModuleProxy = name => modules[name] ?? nativeModules[name] ?? petasos.missing(name);
   petasos.native = nativeModules;
   globalThis.nativeModuleProxy = new Proxy({}, {get: (_, name) => (typeof name === 'string' ? globalThis.__turboModuleProxy(name) : undefined)});
 
@@ -626,7 +641,8 @@
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => petasos.respond(answer));
       flush();
     },
-    launch({width, height, scale, appKey, initialProps = {}, url = null} = {}) {
+    launch({width, height, scale, appKey, initialProps = {}, url = null, explore = false} = {}) {
+      exploring = explore;
       const registry = globalThis.RN$AppRegistry;
       if (!registry) fail('APP_CRASHED', 'the bundle did not finish loading');
       const previous = ErrorUtils.getGlobalHandler();
@@ -686,7 +702,7 @@
     },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
+    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], expo: petasos.expo}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
     record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },
@@ -696,10 +712,13 @@
     try {
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
       const value = commands[name](arg) ?? {};
-      if (crash && name !== 'report') fail('APP_CRASHED', `the app crashed: ${crash?.message ?? crash}`);
+      if (name !== 'report' && name !== 'screenshot') {
+        if (crash) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? crash}`);
+        if (lacking.size && !exploring) fail('UNSUPPORTED_NATIVE', 'the app used native code that petasos has no stand-in for. Add one, or test this on a device');
+      }
       reply({ok: true, value});
     } catch (e) {
-      reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e), stack: String((crash ?? e)?.stack).slice(0, 1500)});
+      reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e) + (lacking.size ? `\nNot in petasos: ${[...lacking].join(', ')}` : ''), stack: String((crash ?? e)?.stack).slice(0, 1500)});
     }
   };
 })();

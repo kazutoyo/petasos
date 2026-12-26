@@ -23,7 +23,7 @@ function saveImage(response: { body?: string | null }) {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'device') {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'device', onUnsupported?: (error: EngineError) => void) {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
@@ -85,7 +85,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       else {
         const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
           : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
-        pending?.reject(new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' }))
+        const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
+        if (reply.code === 'UNSUPPORTED_NATIVE') onUnsupported?.(error)
+        pending?.reject(error)
       }
       pending = reply = undefined
     } else log(line)

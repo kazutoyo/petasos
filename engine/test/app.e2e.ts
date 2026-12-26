@@ -30,3 +30,8 @@ test('disabled', async ({ screen }) => { await screen.getByText('Disabled').tap(
 test('unsupported', async ({ screen }) => { await screen.getByText('Start').hover() })
 test('crash', async ({ screen }) => { await screen.getByText('Crash').tap({ timeout: 1000 }) })
 test('hang', async ({ screen }) => { await screen.getByText('Hang').tap({ timeout: 500 }) })
+test('swallowed', async ({ app, screen }) => {
+  await screen.getByText('Lacking').tap().catch(() => {})
+  await app.restart()
+  await expect(screen.getByText('Start')).toBeVisible()
+})
