@@ -19,7 +19,7 @@ petasos runs a React Native app's production bundle in a command-line program an
 
 It needs macOS 14 on Apple silicon or Linux with glibc 2.39 (Ubuntu 24.04), and Node 22.23 or later. Run everything in the directory of the app. In a monorepo that is not the root.
 
-1. **Install it** as a development dependency with the package manager that the app uses, for example `npm install -D petasos@alpha`. Yarn's Plug'n'Play does not work, because petasos needs `node_modules`.
+1. **Install it** as a development dependency with the package manager that the app uses, for example `npm install -D petasos`. Yarn's Plug'n'Play does not work, because petasos needs `node_modules`.
 
 2. **Run `npx petasos doctor`.** It downloads nothing. If it says that library versions differ, stop: the host, which is the program that runs the app, does not fit. One for this app can be built from a checkout of petasos, which needs about 6 GB, a JDK and parts of the Android SDK. Tell the user, and only go on with [Build the host yourself](https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself) if they want it.
 

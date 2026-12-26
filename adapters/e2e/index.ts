@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -38,6 +38,7 @@ function budget(context: Context) {
   }
 }
 
+const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8'))
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
@@ -141,7 +142,7 @@ export function petasos(options: PetasosOptions = {}) {
   }
 
   return defineEngine({
-    name: 'petasos', version: '0.1.0-alpha.0', spiVersion: 1, platform, isolation: 'attempt',
+    name: 'petasos', version, spiVersion: 1, platform, isolation: 'attempt',
     // Once per run, before the first test: Metro alone knows whether the app has changed.
     async prepare({ projectRoot, env, signal }) {
       if (options.bundle) return

@@ -38,7 +38,7 @@
 アプリのディレクトリで、まず petasos が使えるかどうかを確認します。この段階でダウンロードするのは npm パッケージだけです。
 
 ```bash
-npm install -D petasos@alpha
+npm install -D petasos
 npx petasos doctor
 ```
 

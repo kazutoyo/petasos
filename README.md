@@ -38,7 +38,7 @@ You need:
 In the directory of the app, first check whether petasos fits. This downloads nothing but the package:
 
 ```bash
-npm install -D petasos@alpha
+npm install -D petasos
 npx petasos doctor
 ```
 
