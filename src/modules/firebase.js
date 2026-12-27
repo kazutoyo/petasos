@@ -3,7 +3,7 @@
 // The default app uses placeholder keys. An app sets its own with __petasos.firebase, in a file passed to src/pack.mjs.
 // ponytail: a signed-in user is lost when the app restarts. Store it next to MMKV's files when a test needs that.
 (() => {
-  const {modules} = globalThis.__petasos, ios = globalThis.__petasosConfig.platform === 'ios';
+  const {modules, permission} = globalThis.__petasos, ios = globalThis.__petasosConfig.platform === 'ios';
   const options = (globalThis.__petasos.firebase ??= {apiKey: 'petasos', appId: '1:1:petasos:1', projectId: 'petasos', messagingSenderId: '1', databaseURL: '', storageBucket: 'petasos.test'});
   const emit = (name, body) => globalThis.__rctDeviceEventEmitter?.emit('rnfb_' + name, body);
   const failure = (code, message) => Object.assign(new Error(message), {userInfo: {code, message}});
@@ -124,7 +124,11 @@
   // --- Notifications are off, as on a phone where the user has not allowed them. Nothing is ever delivered. ---
   modules.NativeRNFBTurboMessaging = {
     getConstants: () => ({isAutoInitEnabled: true, isDeliveryMetricsExportToBigQueryEnabled: false, isRegisteredForRemoteNotifications: false, isNotificationDelegationEnabled: false}),
-    hasPermission: async () => (ios ? -1 : 0), requestPermission: async () => 0,
+    hasPermission: async () => {
+      const {status, granted} = permission('notifications');
+      return ios && status === 'undetermined' ? -1 : Number(granted);
+    },
+    requestPermission: async () => Number((await permission('notifications', 'request')).granted),
     getToken: async () => 'petasos', getDidOpenSettingsForNotification: async () => false, getIsHeadless: async () => false, isNotificationDelegationEnabled: async () => false,
     signalBackgroundMessageHandlerSet() {}, completeNotificationProcessing() {},
     ...done(['getInitialNotification', 'setAutoInitEnabled', 'deleteToken', 'register', 'unregister', 'getAPNSToken', 'setAPNSToken', 'registerForRemoteNotifications', 'unregisterForRemoteNotifications',

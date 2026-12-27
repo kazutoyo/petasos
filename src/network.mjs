@@ -3,7 +3,10 @@ export async function answer(network, message, signal) {
   const { id, method, url, headers, body, redirect } = message
   const failed = { id, error: `Network request failed: ${method} ${url}` }
   try {
-    if (network === 'none') return failed
+    // iOS NetInfo checks reachability in JS. Let a test override its default probe.
+    const probe = method === 'HEAD' && url === 'https://clients3.google.com/generate_204'
+    const fallback = probe ? {id, url, status: 204, statusText: 'No Content', headers: [], body: null, delay: 0} : failed
+    if (network === 'none') return fallback
     let payload = body == null ? null : Buffer.from(body, 'base64')
     const mode = network === 'device' ? 'manual' : redirect
     let request = new Request(url, { method, headers, redirect: mode, signal, body: payload })
@@ -11,7 +14,7 @@ export async function answer(network, message, signal) {
       signal.throwIfAborted()
       if (network === 'device' && !/^https?:/i.test(request.url)) return failed
       const response = await (network === 'device' ? fetch(request) : network(request))
-      if (!response) return failed
+      if (!response) return fallback
       const location = response.headers.get('location')
       if (!redirect && location && [301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel()

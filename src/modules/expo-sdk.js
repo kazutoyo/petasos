@@ -3,8 +3,11 @@
 (() => {
   const p = globalThis.__petasos, ios = globalThis.__petasosConfig.platform === 'ios', module = p.expoModule;
   const later = value => async () => value;
-  const permission = {status: 'undetermined', granted: false, canAskAgain: true, expires: 'never'};
-  const refused = {status: 'denied', granted: false, canAskAgain: false, expires: 'never'}; // nobody is there to accept an OS dialog
+  const {permission} = p;
+  function permissions(key, name = '') {
+    return {['get' + name + 'PermissionsAsync']: async () => permission(key),
+      ['request' + name + 'PermissionsAsync']: async () => permission(key, 'request')};
+  }
 
   module('ExpoSplashScreen', {preventAutoHideAsync: later(true), setOptions() {}, hide() {}, hideAsync: later(true), internalPreventAutoHideAsync: later(true), internalMaybeHideAsync: later(true)});
   const fonts = new Set();
@@ -28,8 +31,8 @@
   let clipboard = '';
   module('ExpoClipboard', {getStringAsync: async () => clipboard, setStringAsync: async text => { clipboard = text; return true; }, hasStringAsync: async () => clipboard !== '', hasUrlAsync: later(false), hasImageAsync: later(false), isPasteButtonAvailable: ios});
   module('ExpoStoreReview', {isAvailableAsync: later(false), requestReview: later()});
-  module('ExpoTrackingTransparency', {getAdvertisingId: () => null, getPermissionsAsync: later(permission), requestPermissionsAsync: later(refused)});
-  module('ExponentImagePicker', {getCameraPermissionsAsync: later(permission), getMediaLibraryPermissionsAsync: later(permission), requestCameraPermissionsAsync: later(refused), requestMediaLibraryPermissionsAsync: later(refused), getPendingResultAsync: later([])});
+  module('ExpoTrackingTransparency', {getAdvertisingId: () => null, ...permissions('tracking')});
+  module('ExponentImagePicker', {...permissions('camera', 'Camera'), ...permissions('photos', 'MediaLibrary'), getPendingResultAsync: later([])});
   module('ExpoImage', {prefetch: later(true), clearDiskCache: later(true), clearMemoryCache: later(true), configureCache() {}, getCachePathAsync: later(null)});
 
   // Media never loads, as without a network, so nothing plays.
@@ -52,7 +55,7 @@
   }
   const unusable = name => { const c = class extends SharedObject { constructor() { super(); globalThis.__petasos.unsupported(name); } }; return c; };
   module('ExpoAudio', {AudioPlayer, AudioRecorder: unusable('AudioRecorder'), AudioPlaylist: unusable('AudioPlaylist'), AudioStream: unusable('AudioStream'), setAudioModeAsync: later(), setIsAudioActiveAsync: later(),
-    getRecordingPermissionsAsync: later(permission), requestRecordingPermissionsAsync: later(refused), preload() {}, preloadAsync: later()});
+    ...permissions('microphone', 'Recording'), preload() {}, preloadAsync: later()});
   class VideoPlayer extends Player {
     constructor(source) { super(source); Object.assign(this, {status: 'loading', isLive: false, bufferedPosition: -1, currentLiveTimestamp: null, currentOffsetFromLive: null, timeUpdateEventInterval: 0, preservesPitch: true, keepScreenOnWhilePlaying: true,
       subtitleTrack: null, audioTrack: null, videoTrack: null, availableAudioTracks: [], availableSubtitleTracks: [], availableVideoTracks: [], maxResolution: null, isExternalPlaybackActive: false}); }
@@ -86,7 +89,7 @@
   // expo-notifications
   let badge = 0, response = null;
   module('NotificationsServerRegistrationModule', {getInstallationIdAsync: later('00000000-0000-4000-8000-000000000000'), getRegistrationInfoAsync: later(null), setRegistrationInfoAsync: later()});
-  module('ExpoNotificationPermissionsModule', {getPermissionsAsync: later(permission), requestPermissionsAsync: later(refused)});
+  module('ExpoNotificationPermissionsModule', {...permissions('notifications')});
   module('ExpoNotificationsEmitter', {getLastNotificationResponse: () => response, clearLastNotificationResponse() { response = null; }});
   module('ExpoNotificationsHandlerModule', {handleNotificationAsync: later()});
   module('ExpoNotificationPresenter', {getPresentedNotificationsAsync: later([]), dismissNotificationAsync: later(), dismissAllNotificationsAsync: later()});
