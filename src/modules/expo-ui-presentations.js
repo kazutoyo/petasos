@@ -191,7 +191,7 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     const h = options.length * rowH + 2 * gap;
     if (open) {
       popup = {tag: view.tag(menu), dismiss, menu: true};
-      panel.draw.push({scrim: 0, raise: 1}, {path: p.box(0, 0, w, h, ios ? 30 : 4), fill: ios ? 0xffffffff : 0xfff3edf7});
+      panel.draw.push({scrim: 0, raise: 1}, {path: p.box(0, 0, w, h, ios ? 30 : 4), fill: ios ? 0xfffafafa : 0xfff3edf7, stroke: 0x1f000000, width: ios ? 0.5 : 1});
     } else if (popup?.tag === view.tag(menu)) popup = null;
     const rows = options.map((o, i) => {
       const select = () => {
