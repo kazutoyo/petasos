@@ -35,6 +35,7 @@ const cases = {
   'views that petasos draws': ["show('RCTView'); show('RCTSinglelineTextInputView'); show('RNSVGPath'); show('RNSScreenStack'); show('ViewManagerAdapter_SymbolModule')", null],
   'a view without a mock': ["show('MapView')", 'native view MapView'],
   'a view that the app can do without': ["show('AdView')", null],
+  'a view behavior that throws unsupported directly': ["__petasos.views.ThrowingView = () => __petasos.unsupported('ThrowingView.render'); show('ThrowingView')", 'ThrowingView.render'],
 };
 writeFileSync(join(dir, 'mocks.js'), "__petasos.ignore('Sender', ['send']); __petasos.absent.add('IosOnly'); __petasos.empty.add('AdView'); __petasos.modules.Mine = {now() {}, later: undefined};");
 try {
@@ -49,6 +50,7 @@ try {
     assert.deepEqual(report.value.unsupported, lacks ? [lacks] : [], name);
     for (const reply of [first, second]) { // every command after it, not only the next one
       assert.equal(reply.code, lacks ? 'UNSUPPORTED_NATIVE' : undefined, `${name}: ${reply.error}`);
+      assert.deepEqual(reply.unsupported ?? [], lacks ? [lacks] : [], `${name}: reply.unsupported`);
       if (lacks) assert.ok(reply.error.endsWith(`Not in petasos: ${lacks}`), reply.error);
     }
   }));
