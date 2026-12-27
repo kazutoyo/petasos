@@ -155,8 +155,10 @@
   }
   // A dark app without a system-wide dark mode shows it in the colour behind its tabs.
   const theme = back => (typeof back === 'number' && luminance(back) < 0.5 ? DARK : LIGHT);
-  function icon(props, selected, rect, tint) {
-    const source = (selected && props[ios ? 'selectedIconImageSource' : 'selectedImageIconResource']) || props[ios ? 'iconImageSource' : 'imageIconResource'];
+  function icon(screen, selected, rect, tint) {
+    const props = view.props(screen), key = ios ? 'iconImageSource' : 'imageIconResource', given = (selected && props[ios ? 'selectedIconImageSource' : 'selectedImageIconResource']) || props[key];
+    // `require('./icon.png')` is a number, which React Native turns into an address on the way to the native view.
+    const source = typeof given === 'number' ? screen.stateNode.canonical.viewConfig.validAttributes[key].process(given) : given;
     const name = (selected && props.selectedIconResourceName) || props.iconResourceName;
     if (ios && name && (props.iconType ?? 'sfSymbol') === 'sfSymbol') return {image: `sf:${name}:22:0`, rect, fit: 'symbol', tint};
     const uri = source?.uri;
@@ -180,7 +182,7 @@
       if (selected && ios && !round) out.push({path: pill({x: rect.x + 4, y: rect.y + 4, width: rect.width - 8, height: rect.height - 8}), fill: glass});
       if (selected && !ios && appearance.tabBarItemActiveIndicatorEnabled !== false) out.push({path: p.box(rect.x + rect.width / 2 - 32, rect.y + 12, 64, 32, 16), fill: appearance.tabBarItemActiveIndicatorColor ?? 0xffe8def8});
       const at = {x: rect.x + rect.width / 2 - 14, y: ios ? round ? rect.y + rect.height / 2 - 14 : rect.y + 9 : rect.y + 14};
-      out.push(icon(own, selected, [at.x, at.y, 28, 28], tint));
+      out.push(icon(screen, selected, [at.x, at.y, 28, 28], tint));
       if (own.title && !round) out.push({text: own.title, size: ios ? 10 : 12, weight: ios ? 600 : 500, color: title, rect: [rect.x, ios ? rect.y + 38 : rect.y + 48, rect.width, 16]});
     }
     return out.filter(Boolean).map(op => ({...op, over: 1}));

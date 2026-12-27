@@ -32,7 +32,7 @@ const cases = {
   'another function of that SDK': ["getEnforcing('Sender').send(); caught(() => getEnforcing('Sender').crash())", 'Sender.crash'],
   'a function that a mock does not have': ["caught(() => getEnforcing('Appearance').setAccent())", 'Appearance.setAccent'],
   'a function that the library does not have either': ["if (getEnforcing('Mine').later) throw new Error('later'); getEnforcing('Mine').now()", null],
-  'views that petasos draws': ["show('RCTView'); show('RCTSinglelineTextInputView'); show('RNSVGPath'); show('RNSScreenStack')", null],
+  'views that petasos draws': ["show('RCTView'); show('RCTSinglelineTextInputView'); show('RNSVGPath'); show('RNSScreenStack'); show('ViewManagerAdapter_SymbolModule')", null],
   'a view without a mock': ["show('MapView')", 'native view MapView'],
   'a view that the app can do without': ["show('AdView')", null],
 };

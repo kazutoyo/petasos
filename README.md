@@ -176,7 +176,7 @@ For a cloud environment of a coding agent, use Ubuntu 24.04 and put this in its 
 npm ci && npx petasos fetch   # keeps the host in ~/.cache/petasos
 ```
 
-After that, `open` and the tests need no network. Our CI installs petasos in a new React Native app, opens it and tests it offline in a plain Ubuntu container with 1 CPU and 2 GB of memory. A large app needs more: compiling a bundle of 37 MB took 1.7 GB. We have not tried a hosted agent environment yet.
+After that, `open` and the tests need no network. Our CI installs petasos in a new React Native app, opens it and tests it offline in a plain Ubuntu container with 1 CPU and 2 GB of memory. A large app needs more: compiling a bundle of 37 MB took 1.7 GB. In a Claude Code cloud session (4 CPUs, 15 GB), the same kind of app worked with these steps and no other setup: `init` took 11 seconds with the download of the host, and `open` took 2.
 
 ## Native modules
 
@@ -191,7 +191,7 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 <details>
 <summary><b>Modules with a mock</b></summary>
 
-- **Expo:** Application, Asset, Audio, Blur, Clipboard, Constants, Crypto, Device, Fetch, Font, Haptics, Image, Image Picker (permissions only), Linear Gradient, Linking, Notifications, Router with native stacks and tabs, Splash Screen, Status Bar, Store Review, Tracking Transparency, Video, Web Browser. File System only knows its directories
+- **Expo:** Application, Asset, Audio, Blur, Clipboard, Constants, Crypto, Device, Fetch, Font, Haptics, Image, Image Picker (permissions only), Linear Gradient, Linking, Notifications, Router with native stacks and tabs, Splash Screen, Status Bar, Store Review, Symbols, Tracking Transparency, Video, Web Browser. File System only knows its directories
 - **Community:** Device Info, Edge to Edge, Keyboard Controller, Pager View, Safe Area Context, Screens, SVG
 - **React Native Firebase:** App, Analytics, Auth, Crashlytics, Messaging, Remote Config
 

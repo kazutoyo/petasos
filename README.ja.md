@@ -176,7 +176,7 @@ jobs:
 npm ci && npx petasos fetch   # ホストは ~/.cache/petasos に保存される
 ```
 
-そのあとは `open` もテストもネットワークに接続せずに実行できます。petasos の CI では、CPU 1 つ、メモリ 2 GB の普通の Ubuntu コンテナで、新規作成した React Native アプリに petasos をインストールし、アプリを開くところからテストまでをオフラインで実行しています。大きなアプリではさらに多くのメモリが必要です。37 MB のバンドルをコンパイルしたときは、1.7 GB のメモリを使いました。エージェント向けのクラウド環境ではまだ試していません。
+そのあとは `open` もテストもネットワークに接続せずに実行できます。petasos の CI では、CPU 1 つ、メモリ 2 GB の普通の Ubuntu コンテナで、新規作成した React Native アプリに petasos をインストールし、アプリを開くところからテストまでをオフラインで実行しています。大きなアプリではさらに多くのメモリが必要です。37 MB のバンドルをコンパイルしたときは、1.7 GB のメモリを使いました。Claude Code のクラウド環境（CPU 4 つ、メモリ 15 GB）でも、新規作成した React Native アプリがこの手順だけで動きました。`init` はホストのダウンロードを含めて 11 秒、`open` は 2 秒でした。
 
 ## ネイティブモジュール
 
@@ -191,7 +191,7 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 <details>
 <summary><b>モックのあるモジュール</b></summary>
 
-- **Expo:** Application、Asset、Audio、Blur、Clipboard、Constants、Crypto、Device、Fetch、Font、Haptics、Image、Image Picker（権限のみ）、Linear Gradient、Linking、Notifications、Router（ネイティブのスタックとタブを含む）、Splash Screen、Status Bar、Store Review、Tracking Transparency、Video、Web Browser。File System はディレクトリの場所を返すだけです
+- **Expo:** Application、Asset、Audio、Blur、Clipboard、Constants、Crypto、Device、Fetch、Font、Haptics、Image、Image Picker（権限のみ）、Linear Gradient、Linking、Notifications、Router（ネイティブのスタックとタブを含む）、Splash Screen、Status Bar、Store Review、Symbols、Tracking Transparency、Video、Web Browser。File System はディレクトリの場所を返すだけです
 - **コミュニティ:** Device Info、Edge to Edge、Keyboard Controller、Pager View、Safe Area Context、Screens、SVG
 - **React Native Firebase:** App、Analytics、Auth、Crashlytics、Messaging、Remote Config
 

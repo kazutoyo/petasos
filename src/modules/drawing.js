@@ -57,6 +57,14 @@
     return [{image: symbol ? `${uri}:${Math.min(width, height)}:0` : uri, rect, fit: contentFit, ...(tintColor != null && {tint: tintColor}), ...(blurRadius > 0 && {blur: blurRadius})}];
   };
 
+  // expo-symbols. UIKit's font weights; a symbol without a tint has the system blue.
+  // ponytail: one color for every `type`, no `scale`, no effects, and the `resizeMode`s that only place a symbol fit it instead.
+  const WEIGHTS = {ultraLight: -0.8, thin: -0.6, light: -0.4, medium: 0.23, semibold: 0.3, bold: 0.4, heavy: 0.56, black: 0.62};
+  draws.ViewManagerAdapter_SymbolModule = f => {
+    const {name, weight, tint, resizeMode} = view.props(f), {width, height, rect} = size(f);
+    return name ? [{image: `sf:${name}:${Math.min(width, height)}:${WEIGHTS[weight] ?? 0}`, rect, fit: {scaleToFill: 'fill', scaleAspectFill: 'cover'}[resizeMode] ?? 'contain', tint: tint ?? 0xff0088ff}] : null;
+  };
+
   // --- expo-linear-gradient and expo-blur ---
   draws.ViewManagerAdapter_ExpoLinearGradient = f => {
     const {colors, locations, startPoint = [0.5, 0], endPoint = [0.5, 1]} = view.props(f), {width, height, rect} = size(f);

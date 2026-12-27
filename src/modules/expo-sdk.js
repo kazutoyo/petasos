@@ -73,6 +73,15 @@
     'B3261E': 'error', 'F9DEDC': 'errorContainer', '8C1D18': 'onErrorContainer', '79747E': 'outline', 'CAC4D0': 'outlineVariant', '000000': 'scrim',
   })) for (const name of names.split(' ')) material[name] = `#${hex}FF`;
   module('ExpoUI', {ObservableState, WorkletCallback, getMaterialColors: () => ({...material})});
+  // expo-router's `Color.android`. Material Components for Android uses other names, and darker text on containers than Compose.
+  // The color scheme is always light here (see `Appearance`), and a dynamic color is the baseline without a wallpaper.
+  if (!ios) {
+    const colors = {onprimarycontainer: '#21005d', onsecondarycontainer: '#1d192b', ontertiarycontainer: '#31111d', onerrorcontainer: '#410e0b'};
+    const renamed = {inversePrimary: 'primaryinverse', inverseSurface: 'surfaceinverse', inverseOnSurface: 'onsurfaceinverse', surfaceTint: null, scrim: null};
+    for (const [name, hex] of Object.entries(material)) { const key = name in renamed ? renamed[name] : name.toLowerCase(); if (key) colors[key] ??= hex.slice(0, 7).toLowerCase(); }
+    const color = name => colors[name.toLowerCase()] ?? null;
+    module('ExpoRouter', {Material3Color: color, Material3DynamicColor: color});
+  }
 
   // expo-notifications
   let badge = 0, response = null;
