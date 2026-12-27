@@ -24,7 +24,7 @@
 | What you want to check | petasos | Simulator, emulator or phone |
 |---|---|---|
 | Screens, navigation, forms, lists, taps and swipes | Yes, in seconds | Yes, slower |
-| What the operating system draws: keyboard, alerts, permission dialogs, the exact look of tab bars and sheets | No | Yes |
+| What the operating system draws: keyboard, permission dialogs, the exact look of alerts, tab bars and sheets | No | Yes |
 | Swift, Kotlin, Objective-C and Java code, purchases, camera, performance | No | Yes |
 
 ## Get started
@@ -192,14 +192,16 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 <summary><b>Modules with a mock</b></summary>
 
 - **Expo:** Apple Authentication, Application, Asset, Audio, Background Fetch, Background Task, Battery, Blur, Brightness, Calendar, Cellular, Clipboard, Constants, Contacts, Crypto, Device, Document Picker, Fetch, File System, Font, Haptics, Image, Image Picker, Intent Launcher, Keep Awake, Linear Gradient, Linking, Localization, Location, Media Library, Navigation Bar, Network, Notifications, Print, Router with native stacks and tabs, Screen Capture, Screen Orientation, Secure Store, Sensors, Sharing, Speech, Splash Screen, Status Bar, Store Review, Symbols, System UI, Task Manager, Tracking Transparency, UI, Updates, Video, Web Browser
-- **Community:** AsyncStorage, Device Info, Edge to Edge, Keyboard Controller, NetInfo, Pager View, Safe Area Context, Screens, SVG
+- **Community:** AsyncStorage, DateTimePicker, Device Info, Edge to Edge, Keyboard Controller, NetInfo, Pager View, Safe Area Context, Screens, SVG
 - **React Native Firebase:** App, Analytics, Auth, Crashlytics, Messaging, Remote Config
 
-Not there yet, among others: Camera, DateTimePicker, Lottie, Maps, Skia, SQLite, Stripe and WebView.
+Not there yet, among others: Camera, Lottie, Maps, Skia, SQLite, Stripe and WebView.
 
 There is no hardware and no user data behind these mocks. A camera, a position, contacts or photos are reported as missing when the app uses them, also with the permission. The network is always a Wi-Fi connection.
 
-Of Expo UI, the universal components work: `Text`, `Button`, `Switch`, `Checkbox`, `Slider`, `Picker`, `TextInput`, `List`, `ScrollView`, `BottomSheet` and others. They behave like the native ones, but only look similar. Their sizes come from the source of Material 3 on Android and are estimates on iOS.
+Of Expo UI, the universal components work: `Text`, `Button`, `Switch`, `Checkbox`, `Slider`, `Picker`, `TextInput`, `List`, `ScrollView`, `BottomSheet` and others. They behave like the native ones, but only look similar. The sizes of the common ones were compared with a Pixel 9 emulator and an iPhone 17 simulator.
+
+`Alert.alert()` and the date picker open as on a phone, and a test taps their buttons like any other. Alerts with a text field, the Material design of the date picker and the text input of the Android clock are missing.
 
 Audio and video play without sound or picture. A permission request is refused, unless an e2e test [grants it or answers the dialog](adapters/e2e/README.md#permissions).
 

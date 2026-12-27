@@ -1235,7 +1235,7 @@ index ade18f3..e4795e2 100644
  SkBitmap renderSurface(
      const StubViewTree& tree,
      const AssetPathMap& assetPaths) {
-@@ -437,9 +464,16 @@ SkBitmap renderSurface(
+@@ -437,9 +464,19 @@ SkBitmap renderSurface(
    surface.eraseColor(SK_ColorTRANSPARENT);
    SkCanvas canvas(surface);
    canvas.scale(scale, scale);
@@ -1249,6 +1249,9 @@ index ade18f3..e4795e2 100644
 +    canvas.setMatrix(matrix);
 +    paintView(canvas, *view, assetPaths, Pass::Raised);
 +  }
++  // petasos: the windows of the operating system, above the whole app. No view has the tag 0.
++  canvas.setMatrix(SkMatrix::Scale(scale, scale));
++  paintDrawing(canvas, 0, SkRRect::MakeRect(SkRect::MakeIWH(surface.width(), surface.height())), assetPaths, false);
    return surface;
  }
  } // namespace

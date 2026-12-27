@@ -47,6 +47,7 @@
     const drawing = (globalThis.__petasosDrawing = ios ? {layerShadows: true} : {});
     for (const [tag, f] of byTag ?? []) { const operations = draws[f.type]?.(f); if (operations?.length) drawing[tag] = operations; }
     globalThis.__petasosHidden = [...byTag?.values() ?? []].flatMap(f => [...covers[f.type]?.(f) ?? []]);
+    if (windows.length) drawing[0] = windows.flatMap(w => w.render().draw);
     host.takeScreenshot(surface).saveToFile(path);
   }
   function flush() {
@@ -198,6 +199,17 @@
   // What users see and press although React has no view for it: id -> {config, screen, node, press}. Header titles, back
   // buttons and tabs. `node` belongs to the view `config` and is on screen where `screen` is.
   const headerItems = petasos.headerItems = new Map();
+  // Dialogs and popovers of the operating system, the last one on top. {render, outside, back, scroll, modal}:
+  // render() answers {frame, items, draw} for the state it has now. An item is a node for tests, with a `key` that is unique in
+  // its window and, when a user can press it, `press(point)`, without a point when a test presses it by its node. A modal window hides the app from tests, as it does on devices.
+  const windows = [], topWindow = () => windows.at(-1);
+  let windowId = 0;
+  petasos.open = w => { w.id = windowId++; windows.push(w); };
+  petasos.close = w => { const i = windows.indexOf(w); if (i >= 0) windows.splice(i, 1); return i >= 0; };
+  const idIn = (w, item) => `window-${w.id}-${item.key}`;
+  // `swipeable` says that a swipe moves the item on a device. petasos has no such motion, so the test fails by name.
+  petasos.node = ({key, press, swipeable, states, ...node}) => ({children: [], ...node, states: {hidden: false, ...states}});
+  const contains = (r, {x, y}) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
   const autoFocused = new WeakSet(), focusTag = tag => { const f = find(tag); if (f) focus(f); };
   let committed = false;
   petasos.invalidate = () => { committed = true; };
@@ -206,6 +218,8 @@
     committed = false;
     headerItems.clear();
     find(0);
+    // `owner` is the tag of the view that a popover belongs to.
+    for (const w of [...windows]) if (w.owner != null && !byTag.has(w.owner)) petasos.close(w);
     let answered = false;
     for (const f of byTag.values()) {
       if (!checked.has(f.type)) check(f.type);
@@ -414,23 +428,29 @@
       },
     };
   }
+  function tapWindow(w, point) {
+    const {frame, items} = w.render();
+    if (contains(frame, point)) pressItem(items.findLast(item => item.press && contains(item.rect, point)), point);
+    else { w.outside?.(); pressItem(); }
+  }
+  function pressItem(item, point) {
+    if (item && !item.states?.disabled) item.press(point);
+    committed = true;
+    flush();
+    advance(FRAME);
+  }
+  // The header item that a touch at this point of the view `f` reaches.
+  function headerAt(f, point) {
+    const top = petasos.popup?.();
+    return [...headerItems.values()].findLast(item => item.press && !(top && !within(item.screen, top)) && within(f, item.screen) && contains(item.node.rect, point));
+  }
   function tapAt(point, ms = 48) {
+    if (topWindow()) return tapWindow(topWindow(), point);
     let f = hit(point);
     if (petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
-    const top = petasos.popup?.();
-    for (const item of headerItems.values()) {
-      if (top && !within(item.screen, top)) continue;
-      if (!item.press) continue;
-      const r = item.node.rect;
-      if (within(f, item.screen) && point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height) {
-        item.press();
-        committed = true;
-        flush();
-        advance(FRAME);
-        return;
-      }
-    }
+    const item = headerAt(f, point);
+    if (item) return pressItem({...item, states: item.node.states}, point);
     for (let target = f; target; target = parentView(target)) {
       const control = controls.get(target);
       if (control?.input) { if (!isDisabled(target)) focus(target); return; }
@@ -630,7 +650,10 @@
     return speed && Math.sign(speed) * friction / device.scale * (0.35 * Math.abs(speed) * 1000 * device.scale / friction) ** (decay / (decay - 1));
   }
   function swipe({from, to, ms = 300, momentum = true}) {
-    const target = hit(from);
+    const w = topWindow(), target = w ? null : hit(from);
+    if ((w ? w.render().items.findLast(item => contains(item.rect, from)) : target && headerAt(target, from))?.swipeable)
+      fail('UNSUPPORTED', 'petasos cannot turn a wheel with a swipe. Tap the row above or below the selected one');
+    if (w) { w.scroll?.(from.y - to.y); return advance(FRAME); }
     if (!target) return;
     const dx = to.x - from.x, dy = to.y - from.y, axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', delta = axis === 'x' ? dx : dy;
     let scroller = target, pan = null;
@@ -721,21 +744,23 @@
     for (const end = now + timeout; ; advance(FRAME)) {
       const item = headerItems.get(id);
       if (!item) fail('NODE_STALE', `view ${id} is gone`);
+      if (item.node.states?.disabled) fail('NOT_ACTIONABLE', `view ${id} is disabled`);
       const p = center(item.node.rect), target = hit(p);
       if (!item.press || (target && within(target, item.screen))) return p;
       if (now >= end) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
     }
   }
   // A list that still moves takes the first touch to stop itself, so wait for it as a person does.
+  const holder = id => headerItems.get(id)?.config ?? get(id);
   function settle(id, timeout = 5000) {
-    for (const end = now + timeout; now < end && touchedTags(get(id)).some(tag => moving.has(tag));) advance(FRAME);
+    for (const end = now + timeout; now < end && touchedTags(holder(id)).some(tag => moving.has(tag));) advance(FRAME);
   }
   function scrollIntoView(id) {
     settle(id);
-    for (let p = parentView(get(id)); p; p = parentView(p)) {
+    for (let p = parentView(holder(id)); p; p = parentView(p)) {
       const s = isScroll(p) && scrollInfo(p);
       if (!s) continue;
-      const r = rectOf(get(id));
+      const r = headerItems.get(id)?.node.rect ?? rectOf(get(id));
       const move = (a, size, start, length) => (a < start || a + size > start + length ? a + size / 2 - (start + length / 2) : 0);
       const x = move(r.x, r.width, s.frame.x, s.frame.width), y = move(r.y, r.height, s.frame.y + s.inset.top, s.frame.height - s.inset.top - s.inset.bottom);
       if (x || y) { scrollTo(p, s.x + x, s.y + y); advance(FRAME); }
@@ -764,6 +789,12 @@
     if (!dialog) dialogs.push(dialog = {name, ...Promise.withResolvers()});
     return dialog.promise;
   };
+  const covered = () => fail('NOT_ACTIONABLE', 'a dialog of the operating system covers the app. Tap one of its buttons');
+  function seen() {
+    const nodes = w => w.render().items.map(item => ({...petasos.node(item), id: idIn(w, item)}));
+    if (topWindow()?.modal) return nodes(topWindow());
+    return describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()], windows.flatMap(nodes));
+  }
   const commands = {
     alert({action}) {
       for (const end = now + 5000; !dialogs.length && now < end;) advance(FRAME);
@@ -796,11 +827,20 @@
       advance(ms);
       if (focused != null && !find(focused)) { focused = null; if (keyboard) showKeyboard(false); }
       return {viewport: {width: device.width, height: device.height}, keyboardVisible: ios && keyboard,
-        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
+        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: seen()}};
     },
     perform({id, kind, ms}) {
       const item = String(id).replace(/-title$/, ''); // the text in a tab on Android
-      if (kind === 'tap' && headerItems.has(item)) return tapAt(uncovered(item));
+      if (String(id).startsWith('window-')) {
+        const w = topWindow(), found = w?.render().items.find(item => idIn(w, item) === id);
+        if (!found) fail('NODE_STALE', `view ${id} is no longer on screen`);
+        if (kind === 'scrollIntoView') return;
+        if (kind !== 'tap') fail('UNSUPPORTED', `${kind} in a dialog of the operating system`);
+        if (found.states?.disabled) fail('NOT_ACTIONABLE', `view ${id} is disabled`);
+        return pressItem(found.press && found);
+      }
+      if (topWindow()?.modal) covered();
+      if (kind === 'tap' && headerItems.has(item)) { if (headerItems.get(item).config) scrollIntoView(item); return tapAt(uncovered(item)); }
       const f = get(id);
       if (kind === 'scrollIntoView') return scrollIntoView(id);
       if (kind === 'blur') return blur(f);
@@ -813,6 +853,7 @@
       tapAt(point, kind === 'longPress' ? ms ?? 600 : undefined);
     },
     fill({id, text}) {
+      if (topWindow()) covered();
       if (!isInput(get(id))) fail('NOT_ACTIONABLE', `view ${id} is not a text input`);
       if (focused !== Number(id)) { scrollIntoView(id); tapAt(actionable(id)); }
       change(get(id), text);
@@ -821,11 +862,20 @@
     tapAt,
     // Device tools wait for the app to come to rest after a gesture. `settle` does so in virtual time, for at most 5 seconds.
     swipe({settle, ...gesture}) { swipe(gesture); for (const end = now + 5000; settle && moving.size && now < end;) advance(FRAME); },
-    type({text, replace}) { if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
-    press({key}) { press(key); advance(FRAME); },
+    type({text, replace}) { if (topWindow()?.modal) covered(); if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
+    press({key}) { if (topWindow()?.modal) covered(); press(key); advance(FRAME); },
     dismissKeyboard() { blur(); advance(FRAME); },
     openLink({url}) { petasos.linkingUrl = url; emit('url', {url}); flush(); advance(FRAME); },
     back() {
+      const w = topWindow();
+      if (w) {
+        if (!w.back) fail('NOT_ACTIONABLE', 'this dialog has no way back. Tap one of its buttons');
+        w.back();
+        committed = true;
+        flush();
+        advance(FRAME);
+        return;
+      }
       if (petasos.dismissPopup?.()) { committed = true; flush(); advance(FRAME); return; }
       if (ios) {
         if (!petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');

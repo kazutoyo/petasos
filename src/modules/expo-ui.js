@@ -28,30 +28,11 @@ function installExpoUI() {
     return {validAttributes, directEventTypes};
   };
 
-  // A private surface lets Yoga measure a real paragraph, without adding anything to the app tree.
-  // Reuse the driver's NativeFantomCxx instance. A second instance starts allocating surface IDs at 1 again.
-  let surface, tag = 0;
-  const sizes = new Map();
-  function measure(text, size, weight) {
-    const key = [size, weight, text].join('/');
-    if (sizes.has(key)) return sizes.get(key);
-    // Keep intrinsic widths above the viewport observable when searching for line breaks.
-    surface ??= host.startSurface(1000000, device.height, device.scale, 1, 0, 0);
-    const node = fabric.createNode(tag -= 2, 'RCTText', surface, {position: 'absolute', fontSize: size, fontWeight: String(weight)}, {});
-    fabric.appendChild(node, fabric.createNode(tag -= 2, 'RCTRawText', surface, {text}, {}));
-    const set = fabric.createChildSet(surface);
-    fabric.appendChildToSet(set, node);
-    fabric.completeRoot(surface, set);
-    const [, , width, height] = fabric.getBoundingClientRect(node, true);
-    host.takeMountingManagerLogs(surface);
-    const result = {width, height};
-    sizes.set(key, result);
-    return result;
-  }
-
+  // Compose gives a line the height of the font, without the padding that React Native's text has.
+  const measure = ios ? p.measure : (text, size, weight) => ({width: p.measure(text, size, weight).width, height: Math.round(size * 1.171875 * device.scale) / device.scale});
   function textColor(value, field = 'TextView.color') {
     if (value === 'transparent') return 0;
-    if (ios && value === 'secondaryLabel') return 0x993c3c43; // not measured on a device
+    if (ios && value === 'secondaryLabel') return ink; // the supporting text of a list item is as dark as its title on iOS 27.2
     if (typeof value === 'number') return value >>> 0;
     const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value)?.[1];
     if (!hex) fail(field + '.' + value);
@@ -59,55 +40,11 @@ function installExpoUI() {
     return parseInt((rgba.slice(6) || 'ff') + rgba.slice(0, 6), 16);
   }
 
-  // Drawing.inc centers one line per op. Break at whitespace, then at code points.
-  // ponytail: no language-specific line breaking or grapheme segmentation.
-  function paragraph(control, text, size, weight, color, align, maxW, limit) {
-    const metrics = line => measure(line, size, weight);
-    const lines = [], lineHeight = metrics('M').height;
-    let width = 0;
-    paragraphs: for (const part of text.split(/\r?\n/)) {
-      const chars = [...part];
-      let start = 0;
-      do {
-        if (lines.length === limit) {
-          if (ios) {
-            const tail = [...lines.pop()];
-            while (tail.length && metrics(tail.join('') + '…').width > maxW) tail.pop();
-            const last = tail.join('').trimEnd() + '…';
-            width = Math.max(width, Math.min(maxW, metrics(last).width));
-            lines.push(last);
-          }
-          break paragraphs;
-        }
-        const slice = n => chars.slice(start, n).join('');
-        let end = chars.length;
-        // Bound probes by the length of a line, even for a long unbroken string.
-        let hi = Math.min(end, start + 64);
-        while (hi < end && metrics(slice(hi)).width <= maxW) hi = Math.min(end, start + 2 * (hi - start));
-        if (metrics(slice(hi)).width > maxW) {
-          let lo = start + 1;
-          hi--;
-          while (lo < hi) {
-            const mid = Math.ceil((lo + hi) / 2);
-            if (metrics(slice(mid)).width <= maxW) lo = mid;
-            else hi = mid - 1;
-          }
-          end = lo;
-          if (!/\s/.test(chars[end])) {
-            let word = end;
-            while (word > start && !/\s/.test(chars[word - 1])) word--;
-            if (word > start) end = word;
-          }
-        }
-        const line = end === chars.length ? slice(end) : slice(end).trimEnd();
-        width = Math.max(width, Math.min(maxW, metrics(line).width));
-        lines.push(line);
-        start = end;
-        while (start < chars.length && /\s/.test(chars[start])) start++;
-      } while (start < chars.length);
-    }
+  // Drawing.inc centers one line per op.
+  function paragraph(control, text, size, weight, color, align, maxW, limit, lineHeight = measure('M', size, weight).height) {
+    const {lines, width} = p.lines(text, size, weight, maxW, limit);
     lines.forEach((line, i) => {
-      const w = Math.min(width, metrics(line).width);
+      const w = Math.min(width, measure(line, size, weight).width);
       if (line) control.draw.push({text: line, size, weight, color, rect: [(width - w) * align, i * lineHeight, w, lineHeight]});
     });
     return {width, height: lines.length * lineHeight};
@@ -119,7 +56,7 @@ function installExpoUI() {
     SlotView: ios ? 'name' : 'slotName',
     ...(ios ? {ScrollViewComponent: 'axes showsIndicators', FormView: '', ListView: 'onSelectionChange', ListForEachView: '', SectionView: 'title', DisclosureGroupView: 'isExpanded onIsExpandedChange'} : {AnimatedVisibilityView: 'visible enterTransition exitTransition', LazyColumnView: 'contentPadding verticalArrangement', ListItemView: 'colors'}),
     RNHostView: 'matchContentsHorizontal matchContentsVertical layoutRoot expoInternalSizeFromChildren onLayout',
-    HostView: 'style pointerEvents matchContentsVertical matchContentsHorizontal layoutDirection onLayoutContent',
+    HostView: 'style pointerEvents matchContentsVertical matchContentsHorizontal layoutDirection onLayoutContent onLayout',
     [row]: ios ? 'spacing alignment resolvesChildPercentages' : 'verticalAlignment horizontalArrangement resolvesChildPercentages',
     [column]: ios ? 'spacing alignment resolvesChildPercentages' : 'horizontalAlignment verticalArrangement resolvesChildPercentages',
     SpacerView: ios ? 'minLength' : '',
@@ -214,8 +151,7 @@ function installExpoUI() {
   }
 
   // ponytail: flat light palette, no glass, elevation, shadows or transition frames.
-  // iOS values below are not measured on a device. Cupertino switch.dart: 51 x 31, radius 14.
-  // Cupertino body 17, button minimum 44, inset 16, label gap 8 and system colors are not measured on a device.
+  // The sizes on iOS were read from an iPhone 17 simulator with iOS 27.2.
   // Material 3 1.5.0-beta01 SwitchTokens, ButtonDefaults, BaselineButtonTokens and ColorLightTokens.
   const fade = (color, alpha) => Math.round((color >>> 24) * alpha) * 0x1000000 + (color & 0xffffff);
   const surfaceColor = 0xfffef7ff;
@@ -224,8 +160,8 @@ function installExpoUI() {
     for (const shift of [0, 8, 16]) result += Math.round(((color >> shift) & 255) * alpha + ((surfaceColor >> shift) & 255) * (1 - alpha)) << shift;
     return result;
   }
-  const track = ios ? 51 : 52, tall = ios ? 31 : 32, touch = ios ? tall : 48;
-  const accent = ios ? 0xff007aff : 0xff6750a4, ink = ios ? 0xff000000 : 0xff1d1b20;
+  const track = ios ? 61 : 52, tall = ios ? 28 : 32, touch = ios ? tall : 48;
+  const accent = ios ? 0xff0088ff : 0xff6750a4, ink = ios ? 0xff000000 : 0xff1d1b20;
   const box = (x, y, w, h, fill) => ({path: p.box(x, y, w, h, h / 2), fill});
   function tint(part, alpha) {
     for (const op of p.controls.get(part.f).draw) {
@@ -357,9 +293,8 @@ function installExpoUI() {
       s.prop = value;
     }
     const disabled = control.props.accessibilityState.disabled;
-    // SwiftUI slider geometry and colors are not measured on a device.
     // Android Slider.kt, SliderTokens: 4 x 44 thumb, 16 track, 6 gap, 4 ticks.
-    const height = ios ? 31 : 48, inset = s.inset = ios ? 14 : 2;
+    const height = ios ? 31 : 48, inset = s.inset = ios ? 18.5 : 2;
     const length = s.length = Math.max(1, width - 2 * inset);
     const fraction = s.fraction = (clamp(s.value) - min) / (max - min);
     const x = inset + length * fraction;
@@ -376,7 +311,7 @@ function installExpoUI() {
     if (!ios) control.press = point => s.change((point.x - view.rect(f).x - inset) / length);
     const draw = control.draw;
     if (ios) {
-      draw.push(box(0, 13.5, width, 4, 0xffe9e9eb), box(0, 13.5, x, 4, accent), box(x - 14, 1.5, 28, 28, 0xffffffff));
+      draw.push(box(0, 13.5, width, 4, 0xffe9e9eb), box(0, 13.5, x, 4, accent), {path: p.box(x - 18.5, 3.5, 37, 24, 12), fill: 0xffffffff, stroke: 0x1a000000, width: 1});
       if (disabled) tint({f, parts: []}, 0.5);
     } else {
       const active = disabled ? fade(ink, 0.38) : accent, inactive = disabled ? fade(ink, 0.12) : 0xffe8def8;
@@ -491,9 +426,10 @@ function installExpoUI() {
     if (style && style.type !== 'color') fail(name + '.foregroundStyle.' + style.type);
     const color = text ? style?.color : placeholderColor;
     const label = text && props.secureTextEntry ? '•'.repeat(text.length) : text || placeholder || '';
-    const metrics = paragraph(control, label, size, weight, color == null ? ink : textColor(color), 0, maxW, props.multiline ? a.maxLines : 1);
+    const metrics = paragraph(control, label, size, weight, color == null ? ios && !text ? 0xffc4c4c6 : ink : textColor(color), 0, maxW, props.multiline ? a.maxLines : 1);
     const width = isFinite(maxW) ? maxW : metrics.width;
-    const height = Math.max(metrics.height, (a.minLines ?? 1) * measure('M', size, weight).height);
+    // UITextField is a little higher than its text.
+    const height = Math.max(metrics.height, (a.minLines ?? 1) * measure('M', size, weight).height) + (ios && !props.multiline ? 5 / 3 : 0);
     return {f, width, height, parts: []};
   }
 
@@ -684,10 +620,9 @@ function installExpoUI() {
         if (!local || local.value !== value) disclosures.set(f.stateNode.canonical, local = {value, open: value});
         open = local.open;
         if (!children.length || view.props(children[0]).name !== 'label') fail(name + '.label');
-        // Header geometry and chevron are not measured on a device.
-        const label = layout(read(children[0]), Math.max(0, maxW - 24), maxH);
+        const label = layout(read(children[0]), Math.max(0, maxW - 24), maxH, accent);
         width = isFinite(maxW) ? maxW : label.width + 24;
-        height = Math.max(44, label.height);
+        height = label.height + 8;
         parts.push({...label, y: (height - label.height) / 2});
         const header = p.controls.get(label.f);
         Object.assign(header.props, {role: 'button', accessible: true, accessibilityState: {expanded: open}});
@@ -697,7 +632,7 @@ function installExpoUI() {
           return true;
         };
         header.draw.push({image: 'sf:' + (open ? 'chevron.down' : 'chevron.right') + ':14:0', fit: 'symbol',
-          rect: [width - 16, (label.height - 14) / 2, 14, 14], tint: accent});
+          rect: [width - 11, (label.height - 14) / 2, 13, 14], tint: ink});
         parts[0].width = width;
       } else {
         for (const key of ['enterTransition', 'exitTransition']) for (const transition of a[key] ?? []) {
@@ -706,7 +641,7 @@ function installExpoUI() {
       }
       for (const child of children.slice(ios ? 1 : 0)) {
         const part = layout(read(child), maxW, maxH);
-        parts.push({...part, y: height, hidden: !open});
+        parts.push({...part, x: ios ? Math.max(0, (width - part.width) / 2) : 0, y: height, hidden: !open});
         if (open) {
           width = Math.max(width, part.width);
           height += part.height;
@@ -725,28 +660,35 @@ function installExpoUI() {
       const pad = a.contentPadding ?? {};
       for (const key in pad) if (!['start', 'top', 'end', 'bottom'].includes(key)) fail(name + '.contentPadding.' + key);
       if (a.verticalArrangement && Object.keys(a.verticalArrangement).some(k => k !== 'spacedBy')) fail(name + '.verticalArrangement');
-      // Form row insets, minimum, section spacing and palette are not measured on a device.
-      const left = pad.start ?? (ios && scroll ? 16 : 0), top = pad.top ?? (ios && scroll ? 16 : 0);
+      // The space between two sections, and above a form that begins without a title, was not measured.
+      const form = ios && name === 'FormView', titled = form && children[0] && view.props(children[0]).title;
+      const left = pad.start ?? (ios && scroll ? 16 : 0), top = pad.top ?? (ios && scroll && !titled ? 16 : 0);
       const gap = a.verticalArrangement?.spacedBy ?? 0;
       width = maxW;
       height = top;
       if (a.title) {
-        const title = measure(a.title, 17, 400);
         props.accessibilityLabel = a.title;
-        control.draw.push({text: a.title, size: 17, color: ink, rect: [16, 0, title.width, title.height]});
-        height += title.height + 8;
+        control.draw.push(p.label(a.title, 17, 0xff8a8a8e, [20, 0, 0, 40], {weight: 600, left: true}));
+        height += 40;
       }
+      const rows = [];
       for (const child of children) {
         const formRow = ios && !['SectionView', 'SlotView', dataList, 'ListForEachView', cell].includes(kind(child));
         if (kind(child) === dataList && !scroll) fail(name + '.' + dataList);
-        const inset = formRow ? 16 : 0;
+        const inset = formRow ? 20 : 0;
         const part = layout(read(child), Math.max(0, width - left - (pad.end ?? left) - 2 * inset), Infinity);
-        const h = formRow ? Math.max(44, part.height) : part.height;
+        const h = formRow ? Math.max(52, part.height + (kind(child) === toggle ? 24 : 30)) : part.height;
         if (parts.length) height += gap;
-        if (formRow) control.draw.push({path: p.box(left, height, width - left * 2, h), fill: 0xffffffff});
+        if (formRow) rows.push([height, h]);
         parts.push({...part, x: left + inset, y: height + (h - part.height) / 2});
         height += h;
       }
+      // The rows of a section are on one card, with a line between them.
+      if (rows.length) {
+        const [[from]] = rows, [last, h] = rows.at(-1), w = width - left * 2;
+        control.draw.unshift({path: p.box(left, from, w, last + h - from, 26), fill: 0xffffffff}, ...rows.slice(1).map(([y]) => ({path: `M${left + 20} ${y}H${left + w - 20}`, stroke: 0xffe6e6e6, width: 1})));
+      }
+      if (form) control.draw.unshift({path: p.box(0, 0, width, isFinite(maxH) ? maxH : height), fill: 0xfff2f2f7});
       height += pad.bottom ?? top;
       if (scroll) {
         props.role = 'list';
@@ -797,7 +739,7 @@ function installExpoUI() {
       if (!ios && !uri) fail('IconView.source');
       const vector = !ios && (/\.xml$/i.test(uri) || a.source.type === 'xml') ? drawable(uri) : null;
       if (mods.rotation != null && !vector) fail('IconView.graphicsLayer.rotationZ');
-      // Image/index.tsx supplies 24pt. Square symbol bounds are not measured on a device.
+      // Image/index.tsx supplies 24pt. Square symbol bounds were not measured.
       // Material Icon.kt uses painter intrinsic size, falling back to SmallIconButtonTokens.IconSize.
       const size = mods.font?.size ?? a.size;
       width = height = size ?? 24;
@@ -836,7 +778,8 @@ function installExpoUI() {
       const checked = state.checked = a.isOn ?? a.value ?? false;
       props.role = 'switch';
       if (a.nativeClickable !== false) control.press = () => view.emit(f, ios ? 'isOnChange' : 'checkedChange', ios ? {isOn: !checked} : {value: !checked});
-      width = track;
+      // Without a label SwiftUI still keeps the gap in front of the switch.
+      width = ios ? track + 8 : track;
       height = touch;
       if (a.label != null) {
         props.accessibilityLabel = a.label;
@@ -847,14 +790,14 @@ function installExpoUI() {
         for (const op of control.draw) op.rect[1] += (height - label.height) / 2;
       }
       const x = width - track;
-      const y = (height - tall) / 2, d = ios ? 28 : checked ? 24 : 16, inset = (tall - d) / 2;
+      const y = (height - tall) / 2, d = ios ? 24 : checked ? 24 : 16, long = ios ? 37 : d, inset = (tall - d) / 2;
       const disabled = state.disabled;
       const outline = disabled ? overSurface(ink, 0.12) : 0xff79747e;
-      const rail = ios ? checked ? 0xff34c759 : 0xffe9e9eb : checked && !disabled ? accent : outline;
+      const rail = ios ? checked ? 0xff34c759 : 0xffc6c6c8 : checked && !disabled ? accent : outline;
       const thumb = ios ? 0xffffffff : checked ? disabled ? surfaceColor : 0xffffffff : disabled ? overSurface(ink, 0.38) : outline;
       control.draw.push(box(x, y, track, tall, rail));
       if (!ios && !checked) control.draw.push(box(x + 2, y + 2, track - 4, tall - 4, disabled ? overSurface(0xffe6e0e9, 0.12) : 0xffe6e0e9));
-      control.draw.push(box(x + (checked ? track - d - inset : inset), y + inset, d, d, thumb));
+      control.draw.push(box(x + (checked ? track - long - inset : inset), y + inset, long, d, thumb));
       if (ios && disabled) mods.opacity = 0.5;
     } else if (ios && name === 'Button' && mods.variant === 'plain' && children.length === 1 && kind(children[0]) === row) {
       const child = layout(read(children[0]), maxW, maxH);
@@ -875,12 +818,12 @@ function installExpoUI() {
       control.press = () => view.emit(f, ios ? 'buttonPress' : 'buttonPressed', {});
       const plain = ios ? mods.variant === 'plain' : name === 'TextButton';
       const outlined = ios ? mods.variant === 'bordered' : name === 'OutlinedButton';
-      const pad = ios ? plain ? 0 : 16 : plain ? 12 : 24;
+      const pad = ios ? plain ? 0 : 12 : plain ? 12 : 24;
       const color = ios ? plain ? ink : outlined ? accent : 0xffffffff :
         state.disabled ? fade(0xff49454f, 0.38) : plain ? accent : outlined ? 0xff49454f : 0xffffffff;
       const child = custom ? layout(read(children[0]), Math.max(0, maxW - pad * 2), maxH, color) : measure(label, 17, 400);
-      width = Math.min(maxW, Math.max(ios ? plain ? 0 : 44 : 58, child.width + pad * 2));
-      const h = ios ? plain ? child.height : Math.max(44, child.height) : Math.max(40, child.height + 16);
+      width = Math.min(maxW, Math.max(ios ? 0 : 58, child.width + pad * 2));
+      const h = ios ? child.height + (plain ? 0 : 14) : Math.max(40, child.height + 16);
       height = ios ? h : Math.max(touch, h);
       const y = (height - h) / 2;
       if (ios && state.disabled) mods.opacity = 0.5;
@@ -905,7 +848,7 @@ function installExpoUI() {
       if (typeof align !== 'number') fail('TextView.textAlign.' + alignment);
       const limit = mods.lineLimit?.limit ?? a.maxLines;
       if (limit != null && !(Number.isInteger(limit) && limit > 0)) fail('TextView.' + (ios ? 'lineLimit' : 'maxLines'));
-      ({width, height} = paragraph(control, text, size, weight, color == null ? foreground : textColor(color), align, maxW, limit));
+      ({width, height} = paragraph(control, text, size, weight, color == null ? foreground : textColor(color), align, maxW, limit, a.typography ? 24 : undefined));
       if (mods.fill && isFinite(maxW)) width = maxW;
     }
     if (mods.opacity != null) tint({f, parts}, mods.opacity);

@@ -7,7 +7,7 @@ description: Opens a React Native or Expo app in seconds with petasos, without a
 
 petasos runs a React Native app's production bundle in a command-line program with the real Hermes, Fabric and Yoga. If the app has no `petasos/` directory, set it up first with the `petasos-setup` skill (`/petasos:setup` in the Claude Code plugin), or follow [its steps](https://github.com/kazutoyo/petasos/blob/main/skills/setup/SKILL.md).
 
-**Do not use it** to judge what the operating system draws (keyboard, alerts, permission dialogs, exact look of tab bars and sheets), native code in Swift, Kotlin or Objective-C, or performance. Use a simulator or a phone for those, and say so. The known differences are in [RFC 0001](https://github.com/kazutoyo/petasos/blob/main/docs/rfcs/0001-headless-host.md).
+**Do not use it** to judge what the operating system draws (keyboard, permission dialogs, exact look of alerts, tab bars and sheets), native code in Swift, Kotlin or Objective-C, or performance. Use a simulator or a phone for those, and say so. The known differences are in [RFC 0001](https://github.com/kazutoyo/petasos/blob/main/docs/rfcs/0001-headless-host.md).
 
 ## Rules
 

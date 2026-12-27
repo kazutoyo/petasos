@@ -71,6 +71,81 @@
     return [{gradient: colors, ...(locations && {stops: locations}), line: [startPoint[0] * width, startPoint[1] * height, endPoint[0] * width, endPoint[1] * height], rect}];
   };
   const box = p.box = (x, y, w, h, r = 0) => { r = Math.min(r, w / 2, h / 2); return `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`; };
+
+  // --- Text for draw operations ---
+  // A private surface lets Yoga measure a real paragraph, without adding anything to the app tree.
+  // Reuse the driver's NativeFantomCxx instance. A second instance starts allocating surface IDs at 1 again.
+  const fabric = globalThis.nativeFabricUIManager;
+  let surface, tag = 0;
+  const sizes = new Map();
+  const measure = p.measure = (text, size, weight = 400) => {
+    const key = [size, weight, text].join('/');
+    if (sizes.has(key)) return sizes.get(key);
+    // Keep intrinsic widths above the viewport observable when searching for line breaks.
+    surface ??= p.fantom.startSurface(1000000, p.device.height, p.device.scale, 1, 0, 0);
+    const node = fabric.createNode(tag -= 2, 'RCTText', surface, {position: 'absolute', fontSize: size, fontWeight: String(weight)}, {});
+    fabric.appendChild(node, fabric.createNode(tag -= 2, 'RCTRawText', surface, {text}, {}));
+    const set = fabric.createChildSet(surface);
+    fabric.appendChildToSet(set, node);
+    fabric.completeRoot(surface, set);
+    const [, , width, height] = fabric.getBoundingClientRect(node, true);
+    p.fantom.takeMountingManagerLogs(surface);
+    const result = {width, height};
+    sizes.set(key, result);
+    return result;
+  };
+  // Breaks at whitespace, then at code points.
+  // ponytail: no language-specific line breaking or grapheme segmentation.
+  p.lines = (text, size, weight, maxW, limit) => {
+    const metrics = line => measure(line, size, weight);
+    const lines = [], lineHeight = metrics('M').height;
+    let width = 0;
+    paragraphs: for (const part of text.split(/\r?\n/)) {
+      const chars = [...part];
+      let start = 0;
+      do {
+        if (lines.length === limit) {
+          if (ios) {
+            const tail = [...lines.pop()];
+            while (tail.length && metrics(tail.join('') + '…').width > maxW) tail.pop();
+            const last = tail.join('').trimEnd() + '…';
+            width = Math.max(width, Math.min(maxW, metrics(last).width));
+            lines.push(last);
+          }
+          break paragraphs;
+        }
+        const slice = n => chars.slice(start, n).join('');
+        let end = chars.length;
+        // Bound probes by the length of a line, even for a long unbroken string.
+        let hi = Math.min(end, start + 64);
+        while (hi < end && metrics(slice(hi)).width <= maxW) hi = Math.min(end, start + 2 * (hi - start));
+        if (metrics(slice(hi)).width > maxW) {
+          let lo = start + 1;
+          hi--;
+          while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (metrics(slice(mid)).width <= maxW) lo = mid;
+            else hi = mid - 1;
+          }
+          end = lo;
+          if (!/\s/.test(chars[end])) {
+            let word = end;
+            while (word > start && !/\s/.test(chars[word - 1])) word--;
+            if (word > start) end = word;
+          }
+        }
+        const line = end === chars.length ? slice(end) : slice(end).trimEnd();
+        width = Math.max(width, Math.min(maxW, metrics(line).width));
+        lines.push(line);
+        start = end;
+        while (start < chars.length && /\s/.test(chars[start])) start++;
+      } while (start < chars.length);
+    }
+    return {lines, width, lineHeight};
+  };
+  // One line of text. Drawing.inc centers it in its box, so `left` gives it a box of its own width.
+  p.label = (text, size, color, [x, y, w, h], {weight = 400, left} = {}) => ({text, size, weight, color, rect: [x, y, left ? Math.ceil(measure(text, size, weight).width) : w, h]});
+
   // ponytail: one tint for each family of UIKit materials. They were not measured on a device.
   draws.ViewManagerAdapter_ExpoBlur = draws.ViewManagerAdapter_ExpoBlur_ExpoBlurView = f => {
     const {tint = 'default', intensity = 50} = view.props(f), {width, height} = size(f);

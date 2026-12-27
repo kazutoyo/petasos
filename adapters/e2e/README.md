@@ -108,7 +108,7 @@ test('shows what to do without the camera', async ({ screen, device }) => {
 - petasos does not draw the dialog and does not list its buttons. While it is open, a tap fails and says so.
 - The app gets the permission, not what it protects. There is no camera picture and no position, so using them fails with `Not in petasos: ...`.
 - Permissions last over `app.restart()`, as storage does. Those of the target are set again at each start.
-- `device.alert` only answers permission dialogs, not `Alert.alert()` of React Native.
+- `device.alert` only answers permission dialogs. The buttons of `Alert.alert()` are on the screen, so tap them like any other button.
 
 ## Networking
 

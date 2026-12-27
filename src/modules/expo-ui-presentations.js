@@ -72,18 +72,23 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     const properties = a.properties ?? {};
     for (const key in properties) if (!['shouldDismissOnBackPress', 'shouldDismissOnClickOutside'].includes(key)) fail(sheet + '.properties.' + key);
     const handle = ios ? mods.presentationDragIndicator?.visibility !== 'hidden' : a.showDragHandle !== false;
-    // SheetBottomTokens and SheetDefaults.DragHandleVerticalPadding. SwiftUI sheet
-    // geometry follows the driver's form sheet and is not measured on a device.
+    // SheetBottomTokens and SheetDefaults.DragHandleVerticalPadding.
     const inset = !ios && handle ? 48 : 0;
     const child = layout(item, width, height - insets.top - insets.bottom - inset);
     const available = height - insets.top - insets.bottom;
     let detent = -1;
     if (ios && !a.fitToContents) {
       const detents = mods.presentationDetents?.detents ?? ['large'];
-      detent = Math.min(...detents.map(d => d === 'medium' ? 0.5 : d === 'large' ? 1 : d.fraction ?? d.height / available));
+      detent = Math.min(...detents.map(d => d === 'medium' ? height / 2 / available : d === 'large' ? 1 : d.fraction ?? d.height / available));
       if (!(detent > 0 && detent <= 1)) fail('GroupView.presentationDetents');
     }
-    const frame = result.sheet = p.sheetFrame(width, height, detent, child.height + inset + (ios ? 0 : insets.bottom));
+    const frame = result.sheet = p.sheetFrame(width, height, detent, ios ? child.height * (width - 16) / width : child.height + inset + insets.bottom);
+    // iOS 27.2 shows a sheet with less than about 100 points of contents as a small card, 28 points from the edges.
+    if (ios && detent < 0 && child.height < 100) {
+      frame.scale = (width - 56) / width;
+      frame.tall = child.height;
+      frame.y = height - 28 - frame.tall * (1 + frame.scale) / 2;
+    }
     if (!ios && !a.skipPartiallyExpanded && !a.initialFullyExpanded && frame.tall > height / 2) {
       frame.tall = height / 2;
       frame.y = height / 2;
@@ -93,13 +98,14 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     const fill = style?.color ?? a.containerColor;
     const radius = ios ? 38 : 28;
     control.draw.push({scrim: a.scrimColor == null ? ios ? 0x33000000 : 0x52000000 : textColor(a.scrimColor), raise: 1},
-      {path: p.box(0, 0, width, frame.tall + (ios ? 0 : radius), radius), fill: fill == null ? ios ? 0xffffffff : 0xfff7f2fa : textColor(fill)});
+      {path: p.box(0, 0, width, frame.tall + (ios ? 0 : radius), radius), fill: fill == null ? ios ? frame.full ? 0xffffffff : 0xffe6e6e6 : 0xfff7f2fa : textColor(fill)});
     if (handle) control.draw.push({path: ios ? p.box(width / 2 - 28, 5, 59, 4.5, 2.25) : p.box(width / 2 - 16, 22, 32, 4, 2),
-      fill: ios ? 0xffc4c4c7 : 0xff49454f});
+      fill: ios ? 0xffa6a6a6 : 0xff49454f});
     const props = p.controls.get(child.f).props;
     props.testID ??= a.testID;
     props.role = 'dialog';
-    result.parts.push({...child, y: inset});
+    // SwiftUI centres contents that do not fill the sheet.
+    result.parts.push({...child, y: ios && detent > 0 ? Math.max(0, (frame.tall - p.device.insets.bottom - child.height) / 2) : inset});
     popup = {tag, dismiss(back) {
       if (properties[back ? 'shouldDismissOnBackPress' : 'shouldDismissOnClickOutside'] === false) return;
       view.emit(f, ios ? 'isPresentedChange' : 'dismissRequest', ios ? {isPresented: false} : {});
@@ -166,25 +172,25 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
       control.press = () => view.emit(f, 'expandedChange', {value: true});
       dismiss = () => view.emit(menu, 'dismissRequest', {});
     }
-    // iOS menu and label bounds are not measured on a device.
-    // Android TextFieldDefaults, FilledTextFieldTokens, SegmentedMenuTokens.Item.
-    const size = ios ? 17 : 16, width = Math.min(maxW, ios ? measure(label, size, 400).width + 32 : 280);
-    const height = ios ? 44 : 56;
+    // Sizes: iOS 27.2 simulator. Android TextFieldDefaults, FilledTextFieldTokens, SegmentedMenuTokens.Item.
+    const size = ios ? 17 : 16, text = Math.ceil(measure(label, size, 400).width), width = Math.min(maxW, ios ? text + 35 : 280);
+    const height = ios ? 34.333 : 56;
     props.role = 'combobox';
     props.accessible = true;
     props.accessibilityLabel ??= label;
     props.accessibilityValue = {text: label};
     props.accessibilityState.expanded = open;
     if (!ios) draw.push({path: p.box(0, 0, width, height), fill: 0xffe6e0e9});
-    draw.push({text: label, color: ios ? 0xff007aff : 0xff1d1b20, size, rect: [ios ? 0 : 16, 0, Math.min(Math.ceil(measure(label, size, 400).width), width - 32), height]});
-    if (ios) draw.push({image: 'sf:chevron.up.chevron.down:14:0', rect: [width - 20, 0, 14, height], fit: 'symbol', tint: 0xff007aff});
+    draw.push({text: label, color: ios ? 0xff0088ff : 0xff1d1b20, size, rect: [ios ? 12 : 16, 0, Math.min(text, width - (ios ? 24 : 32)), height]});
+    if (ios) draw.push({image: 'sf:chevron.up.chevron.down:14:0', rect: [width - 23, 0, 14, height], fit: 'symbol', tint: 0xff0088ff});
     const panel = {props: open ? {} : {style: {display: 'none'}}, draw: []};
     p.controls.set(menu, panel);
-    const w = Math.min(maxW, Math.max(width, ...options.map(o => measure(o.text, size, 400).width + 48)));
-    const h = options.length * 44;
+    const rowH = ios ? 42.3 : 48, gap = ios ? 9.4 : 8, side = ios ? 0 : 4.2;
+    const w = Math.min(maxW, ios ? Math.max(250, ...options.map(o => measure(o.text, size, 400).width + 63)) : maxW);
+    const h = options.length * rowH + 2 * gap;
     if (open) {
       popup = {tag: view.tag(menu), dismiss};
-      panel.draw.push({scrim: 0, raise: 1}, {path: p.box(0, 0, w, h), fill: ios ? 0xffffffff : 0xfff3edf7});
+      panel.draw.push({scrim: 0, raise: 1}, {path: p.box(0, 0, w, h, ios ? 30 : 4), fill: ios ? 0xffffffff : 0xfff3edf7});
     } else if (popup?.tag === view.tag(menu)) popup = null;
     const rows = options.map((o, i) => {
       const select = () => {
@@ -195,12 +201,12 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
         return true;
       };
       const props = {role: 'menuitem', accessibilityLabel: o.text, accessibilityState: {selected: o.selected, disabled: !!o.disabled}};
-      const draw = [{text: o.text, size, color: 0xff1d1b20, rect: [32, 0, measure(o.text, size, 400).width, 44]}];
-      if (o.selected) draw.push({text: '✓', size, color: 0xff1d1b20, rect: [0, 0, 32, 44]});
+      const draw = [{text: o.text, size, color: 0xff1d1b20, rect: [ios ? 43 : (o.selected ? 44.6 : 24.4) - side, 0, measure(o.text, size, 400).width, rowH]}];
+      if (o.selected) draw.push({text: '✓', size, color: 0xff1d1b20, rect: [ios ? 16 : 8, 0, 24, rowH]});
       p.controls.set(o.f, {props, draw, press: select});
-      return {f: o.f, width: w, height: 44, y: i * 44, parts: []};
+      return {f: o.f, width: w - 2 * side, height: rowH, x: side, y: gap + i * rowH, parts: []};
     });
-    parts.push({f: menu, width: w, height: h, y: height, parts: rows, hidden: !open});
+    parts.push({f: menu, width: w, height: h, y: ios ? 1 : height, parts: rows, hidden: !open});
     return {f, width, height, parts};
   }
   return {

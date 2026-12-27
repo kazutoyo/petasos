@@ -24,7 +24,7 @@
 | 確かめたいこと | petasos | シミュレータ、エミュレータ、実機 |
 |---|---|---|
 | 画面の表示、画面遷移、フォーム、リスト、タップやスワイプ | できる（数秒） | できる（時間がかかる） |
-| OS が表示するもの（キーボード、アラート、権限のダイアログ、タブバーやシートの正確な見た目） | できない | できる |
+| OS が表示するもの（キーボード、権限のダイアログ、アラートやタブバー、シートの正確な見た目） | できない | できる |
 | Swift、Kotlin、Objective-C、Java のコード、課金、カメラ、性能 | できない | できる |
 
 ## セットアップ
@@ -192,14 +192,16 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 <summary><b>モックのあるモジュール</b></summary>
 
 - **Expo:** Apple Authentication、Application、Asset、Audio、Background Fetch、Background Task、Battery、Blur、Brightness、Calendar、Cellular、Clipboard、Constants、Contacts、Crypto、Device、Document Picker、Fetch、File System、Font、Haptics、Image、Image Picker、Intent Launcher、Keep Awake、Linear Gradient、Linking、Localization、Location、Media Library、Navigation Bar、Network、Notifications、Print、Router（ネイティブのスタックとタブを含む）、Screen Capture、Screen Orientation、Secure Store、Sensors、Sharing、Speech、Splash Screen、Status Bar、Store Review、Symbols、System UI、Task Manager、Tracking Transparency、UI、Updates、Video、Web Browser
-- **コミュニティ:** AsyncStorage、Device Info、Edge to Edge、Keyboard Controller、NetInfo、Pager View、Safe Area Context、Screens、SVG
+- **コミュニティ:** AsyncStorage、DateTimePicker、Device Info、Edge to Edge、Keyboard Controller、NetInfo、Pager View、Safe Area Context、Screens、SVG
 - **React Native Firebase:** App、Analytics、Auth、Crashlytics、Messaging、Remote Config
 
-Camera、DateTimePicker、Lottie、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
+Camera、Lottie、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
 
 モックには、ハードウェアも利用者のデータもありません。カメラ、位置情報、連絡先、写真をアプリが使おうとすると、権限があっても、petasos にない機能として報告します。ネットワークは、常に Wi-Fi に接続した状態です。
 
-Expo UI は、`Text`、`Button`、`Switch`、`Checkbox`、`Slider`、`Picker`、`TextInput`、`List`、`ScrollView`、`BottomSheet` などの共通コンポーネントが動きます。動作はネイティブに合わせていますが、見た目は似せたものです。大きさは、Android では Material 3 のソースの値、iOS では推定の値です。
+Expo UI は、`Text`、`Button`、`Switch`、`Checkbox`、`Slider`、`Picker`、`TextInput`、`List`、`ScrollView`、`BottomSheet` などの共通コンポーネントが動きます。動作はネイティブに合わせていますが、見た目は似せたものです。主なコンポーネントの大きさは、Pixel 9 のエミュレータと iPhone 17 のシミュレータで比べて合わせました。
+
+`Alert.alert()` と日付のピッカーは実機と同じように開き、テストからはほかのボタンと同じようにタップできます。入力欄のあるアラート、日付のピッカーの Material デザイン、Android の時計のキーボード入力には対応していません。
 
 音声と動画は再生の動作だけを再現し、音も映像も出ません。権限の要求は拒否されます。e2e のテストでは、[許可したり、ダイアログに答えたりできます](adapters/e2e/README.md#permissions)。
 

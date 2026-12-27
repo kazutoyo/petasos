@@ -87,9 +87,9 @@ function fixture() {
     const collapsible = ios ? disclosure : node('ColumnView', {}, disclosure, visibility);
     const scrolled = toggle('scrolled'), scrollRows = [text('Scroll down'), text('More'), text('Next'), scrolled];
     const scroll = ios ? node('ScrollViewComponent', {testID: 'scroll', axes: 'vertical', showsIndicators: false,
-      modifiers: [{$type: 'frame', width: 300, height: 56}]}, node('VStackView', {alignment: 'leading',
+      modifiers: [{$type: 'frame', width: 300, height: 48}]}, node('VStackView', {alignment: 'leading',
         modifiers: [{$type: 'frame', maxWidth: Infinity, alignment: 'topLeading'}]}, ...scrollRows)) :
-      node('ColumnView', {testID: 'scroll', modifiers: [{$type: 'size', width: 300, height: 56}, {$type: 'verticalScroll'}]}, ...scrollRows);
+      node('ColumnView', {testID: 'scroll', modifiers: [{$type: 'size', width: 300, height: 48}, {$type: 'verticalScroll'}]}, ...scrollRows);
     const endItem = toggle('item17');
     const list = node(ios ? 'ListView' : 'LazyColumnView', {testID: 'list', modifiers: [ios ? {$type: 'frame', height: 110} : {$type: 'height', height: 110}]},
       toggle('item0'), text('Second'), text('Third'), text('Fourth'), text('Fifth'), endItem);
@@ -267,9 +267,9 @@ try {
       assert.equal(get('daily').states.checked, false);
       assert.ok(nodes.some(n => n.role === 'text' && n.text && n.rect.width > 0));
       if (!packed) {
-        assert.equal(Math.round(get('daily').rect.width), os === 'ios' ? 51 : 52);
-        assert.equal(Math.round(get('daily').rect.height), os === 'ios' ? 31 : 48);
-        assert.equal(Math.round(get('reset').rect.height), os === 'ios' ? 44 : 48);
+        assert.equal(Math.round(get('daily').rect.width), os === 'ios' ? 69 : 52);
+        assert.equal(Math.round(get('daily').rect.height), os === 'ios' ? 28 : 48);
+        assert.equal(Math.round(get('reset').rect.height), os === 'ios' ? 34 : 48);
         const image = nodes.find(n => n.role === 'image');
         assert.equal(Math.round(image.rect.width), 28);
         assert.equal(Math.round(image.rect.height), 28);
@@ -279,8 +279,8 @@ try {
         assert.equal(get('reminders').role, os === 'ios' ? 'switch' : 'checkbox');
         assert.equal(get('reminders').name, 'Allow reminders');
         assert.equal(get('reminders').states.checked, false);
-        assert.equal(Math.round(get('refused').rect.width), os === 'ios' ? 51 : 48);
-        assert.equal(Math.round(get('reminders').rect.height), os === 'ios' ? 31 : 48);
+        assert.equal(Math.round(get('refused').rect.width), os === 'ios' ? 69 : 48);
+        assert.equal(Math.round(get('reminders').rect.height), os === 'ios' ? 28 : 48);
         await tap('reminders');
         assert.equal(get('reminders').states.checked, true);
         await tap('refused');
@@ -290,7 +290,7 @@ try {
         assert.equal(Math.round(frame.width), 160);
         assert.equal(Math.round(frame.height), 80);
         assert.equal(Math.round(child.x - frame.x), 6);
-        assert.equal(Math.round(child.y - frame.y), os === 'ios' ? 30 : 6);
+        assert.equal(Math.round(child.y - frame.y), os === 'ios' ? 40 : 6);
         assert.equal(get('disabled').states.disabled, true);
         for (const id of ['outlined', 'plain']) {
           assert.equal(get(id).role, 'button');
@@ -298,7 +298,7 @@ try {
           await tap(id);
           assert.equal(get('below').name, id === 'plain' ? 'Plain' : 'Outlined');
         }
-        assert.equal(Math.round(get('outlined').rect.width - get('plain').rect.width), os === 'ios' ? 32 : 24);
+        assert.equal(Math.round(get('outlined').rect.width - get('plain').rect.width), os === 'ios' ? 24 : 24);
         assert.equal(get('wrapped').role, 'text');
         assert.equal(get('wrapped').text, 'Several words to wrap '.repeat(12));
         assert.ok(get('wrapped').rect.width <= r.width);
@@ -312,7 +312,7 @@ try {
       }
       const picker = () => nodes.find(n => n.role === 'combobox');
       if (!packed || picker()) {
-        assert.equal(Math.round(picker().rect.height), os === 'ios' ? 44 : 56);
+        assert.equal(Math.round(picker().rect.height), os === 'ios' ? 34 : 56);
         if (packed) assert.equal(picker().value, 'Daily');
         await call('perform', {kind: 'tap', id: picker().id});
         await observe();
@@ -374,7 +374,7 @@ try {
       }
       if (!packed || get('scroll')) {
         const {x, y, height} = get('scroll').rect;
-        assert.equal(Math.round(height), 56);
+        assert.equal(Math.round(height), 48);
         assert.equal(get('scroll').role, 'generic');
         assert.ok(nodes.some(n => n.text === 'Scroll down'));
         assert.ok(!get('scrolled'));
