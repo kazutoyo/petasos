@@ -19,6 +19,7 @@
   p.flushGestures = () => native.drain(apply);
   p.modules.RNGestureHandlerModule = {
     installUIRuntimeBindings: native.installUIRuntimeBindings,
+    getModuleId: () => 0,
     flushOperations: native.flushOperations,
     updateGestureHandlerConfig: native.updateGestureHandlerConfig,
     createGestureHandler(name, tag, config) {

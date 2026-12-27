@@ -1,0 +1,14 @@
+{
+  "name": "petasos-sdk59",
+  "description": "The packages with C++ in the host for Expo SDK 59. Those of Expo are the versions that it recommends.",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "react-native-gesture-handler": "3.5.2",
+    "react-native-mmkv": "4.3.2",
+    "react-native-nitro-modules": "0.37.2",
+    "react-native-reanimated": "4.8.1",
+    "react-native-unistyles": "3.9.1",
+    "react-native-worklets": "0.14.1"
+  }
+}

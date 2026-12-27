@@ -1,6 +1,6 @@
 {
-  "name": "petasos-prebuilt",
-  "description": "The packages with C++ that the downloadable host contains. Those of Expo are the versions of SDK 58.",
+  "name": "petasos-sdk58",
+  "description": "The packages with C++ in the host for Expo SDK 58. Those of Expo are the versions that it recommends.",
   "private": true,
   "license": "MIT",
   "dependencies": {

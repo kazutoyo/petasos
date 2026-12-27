@@ -1,11 +1,11 @@
 #!/bin/bash
 # Packs the built host for download: what src/ and engine/ need at run time, in the same places as in .rn/.
-# Build it first: scripts/setup.sh --build && npm ci --prefix prebuilt --legacy-peer-deps --ignore-scripts && scripts/build-native.sh prebuilt
-# usage: scripts/package.sh <output directory>
+# Build it first: scripts/setup.sh --build && scripts/build-native.sh prebuilt/<set>, after npm ci in that directory. CI uses
+# scripts/package-all.sh. usage: scripts/package.sh <output directory> <set, such as sdk58>
 set -euo pipefail
-cd "$(dirname "$0")/.."; root=$PWD; mkdir -p "$1"; out=$(cd "$1" && pwd); name=$(scripts/host-name.sh)
+cd "$(dirname "$0")/.."; root=$PWD; mkdir -p "$1"; out=$(cd "$1" && pwd); set=$2; name=$(scripts/host-name.sh "$set")
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-cd .rn; build=private/react-native-fantom/build; to=$tmp/$build/tester-opt
+cd "${PETASOS_RN:-.rn}"; build=private/react-native-fantom/build; to=$tmp/$build/tester-opt
 mkdir -p "$to" "$tmp/$build/hermesc" "$tmp/licenses" "$tmp/node_modules/dejavu-fonts-ttf" "$tmp/node_modules/@expo-google-fonts/noto-color-emoji"
 cp $build/tester-opt/fantom_tester "$to/"; cp $build/hermesc/hermesc "$tmp/$build/hermesc/"
 cp -R fonts "$tmp/"; cp -R node_modules/dejavu-fonts-ttf/ttf "$tmp/node_modules/dejavu-fonts-ttf/"
@@ -53,7 +53,7 @@ node -e '
     const file = fs.readdirSync(dir).find(f => /^licen[cs]e/i.test(f));
     if (file) fs.copyFileSync(`${dir}/${file}`, `${licenses}/${id}.txt`);
   }
-  fs.writeFileSync(out, JSON.stringify({name, packages}, null, 2) + "\n");' "$name" "$root/prebuilt" "$tmp/licenses" "$tmp/prebuilt.json"
+  fs.writeFileSync(out, JSON.stringify({name, packages}, null, 2) + "\n");' "$name" "$root/prebuilt/$set" "$tmp/licenses" "$tmp/prebuilt.json"
 [ "$(ls "$tmp/licenses" | wc -l)" -ge 25 ] || { echo "package.sh: licenses are missing" >&2; exit 1; }
 tar -C "$tmp" -czf "$out/$name.tar.gz" .
 ls -lh "$out/$name.tar.gz"

@@ -30,9 +30,14 @@ jobs:
           node-version: 24
       - id: host
         run: |
-          name=$(scripts/host-name.sh); echo "name=$name" >> "$GITHUB_OUTPUT"
-          code=$(curl -sSLI --retry 3 -o /dev/null -w '%{http_code}' "https://github.com/$GITHUB_REPOSITORY/releases/download/$(echo "$name" | cut -d- -f1,2)/$name.tar.gz")
-          case $code in 200) echo "ready=true" >> "$GITHUB_OUTPUT";; 404) ;; *) echo "GitHub answered $code"; exit 1;; esac
+          # One host for each set of packages in prebuilt/. All are built when one is missing.
+          ready=true; mkdir out
+          for set in $(ls prebuilt); do
+            name=$(scripts/host-name.sh "$set")
+            code=$(curl -sSL --retry 3 -o "out/$name.tar.gz" -w '%{http_code}' "https://github.com/$GITHUB_REPOSITORY/releases/download/$(scripts/host-name.sh)/$name.tar.gz")
+            case $code in 200) ;; 404) ready=;; *) echo "GitHub answered $code"; exit 1;; esac
+          done
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"; [ -n "$ready" ] || rm -r out
 
       - if: ${{ !steps.host.outputs.ready && runner.os == 'macOS' }}
         name: Build on macOS
@@ -40,37 +45,28 @@ jobs:
           export JAVA_HOME=$JAVA_HOME_17_arm64
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'ndk;28.2.13676358' 'cmake;3.30.5' > /dev/null
           scripts/setup.sh --build
-          npm ci --prefix prebuilt --legacy-peer-deps --ignore-scripts
-          scripts/build-native.sh prebuilt
-          scripts/package.sh out
+          scripts/package-all.sh out
       # In the image, so that the result runs wherever Ubuntu 24.04's C library does.
       - if: ${{ !steps.host.outputs.ready && runner.os == 'Linux' }}
         name: Build on Linux
         run: |
           docker build -t petasos --build-arg SETUP=--build .
-          docker run --rm -v "$PWD/out:/out" petasos sh -c '
-            npm ci --prefix prebuilt --legacy-peer-deps --ignore-scripts && scripts/build-native.sh prebuilt && scripts/package.sh /out'
-      - if: ${{ !steps.host.outputs.ready }}
-        name: Unpack the new host
-        run: rm -rf .rn && mkdir .rn && tar -xzf "out/${{ steps.host.outputs.name }}.tar.gz" -C .rn
-      - if: ${{ steps.host.outputs.ready }}
-        name: Download the host
-        run: |
-          name=${{ steps.host.outputs.name }}
-          # host.json names the new host only after it was published.
-          if grep -q "\"$(echo "$name" | cut -d- -f1,2)\"" host.json; then scripts/setup.sh; else
-            mkdir .rn; curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$(echo "$name" | cut -d- -f1,2)/$name.tar.gz" | tar -xz -C .rn
-          fi
-
+          docker run --rm -v "$PWD/out:/out" petasos scripts/package-all.sh /out
       - run: npm ci
-      - run: scripts/check.sh
+      - name: Check each host
+        run: |
+          for set in $(ls prebuilt); do
+            echo "== $set"; rm -rf .rn; mkdir .rn; tar -xzf "out/$(scripts/host-name.sh "$set").tar.gz" -C .rn
+            scripts/check.sh || failed=1
+          done
+          [ -z "${failed:-}" ]
       # Until host.json names a new host, users have these sources with the one before.
       - name: Check the host that users get
         run: PETASOS_RN=$(node src/cli.mjs fetch) node test/package.mjs
       - if: ${{ !steps.host.outputs.ready }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.host.outputs.name }}
+          name: host-${{ matrix.os }}
           path: out/*.tar.gz
           if-no-files-found: error
 
@@ -102,7 +98,7 @@ jobs:
           merge-multiple: true
       - run: |
           mkdir -p out; files=$(find out -name '*.tar.gz'); [ -n "$files" ] || { echo "Nothing new."; exit; }
-          tag=$(scripts/host-name.sh | cut -d- -f1,2)
+          tag=$(scripts/host-name.sh)
           # Without --target: GitHub refuses a commit whose workflows differ from those on main, after a push during the build.
           gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "Host ${tag#host-}" \
             --notes "Built from $GITHUB_SHA."$'\n\n''The compiled host for macOS and Linux. `scripts/setup.sh` downloads the one that belongs to your checkout. The licenses of what it contains are in `licenses/` in each archive.'

@@ -5,6 +5,13 @@
 #include "RNGHRuntimeDecorator.h"
 
 namespace facebook::react {
+// Gesture Handler 3.4 and later ask the module for its id instead.
+template <typename Decorator>
+void installRNBindings(jsi::Runtime& rt, auto setter) {
+  if constexpr (requires { Decorator::installRNRuntimeBindings(rt, 0, setter); }) Decorator::installRNRuntimeBindings(rt, 0, setter);
+  else Decorator::installRNRuntimeBindings(rt, setter);
+}
+
 void registerPetasosComponents(ComponentDescriptorProviderRegistry& registry) {
   registry.add(concreteComponentDescriptorProvider<RNGestureHandlerDetectorComponentDescriptor>());
   registry.add(concreteComponentDescriptorProvider<RNGestureHandlerRootViewComponentDescriptor>());
@@ -53,7 +60,7 @@ struct Gestures final : TurboModule, TurboModuleWithJSIBindings {
   }
 
   void installJSIBindingsWithRuntime(jsi::Runtime& rt) override {
-    gesturehandler::RNGHRuntimeDecorator::installRNRuntimeBindings(rt, 0, setter());
+    installRNBindings<gesturehandler::RNGHRuntimeDecorator>(rt, setter());
   }
 };
 

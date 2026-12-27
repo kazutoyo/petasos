@@ -35,13 +35,21 @@ struct Platform final : HybridNativePlatformSpec {
   void setImmersiveMode(bool) override { throw std::runtime_error("Unistyles.setImmersiveMode"); }
 };
 
+// Unistyles 3.9 and later release the state of a runtime themselves, when the runtime is destroyed.
+template <typename Registry>
 struct Ownership {
-  uint64_t generation = core::UnistylesRegistry::get().takeOwnership();
-  ~Ownership() { core::UnistylesRegistry::get().releaseOwnership(generation); }
+  uint64_t generation;
+  explicit Ownership(jsi::Runtime& rt) {
+    if constexpr (requires { Registry::get().takeOwnership(rt); }) generation = Registry::get().takeOwnership(rt);
+    else generation = Registry::get().takeOwnership();
+  }
+  ~Ownership() {
+    if constexpr (requires { Registry::get().releaseOwnership(generation); }) Registry::get().releaseOwnership(generation);
+  }
 };
 
 void install(jsi::Runtime& rt, const std::shared_ptr<facebook::react::CallInvoker>& invoker) {
-  auto owner = std::make_shared<Ownership>();
+  auto owner = std::make_shared<Ownership<core::UnistylesRegistry>>(rt);
   rt.setRuntimeData({0x4e65c9b3, 0x9aef, 0x41ce, 0xbe0a, 0x78c4395a46de}, owner);
   auto runtime = std::make_shared<HybridUnistylesRuntime>(std::make_shared<Platform>(),
       [invoker](std::function<void(jsi::Runtime&)>&& fn) { invoker->invokeAsync(std::move(fn)); },

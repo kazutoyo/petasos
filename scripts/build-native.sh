@@ -30,7 +30,7 @@ gesture=$(package react-native-gesture-handler)
 reanimated=$(package react-native-reanimated)
 codegen() {
   local out="$build/$1-codegen"
-  mkdir -p "$out"
+  rm -rf "$out"; mkdir -p "$out" # it may be from another version
   node "$rn/packages/react-native-codegen/lib/cli/combine/combine-js-to-schema-cli.js" \
     --platform android "$out/schema.json" "$2/src/specs"
   node "$rn/packages/react-native/scripts/generate-specs-cli.js" -p android -s "$out/schema.json" \
