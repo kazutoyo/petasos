@@ -7,6 +7,7 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
   const presented = p.presented, outside = p.outside;
   const current = p.popup = () => popup && view.find(popup.tag);
   p.presented = () => current() ?? presented?.();
+  p.menuOpen = () => !!(current() && popup.menu);
   p.outside = (f, point) => {
     const top = current();
     if (!top) return outside?.(f, point);
@@ -82,6 +83,10 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
       detent = Math.min(...detents.map(d => d === 'medium' ? height / 2 / available : d === 'large' ? 1 : d.fraction ?? d.height / available));
       if (!(detent > 0 && detent <= 1)) fail('GroupView.presentationDetents');
     }
+    popup = {tag, dismiss(back) {
+      if (properties[back ? 'shouldDismissOnBackPress' : 'shouldDismissOnClickOutside'] === false) return;
+      view.emit(f, ios ? 'isPresentedChange' : 'dismissRequest', ios ? {isPresented: false} : {});
+    }};
     const frame = result.sheet = p.sheetFrame(width, height, detent, ios ? child.height * (width - 16) / width : child.height + inset + insets.bottom);
     // iOS 27.2 shows a sheet with less than about 100 points of contents as a small card, 28 points from the edges.
     if (ios && detent < 0 && child.height < 100) {
@@ -106,10 +111,6 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     props.role = 'dialog';
     // SwiftUI centres contents that do not fill the sheet.
     result.parts.push({...child, y: ios && detent > 0 ? Math.max(0, (frame.tall - p.device.insets.bottom - child.height) / 2) : inset});
-    popup = {tag, dismiss(back) {
-      if (properties[back ? 'shouldDismissOnBackPress' : 'shouldDismissOnClickOutside'] === false) return;
-      view.emit(f, ios ? 'isPresentedChange' : 'dismissRequest', ios ? {isPresented: false} : {});
-    }};
     return result;
   }
 
@@ -189,7 +190,7 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     const w = Math.min(maxW, ios ? Math.max(250, ...options.map(o => measure(o.text, size, 400).width + 63)) : maxW);
     const h = options.length * rowH + 2 * gap;
     if (open) {
-      popup = {tag: view.tag(menu), dismiss};
+      popup = {tag: view.tag(menu), dismiss, menu: true};
       panel.draw.push({scrim: 0, raise: 1}, {path: p.box(0, 0, w, h, ios ? 30 : 4), fill: ios ? 0xffffffff : 0xfff3edf7});
     } else if (popup?.tag === view.tag(menu)) popup = null;
     const rows = options.map((o, i) => {
@@ -206,7 +207,11 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
       p.controls.set(o.f, {props, draw, press: select});
       return {f: o.f, width: w - 2 * side, height: rowH, x: side, y: gap + i * rowH, parts: []};
     });
-    parts.push({f: menu, width: w, height: h, y: ios ? 1 : height, parts: rows, hidden: !open});
+    // A menu that would leave the right of the screen ends where the picker ends (iOS 27.2 simulator).
+    // ponytail: the 8 pt that keep a wide menu on the left of the screen are not measured.
+    const left = ios && open ? view.rect(f).x : 0;
+    const x = left + w > p.device.width ? Math.max(8 - left, width - w) : 0;
+    parts.push({f: menu, width: w, height: h, x, y: ios ? 1 : height, parts: rows, hidden: !open});
     return {f, width, height, parts};
   }
   return {

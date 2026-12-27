@@ -318,6 +318,7 @@ try {
         await observe();
         const weekly = nodes.find(n => n.role === 'menuitem' && n.name === 'Weekly');
         assert.ok(weekly);
+        assert.ok(weekly.rect.x >= 0 && weekly.rect.x + weekly.rect.width <= r.width, 'the menu is on the screen');
         await call('perform', {kind: 'tap', id: weekly.id});
         await observe();
         assert.equal(packed ? get('below').text : get('below').name, packed ? 'Requests to change locked setting: 1' : 'Picked');

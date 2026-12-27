@@ -23,6 +23,7 @@ function fixture() {
     if (__petasosConfig.platform === 'ios') {
       const picker = props => views.push(node('RNDateTimePicker', {date: noon, style: {}, ...zone, ...props}));
       picker({testID: 'compact'});
+      views.push(node('RCTSinglelineTextInputView', {testID: 'input', accessible: true, style: {height: 30}}));
       picker({testID: 'inline', displayIOS: 'inline', minimumDate: noon - 7 * 864e5});
       picker({testID: 'wheels', mode: 'time', displayIOS: 'spinner', minuteInterval: 15});
     }
@@ -104,6 +105,18 @@ try {
   await app.tap('OK');
   assert.deepEqual(await app.said(), [['2']]);
 
+  // The keyboard hides behind an alert and comes back after it. The field keeps the focus.
+  const keyboard = async () => (await app.call('observe', {advance: 500})).keyboardVisible;
+  await app.tap('input');
+  assert.equal(await keyboard(), true);
+  await app.run('ios', {title: 'Saved', buttons: [{0: 'OK'}]});
+  assert.equal(await keyboard(), false);
+  await app.tap('OK');
+  assert.deepEqual(await app.said(), [['0']]);
+  assert.equal(await keyboard(), true);
+  await app.call('dismissKeyboard');
+  assert.equal(await keyboard(), false);
+
   // The calendar tells the app each day that is tapped, and that it was closed.
   assert.equal((await app.find('Date Picker')).value, 'Dec 27, 2026');
   await app.tap('Date Picker');
@@ -137,6 +150,7 @@ try {
   assert.deepEqual(await app.names(), ['Delete item?', 'Sure?', 'CANCEL', 'DELETE']);
   await app.call('back');
   await app.call('tapAt', {x: 5, y: 5});
+  assert.equal((await app.find('android:id/button1')).name, 'DELETE');
   await app.tap('DELETE');
   assert.deepEqual(await app.said(), [['buttonClicked', -1]]);
   await app.run('android', {title: 'Saved', buttonPositive: 'OK', cancelable: true});

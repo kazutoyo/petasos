@@ -204,11 +204,12 @@
   // its window and, when a user can press it, `press(point)`, without a point when a test presses it by its node. A modal window hides the app from tests, as it does on devices.
   const windows = [], topWindow = () => windows.at(-1);
   let windowId = 0;
-  petasos.open = w => { w.id = windowId++; windows.push(w); };
-  petasos.close = w => { const i = windows.indexOf(w); if (i >= 0) windows.splice(i, 1); return i >= 0; };
+  petasos.open = w => { w.id = windowId++; windows.push(w); committed = true; };
+  petasos.close = w => { const i = windows.indexOf(w); if (i >= 0) windows.splice(i, 1); committed = true; return i >= 0; };
   const idIn = (w, item) => `window-${w.id}-${item.key}`;
   // `swipeable` says that a swipe moves the item on a device. petasos has no such motion, so the test fails by name.
-  petasos.node = ({key, press, swipeable, states, ...node}) => ({children: [], ...node, states: {hidden: false, ...states}});
+  // The text of a button is also its name, as for a view.
+  petasos.node = ({key, press, swipeable, states, ...node}) => ({children: [], ...node, name: node.name ?? (node.role === 'text' ? undefined : node.text), states: {hidden: false, ...states}});
   const contains = (r, {x, y}) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
   const autoFocused = new WeakSet(), focusTag = tag => { const f = find(tag); if (f) focus(f); };
   let committed = false;
@@ -231,6 +232,7 @@
         after(FRAME, focusTag.bind(null, tagOf(f)));
       }
     }
+    if (ios && keyboard !== wantsKeyboard()) after(0, () => { if (keyboard !== wantsKeyboard()) showKeyboard(!keyboard); });
     return answered;
   }
   const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
@@ -490,7 +492,7 @@
     for (const name of names) emit(name, body);
     flush();
   }
-  petasos.keyboard = () => (ios && keyboard ? KEYBOARD_HEIGHT : 0);
+  petasos.keyboard = () => (ios && keyboard && wantsKeyboard() ? KEYBOARD_HEIGHT : 0);
   function showKeyboard(show) {
     const from = show ? {screenX: 0, screenY: 0, width: 0, height: 0} : keyboardFrame(true), to = keyboardFrame(show), what = show ? 'Show' : 'Hide';
     keyboard = show;
@@ -498,6 +500,12 @@
     if (!ios) return; // Android's keyboard events are not implemented
     keyboardEvents(['keyboardWillChangeFrame', 'keyboardWill' + what], from, to, KEYBOARD_MS);
     after(KEYBOARD_MS, () => keyboardEvents(['keyboardDidChangeFrame', 'keyboardDid' + what], from, to, KEYBOARD_MS));
+  }
+  // iOS hides the keyboard while an alert, a popover or a sheet is above the field, and shows it again afterwards. The field
+  // keeps the focus. A menu leaves the keyboard. Seen on an iOS 27.2 simulator.
+  function wantsKeyboard() {
+    const f = focused != null && find(focused), above = petasos.presented?.();
+    return !!f && !windows.length && (!above || petasos.menuOpen?.() || within(f, above));
   }
   function sendBlur(f) {
     if (!f) return;
