@@ -7,13 +7,16 @@ import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
 import { answer, type Network } from '../../src/network.mjs'
 
-type Reply = { ok: true, value: unknown } | { ok: false, code: string, error: string }
+type Reply =
+  | { ok: true, value: unknown, unsupported?: string[] }
+  | { ok: false, code: string, error: string, unsupported?: string[] }
 
 // Phones keep downloaded images on disk. These stay for as long as the worker runs, also when an app starts again.
 // The host reads the files itself: passing a megabyte of images through its JavaScript takes half a second.
 let imageDir: string | undefined
-const images = new Map<string, object>()
-function saveImage(response: { body?: string | null }) {
+type NetworkResponse = { id?: number, error?: string, status?: number, body?: string | null, file?: string, [key: string]: unknown }
+const images = new Map<string, NetworkResponse>()
+function saveImage(response: NetworkResponse): NetworkResponse {
   if (!imageDir) {
     const dir = imageDir = mkdtempSync(join(tmpdir(), 'petasos-images-'))
     process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
@@ -67,7 +70,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       transfers.set(id, controller)
       const image = network === 'device' && message.image ? JSON.stringify([message.url, message.headers]) : undefined
       const known = image && images.get(image)
-      const response: Promise<{ id?: number, error?: string, status?: number }> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
+      const response: Promise<NetworkResponse> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
       response.then(async response => {
         if (controller.signal.aborted || failure) return
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
@@ -81,13 +84,21 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     } else if (message?.type === 'lc') reply = message
     else if (message?.type === 'repl-eval-complete') {
       if (!reply) fail('Petasos host returned no result')
-      else if (reply.ok) pending?.resolve(reply.value)
       else {
-        const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
-          : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
-        const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
-        if (reply.code === 'UNSUPPORTED_NATIVE') onUnsupported?.(error)
-        pending?.reject(error)
+        if (reply.unsupported?.length) {
+          const text = !reply.ok && reply.code === 'UNSUPPORTED_NATIVE'
+            ? reply.error
+            : `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${reply.unsupported.join(', ')}`
+          onUnsupported?.(new EngineError('ENGINE_FAILURE', text, { retryable: false }))
+        }
+        if (reply.ok) pending?.resolve(reply.value)
+        else {
+          const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
+            : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
+          const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
+          if (reply.code === 'UNSUPPORTED_NATIVE' && !reply.unsupported?.length) onUnsupported?.(error)
+          pending?.reject(error)
+        }
       }
       pending = reply = undefined
     } else log(line)
@@ -150,5 +161,5 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     await closed
     clearTimeout(timer)
   }
-  return { request, waitForNetwork, stop }
+  return { request, waitForNetwork, stop, failed: () => !!failure }
 }

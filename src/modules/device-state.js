@@ -4,10 +4,22 @@
   let storage;
   function db() {
     if (storage) return storage;
-    if (!globalThis.NitroModulesProxy) nativeModuleProxy.NitroModules.install();
-    const proxy = globalThis.NitroModulesProxy, factory = proxy.createHybridObject('MMKVFactory');
-    factory.initializeMMKV(proxy.createHybridObject('MMKVPlatformContext').getBaseDirectory());
-    return storage = factory.createMMKV({id: '__petasos_device'});
+    // Prefer the built-in host state module (works without Nitro or MMKV).
+    if (p.native.PetasosState) return storage = p.native.PetasosState;
+    // Compatibility with older prebuilt hosts that only expose MMKV through Nitro.
+    if (p.native.NitroModules) {
+      if (!globalThis.NitroModulesProxy) {
+        const error = nativeModuleProxy.NitroModules.install();
+        if (error) throw new Error('Failed to install NitroModules for device state: ' + error);
+      }
+      const proxy = globalThis.NitroModulesProxy;
+      if (proxy?.hasHybridObject?.('MMKVFactory') && proxy?.hasHybridObject?.('MMKVPlatformContext')) {
+        const factory = proxy.createHybridObject('MMKVFactory');
+        factory.initializeMMKV(proxy.createHybridObject('MMKVPlatformContext').getBaseDirectory());
+        return storage = factory.createMMKV({id: '__petasos_device'});
+      }
+    }
+    throw new Error('petasos host has no persistent device state backend (PetasosState or MMKV). Rebuild or update the host.');
   }
 
   // String keys and JSON values. Keep each write local to one entry.

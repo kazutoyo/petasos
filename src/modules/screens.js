@@ -6,6 +6,7 @@
 
   // Screens and the rest draw nothing themselves. The new stack, split views, form sheets, footers and search bars are missing.
   for (const name of ['Screen', 'ScreenContainer', 'ScreenNavigationContainer', 'ScreenContentWrapper', 'ScreenStackHeaderConfig', 'ScreenStackHeaderSubview', 'ModalScreen', 'ScrollToTopGuard', 'ScrollViewMarker']) p.plain.add('RNS' + name);
+  if (p.skipDescribe) p.skipDescribe.RNSScreenStackHeaderConfig = f => !!view.props(f).hidden;
   const insetsOf = f => {
     const {y, height} = view.rect(f);
     return {top: Math.max(0, device.insets.top - y), left: 0, right: 0, bottom: Math.max(0, y + height - p.safeBottom(f))};
@@ -171,9 +172,13 @@
     items.set(`grabber${view.tag(screen)}`, {config: screen, screen, press() {}, node: {id: String(-view.tag(screen)), role: 'button', name: 'Sheet Grabber', value: keyboard || detent === 1 ? 'Expanded' : 'Half screen',
       rect: {x: at.x + at.width / 2 - 48, y: at.y - 4, width: 96, height: 23}, states: {hidden: false}, children: []}});
   }
-  // ponytail: a dark app is recognised by the hex colour of the sheet, until the host knows the app's userInterfaceStyle.
+  // Prefer the configured colorScheme, falling back to the sheet's background colour for apps that force dark styling.
   const colorOf = f => view.style(view.props(f)).backgroundColor ?? view.children(f).map(colorOf).find(Boolean);
-  const isDark = f => { const hex = /^#(..)(..)(..)$/.exec(colorOf(f)); return !!hex && hex.slice(1).every(c => parseInt(c, 16) < 96); };
+  const isDark = f => {
+    if (device.colorScheme === 'dark') return true;
+    const hex = /^#(..)(..)(..)$/.exec(colorOf(f));
+    return !!hex && hex.slice(1).every(c => parseInt(c, 16) < 96);
+  };
   draws.RNSScreen = draws.RNSModalScreen = f => {
     const modal = ios && MODAL.includes(view.props(f).stackPresentation);
     if (!isSheet(f)) return modal ? [{scrim: 0, raise: 1}] : null;

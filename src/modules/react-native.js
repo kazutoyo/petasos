@@ -2,7 +2,12 @@
 // AccessibilityInfoModule and AccessibilityManager.
 (() => {
   const {modules, device, permission} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};
-  modules.Appearance = {...emitter, getColorScheme: () => 'light', setColorScheme() {}};
+  modules.Appearance = {...emitter, getColorScheme: () => device.colorScheme ?? 'light', setColorScheme(scheme) {
+    const next = scheme === 'dark' || scheme === 'light' ? scheme : 'light';
+    if (device.colorScheme === next) return;
+    device.colorScheme = next;
+    globalThis.__rctDeviceEventEmitter?.emit('appearanceChanged', {colorScheme: next});
+  }};
   modules.I18nManager = {getConstants: () => ({isRTL: false, doLeftAndRightSwapInRTL: true, localeIdentifier: 'en_US'}), allowRTL() {}, forceRTL() {}, swapLeftAndRightInRTL() {}};
   // Screenshots have no status bar, so its look is ignored.
   modules.StatusBarManager = {...emitter, getConstants: () => ({HEIGHT: device.insets.top, DEFAULT_BACKGROUND_COLOR: '#000000'}), getHeight: done => done({height: device.insets.top}),

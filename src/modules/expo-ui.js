@@ -1,6 +1,8 @@
 // @expo/ui 58.2.1. The universal components have already translated props and modifiers.
 // Defer registration and layout tables until the first Expo UI view.
-__petasos.expoUIConfig = name => { installExpoUI(); return __petasos.expoUIConfig(name); };
+const lazyExpoUIConfig = name => { installExpoUI(); return __petasos.viewConfigs.ExpoUI(name); };
+__petasos.expoUIConfig = lazyExpoUIConfig;
+(__petasos.viewConfigs ??= Object.create(null)).ExpoUI = lazyExpoUIConfig;
 __petasos.views.ViewManagerAdapter_ExpoUI_HostView = f => { installExpoUI(); return __petasos.views[f.type](f); };
 function installExpoUI() {
   const p = globalThis.__petasos, {view, device} = p, ios = globalThis.__petasosConfig.platform === 'ios';
@@ -19,7 +21,7 @@ function installExpoUI() {
   for (const name of inputs) events[name] = ios ? ['TextChange', 'FocusChange'] : ['ValueChange', 'FocusChanged', 'KeyboardAction'];
   const buttons = ios ? ['Button'] : ['Button', 'OutlinedButton', 'TextButton'];
   for (const name of buttons) events[name] = events.Button;
-  p.expoUIConfig = name => {
+  p.expoUIConfig = p.viewConfigs.ExpoUI = name => {
     const directEventTypes = {}, validAttributes = {};
     for (const event of ['GlobalEvent', events[name]].flat().filter(Boolean)) {
       directEventTypes['top' + event] = {registrationName: 'on' + event};
