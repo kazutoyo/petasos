@@ -6,6 +6,7 @@ scripts/setup.sh                  # downloads the compiled host into .rn/
 scripts/test.sh                   # runs example/flow.mjs against example/App.js
 scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
 scripts/check.sh                  # runs all checks
+test/new-expo.sh                  # opens the app that create-expo-app makes today, needs npm
 ```
 
 There is also a `Dockerfile`.

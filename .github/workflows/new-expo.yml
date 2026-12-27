@@ -1,0 +1,33 @@
+# Opens the app that create-expo-app makes today, on every change and once a day, because Expo changes without us.
+# Apart from host.yml, so that a new release of Expo does not keep a host from being published.
+name: new Expo app
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 21 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: new-expo-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  open:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: test/new-expo.sh
