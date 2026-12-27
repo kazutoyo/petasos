@@ -8,8 +8,13 @@
   for (const name of ['Screen', 'ScreenContainer', 'ScreenNavigationContainer', 'ScreenContentWrapper', 'ScreenStackHeaderConfig', 'ScreenStackHeaderSubview', 'ModalScreen', 'ScrollToTopGuard', 'ScrollViewMarker']) p.plain.add('RNS' + name);
   if (p.skipDescribe) p.skipDescribe.RNSScreenStackHeaderConfig = f => !!view.props(f).hidden;
   const insetsOf = f => {
-    const {y, height} = view.rect(f);
-    return {top: Math.max(0, device.insets.top - y), left: 0, right: 0, bottom: Math.max(0, y + height - p.safeBottom(f))};
+    const {x, y, width, height} = view.rect(f);
+    return {
+      top: Math.max(0, device.insets.top - y),
+      left: Math.max(0, (device.insets.left ?? 0) - x),
+      right: Math.max(0, x + width - (device.width - (device.insets.right ?? 0))),
+      bottom: Math.max(0, y + height - p.safeBottom(f)),
+    };
   };
   const measured = new Map(); // provider tag -> what it was told last
   views.RNCSafeAreaProvider = f => {

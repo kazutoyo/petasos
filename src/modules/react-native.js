@@ -2,8 +2,11 @@
 // AccessibilityInfoModule and AccessibilityManager.
 (() => {
   const {modules, device, permission} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};
-  modules.Appearance = {...emitter, getColorScheme: () => device.colorScheme ?? 'light', setColorScheme(scheme) {
-    const next = scheme === 'dark' || scheme === 'light' ? scheme : 'light';
+  const systemScheme = device.colorScheme ?? 'light';
+  let overrideScheme = null;
+  modules.Appearance = {...emitter, getColorScheme: () => overrideScheme ?? systemScheme, setColorScheme(scheme) {
+    overrideScheme = scheme === 'dark' || scheme === 'light' ? scheme : null;
+    const next = overrideScheme ?? systemScheme;
     if (device.colorScheme === next) return;
     device.colorScheme = next;
     globalThis.__rctDeviceEventEmitter?.emit('appearanceChanged', {colorScheme: next});

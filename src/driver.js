@@ -13,14 +13,28 @@
   // --- Package versions injected by src/pack.mjs (--app). Unknown versions never assume latest. ---
   const versions = petasos.versions = config.versions ?? {};
   const parseVersion = v => {
-    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? ''));
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(v ?? ''));
+    if (!m) return null;
+    return {core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : null};
   };
   petasos.version = pkg => versions[pkg] ?? null;
   petasos.compareVersion = (a, b) => {
     const pa = parseVersion(a), pb = parseVersion(b);
     if (!pa || !pb) return null;
-    for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    for (let i = 0; i < 3; i++) if (pa.core[i] !== pb.core[i]) return pa.core[i] < pb.core[i] ? -1 : 1;
+    if (!pa.pre && !pb.pre) return 0;
+    if (!pa.pre) return 1;
+    if (!pb.pre) return -1;
+    for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
+      if (i >= pa.pre.length) return -1;
+      if (i >= pb.pre.length) return 1;
+      const sa = pa.pre[i], sb = pb.pre[i];
+      if (sa === sb) continue;
+      const na = /^\d+$/.test(sa), nb = /^\d+$/.test(sb);
+      if (na && nb) return Number(sa) < Number(sb) ? -1 : 1;
+      if (na !== nb) return na ? -1 : 1;
+      return sa < sb ? -1 : 1;
+    }
     return 0;
   };
   petasos.versionGte = (pkg, min) => { const c = petasos.compareVersion(versions[pkg], min); return c !== null && c >= 0; };
@@ -184,29 +198,35 @@
       if (!stubs.has(key)) stubs.set(key, () => petasos.unsupported(`${name}.${key}`));
       return stubs.get(key);
     };
-    const isAbsent = (obj, key) => typeof key === 'string' && key in obj && (obj[key] === undefined || obj[key] === ABSENT) &&
-      Object.getOwnPropertyDescriptor(obj, key)?.configurable !== false;
-    return new Proxy(target, {
-      get(obj, key, receiver) {
-        if (typeof key !== 'string' || skipKeys.includes(key)) return Reflect.get(obj, key, receiver);
-        if (key in obj) {
-          const value = obj[key];
+    const isAbsent = key => typeof key === 'string' && key in target && (target[key] === undefined || target[key] === ABSENT);
+    // Use an extensible virtual target so frozen supplied mocks still permit sentinel substitution without proxy-invariant TypeError.
+    const virtual = Object.create(Object.getPrototypeOf(target));
+    return new Proxy(virtual, {
+      get(_, key, receiver) {
+        if (typeof key !== 'string' || skipKeys.includes(key)) return Reflect.get(target, key, target);
+        if (key in target) {
+          const value = Reflect.get(target, key, target);
           if (value === undefined || value === ABSENT) return undefined;
           if (value === UNIMPLEMENTED) return stub(key);
           return value;
         }
         return stub(key);
       },
-      has(obj, key) {
-        if (typeof key !== 'string') return key in obj;
-        return key in obj && !isAbsent(obj, key);
+      set(_, key, value) {
+        return Reflect.set(target, key, value, target);
       },
-      ownKeys(obj) {
-        return Reflect.ownKeys(obj).filter(key => !isAbsent(obj, key));
+      has(_, key) {
+        if (typeof key !== 'string') return key in target;
+        return key in target && !isAbsent(key);
       },
-      getOwnPropertyDescriptor(obj, key) {
-        if (isAbsent(obj, key)) return undefined;
-        return Reflect.getOwnPropertyDescriptor(obj, key);
+      ownKeys() {
+        return Reflect.ownKeys(target).filter(key => !isAbsent(key));
+      },
+      getOwnPropertyDescriptor(_, key) {
+        if (isAbsent(key)) return undefined;
+        const desc = Reflect.getOwnPropertyDescriptor(target, key);
+        if (!desc) return undefined;
+        return {...desc, configurable: true};
       },
     });
   };
@@ -947,7 +967,7 @@
       if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
       const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);
       if (!keys.includes(key)) fail('APP_CRASHED', key ? `no app is registered as "${key}"` : 'the bundle failed before it registered an app, see the log');
-      surface = host.startSurface(device.width, device.height, device.scale, 1, 0, 0);
+      surface = host.startSurface(device.width, device.height, device.scale, device.fontScale ?? 1, 0, 0);
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => registry.runApplication(key, {rootTag: surface, initialProps, fabric: true}));
       flush();
       advance(FRAME);

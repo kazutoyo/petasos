@@ -1,7 +1,6 @@
 #include <HybridObjectRegistry.hpp>
 #include <ReactCommon/CallInvoker.h>
 #include <cstdlib>
-#include <optional>
 #include <string>
 #include "HybridStyleSheet.h"
 #include "HybridShadowRegistry.h"
@@ -9,32 +8,6 @@
 namespace margelo::nitro::unistyles {
 
 namespace {
-std::optional<std::string> jsonString(const std::string& json, const char* key) {
-  auto needle = std::string("\"") + key + "\"";
-  auto pos = json.find(needle);
-  if (pos == std::string::npos) return std::nullopt;
-  pos = json.find(':', pos + needle.size());
-  if (pos == std::string::npos) return std::nullopt;
-  pos = json.find('"', pos + 1);
-  if (pos == std::string::npos) return std::nullopt;
-  auto end = json.find('"', pos + 1);
-  if (end == std::string::npos) return std::nullopt;
-  return json.substr(pos + 1, end - pos - 1);
-}
-
-std::optional<double> jsonNumber(const std::string& json, const char* key, size_t from = 0) {
-  auto needle = std::string("\"") + key + "\"";
-  auto pos = json.find(needle, from);
-  if (pos == std::string::npos) return std::nullopt;
-  pos = json.find(':', pos + needle.size());
-  if (pos == std::string::npos) return std::nullopt;
-  const char* start = json.c_str() + pos + 1;
-  char* end = nullptr;
-  double val = std::strtod(start, &end);
-  if (end == start) return std::nullopt;
-  return val;
-}
-
 struct DeviceConfig {
   bool ios = false;
   double width = 411.43;
@@ -47,12 +20,30 @@ struct DeviceConfig {
   double insetRight = 0.0;
   bool dark = false;
 
-  static DeviceConfig load() {
+  static DeviceConfig load(jsi::Runtime& rt) {
     DeviceConfig cfg;
     const char* raw = std::getenv("PETASOS_DEVICE");
     if (!raw || !*raw) return cfg;
-    std::string json(raw);
-    if (auto platform = jsonString(json, "platform"); platform && *platform == "ios") {
+    jsi::Value parsed;
+    try {
+      auto json = rt.global().getPropertyAsObject(rt, "JSON");
+      parsed = json.getPropertyAsFunction(rt, "parse").call(rt, jsi::String::createFromUtf8(rt, raw));
+    } catch (...) {
+      return cfg;
+    }
+    if (!parsed.isObject()) return cfg;
+    auto obj = parsed.asObject(rt);
+    auto readString = [&](const jsi::Object& o, const char* key, std::string& out) {
+      auto v = o.getProperty(rt, key);
+      if (v.isString()) { out = v.asString(rt).utf8(rt); return true; }
+      return false;
+    };
+    auto readNumber = [&](const jsi::Object& o, const char* key, double& out) {
+      auto v = o.getProperty(rt, key);
+      if (v.isNumber()) out = v.asNumber();
+    };
+    std::string platform;
+    if (readString(obj, "platform", platform) && platform == "ios") {
       cfg.ios = true;
       cfg.width = 402.0;
       cfg.height = 874.0;
@@ -60,27 +51,30 @@ struct DeviceConfig {
       cfg.insetTop = 62.0;
       cfg.insetBottom = 34.0;
     }
-    if (auto v = jsonNumber(json, "width")) cfg.width = *v;
-    if (auto v = jsonNumber(json, "height")) cfg.height = *v;
-    if (auto v = jsonNumber(json, "scale")) cfg.scale = *v;
-    if (auto v = jsonNumber(json, "fontScale")) cfg.fontScale = *v;
-    if (auto insetsPos = json.find("\"insets\""); insetsPos != std::string::npos) {
-      if (auto v = jsonNumber(json, "top", insetsPos)) cfg.insetTop = *v;
-      if (auto v = jsonNumber(json, "bottom", insetsPos)) cfg.insetBottom = *v;
-      if (auto v = jsonNumber(json, "left", insetsPos)) cfg.insetLeft = *v;
-      if (auto v = jsonNumber(json, "right", insetsPos)) cfg.insetRight = *v;
+    readNumber(obj, "width", cfg.width);
+    readNumber(obj, "height", cfg.height);
+    readNumber(obj, "scale", cfg.scale);
+    readNumber(obj, "fontScale", cfg.fontScale);
+    auto insetsVal = obj.getProperty(rt, "insets");
+    if (insetsVal.isObject()) {
+      auto insets = insetsVal.asObject(rt);
+      readNumber(insets, "top", cfg.insetTop);
+      readNumber(insets, "bottom", cfg.insetBottom);
+      readNumber(insets, "left", cfg.insetLeft);
+      readNumber(insets, "right", cfg.insetRight);
     }
-    if (auto scheme = jsonString(json, "colorScheme"); scheme && *scheme == "dark") cfg.dark = true;
+    std::string scheme;
+    if (readString(obj, "colorScheme", scheme) && scheme == "dark") cfg.dark = true;
     return cfg;
   }
 };
 } // namespace
 
-// Configured from PETASOS_DEVICE before the app bundle runs (defaults to Android Pixel 9 portrait).
+// Configured from PETASOS_DEVICE (parsed via Hermes JSON.parse) before the app bundle runs.
 struct Platform final : HybridNativePlatformSpec {
-  DeviceConfig cfg_ = DeviceConfig::load();
+  DeviceConfig cfg_;
 
-  Platform() : HybridObject(TAG) {}
+  explicit Platform(DeviceConfig cfg) : HybridObject(TAG), cfg_(std::move(cfg)) {}
 
   Insets getInsets() override { return Insets(cfg_.insetTop, cfg_.insetBottom, cfg_.insetLeft, cfg_.insetRight, 0); }
   ColorScheme getColorScheme() override { return cfg_.dark ? ColorScheme::DARK : ColorScheme::LIGHT; }
@@ -124,7 +118,7 @@ struct Ownership {
 void install(jsi::Runtime& rt, const std::shared_ptr<facebook::react::CallInvoker>& invoker) {
   auto owner = std::make_shared<Ownership<core::UnistylesRegistry>>(rt);
   rt.setRuntimeData({0x4e65c9b3, 0x9aef, 0x41ce, 0xbe0a, 0x78c4395a46de}, owner);
-  auto runtime = std::make_shared<HybridUnistylesRuntime>(std::make_shared<Platform>(),
+  auto runtime = std::make_shared<HybridUnistylesRuntime>(std::make_shared<Platform>(DeviceConfig::load(rt)),
       [invoker](std::function<void(jsi::Runtime&)>&& fn) { invoker->invokeAsync(std::move(fn)); },
       owner->generation);
   auto sheet = std::make_shared<HybridStyleSheet>(runtime);

@@ -7,7 +7,7 @@ import {join, resolve} from 'node:path';
 import {appVersions, requireHost} from './host.mjs';
 
 const args = process.argv.slice(2), assetsFlag = args.find(a => a.startsWith('--assets=')), appFlag = args.find(a => a.startsWith('--app='));
-const allowMismatch = args.includes('--allow-mismatch');
+const allowMismatch = args.includes('--allow-mismatch') || undefined;
 const [platform, bundle, out, ...mocks] = args.filter(a => a !== assetsFlag && a !== appFlag && a !== '--optimize' && a !== '--allow-mismatch');
 if (!['ios', 'android'].includes(platform) || !bundle || !out) { console.error('usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--optimize] [--allow-mismatch] [mocks.js ...]'); process.exit(2); }
 const appDir = appFlag ? appFlag.slice('--app='.length) : null;

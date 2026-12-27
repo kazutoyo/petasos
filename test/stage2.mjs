@@ -52,13 +52,13 @@ try {
   // --- 2. Versions, 4-state Proxy, nativeModule merge, absent built-in hiding, viewConfigs, DeviceProfile (iOS) ---
   const mocksIos = write('mocks-ios.js', `
     __petasos.nativeModule('Appearance', { customExtra() { return 'merged'; } });
-    __petasos.modules.FourState = {
+    __petasos.modules.FourState = Object.freeze({
       now: () => 'ok',
       nullable: null,
       later: undefined,
       explicitAbsent: __petasos.ABSENT,
       todo: __petasos.UNIMPLEMENTED,
-    };
+    });
     __petasos.expoModule('FourStateExpo', {
       val: 7,
       gone: __petasos.ABSENT,
@@ -77,6 +77,8 @@ try {
     const beforeScheme = appMod.getColorScheme();
     appMod.setColorScheme('dark');
     const afterScheme = appMod.getColorScheme();
+    appMod.setColorScheme('unspecified');
+    const resetScheme = appMod.getColorScheme();
     nativeLoggingHook('STAGE2 ' + JSON.stringify({
       versions: {
         rn: p.version('react-native'),
@@ -85,6 +87,8 @@ try {
         gteExact: p.versionGte('react-native', '0.89.1'),
         gteNo: p.versionGte('react-native', '0.90.0'),
         ltOk: p.versionLt('react-native', '0.90.0'),
+        preLtStable: p.compareVersion('1.2.3-rc.1', '1.2.3'),
+        preOrder: p.compareVersion('1.2.3-rc.1', '1.2.3-rc.2'),
         unknownGte: p.versionGte('not-installed', '0.1.0'),
         unknownLt: p.versionLt('not-installed', '99.0.0'),
       },
@@ -116,6 +120,7 @@ try {
       merge: {
         beforeScheme,
         afterScheme,
+        resetScheme,
         customExtra: appMod.customExtra(),
       },
       absentBuiltins: {
@@ -139,7 +144,8 @@ try {
   assert.equal(iosRun.replies[0].ok, true, iosRun.replies[0].error);
   const [iosRes] = iosRun.results;
   assert.deepEqual(iosRes.versions, {
-    rn: '0.89.1', missing: null, gteOk: true, gteExact: true, gteNo: false, ltOk: true, unknownGte: false, unknownLt: false,
+    rn: '0.89.1', missing: null, gteOk: true, gteExact: true, gteNo: false, ltOk: true,
+    preLtStable: -1, preOrder: -1, unknownGte: false, unknownLt: false,
   });
   assert.deepEqual(iosRes.rnProxy, {
     now: 'ok', nullable: null, hasNow: true, hasNullable: true,
@@ -151,7 +157,7 @@ try {
   assert.deepEqual(iosRes.expoProxy, {
     val: 7, goneIsUndef: true, hasGone: false, wipStable: true, unknownStable: true, hasUnknown: false,
   });
-  assert.deepEqual(iosRes.merge, {beforeScheme: 'light', afterScheme: 'dark', customExtra: 'merged'});
+  assert.deepEqual(iosRes.merge, {beforeScheme: 'light', afterScheme: 'dark', resetScheme: 'light', customExtra: 'merged'});
   assert.deepEqual(iosRes.absentBuiltins, {clipboardIsUndef: true, hasClipboard: false, deviceInfo: null, hasDeviceInfo: false});
   assert.deepEqual(iosRes.viewConfig, {validAttributes: {v: 'Hero'}, directEventTypes: {}});
   assert.deepEqual(iosRes.deviceIos, {

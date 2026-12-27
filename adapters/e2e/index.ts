@@ -113,13 +113,30 @@ export function petasos(options: PetasosOptions = {}) {
     context.signal.throwIfAborted()
     snapshot = undefined
     nodes.clear()
-    const deviceEnv = options.env?.PETASOS_DEVICE ?? JSON.stringify({ platform, ...device })
+    const parseDevice = (raw?: string) => (raw ? JSON.parse(raw) as Record<string, unknown> : {})
+    const inherited = parseDevice(process.env.PETASOS_DEVICE)
+    const explicit = parseDevice(options.env?.PETASOS_DEVICE)
+    const mergedInsets = inherited.insets || explicit.insets
+      ? { ...(inherited.insets as object | undefined), ...(explicit.insets as object | undefined) }
+      : undefined
+    const effectiveDevice: Record<string, unknown> = {
+      platform,
+      ...device,
+      ...inherited,
+      ...explicit,
+      ...(mergedInsets && { insets: mergedInsets }),
+    }
     host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true })), bundle!, {
-      ...process.env, PETASOS_DEVICE: deviceEnv, ...options.env, PETASOS_FILES_DIR: files,
+      ...process.env, ...options.env, PETASOS_DEVICE: JSON.stringify(effectiveDevice), PETASOS_FILES_DIR: files,
     }, attempt, network, error => { unsupported ??= error })
     try {
       if (video) await record(context)
-      await act('launch', { platform, ...device, appKey, permissions: states }, context)
+      const launchDims = {
+        ...(typeof effectiveDevice.width === 'number' && { width: effectiveDevice.width }),
+        ...(typeof effectiveDevice.height === 'number' && { height: effectiveDevice.height }),
+        ...(typeof effectiveDevice.scale === 'number' && { scale: effectiveDevice.scale }),
+      }
+      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, permissions: states }, context)
     } catch (error) {
       await host.stop()
       throw error
@@ -140,7 +157,10 @@ export function petasos(options: PetasosOptions = {}) {
   }
 
   async function checkUnsupported(timeoutMs = 500) {
-    if (unsupported || !host || host.failed()) return
+    if (unsupported || !host) return
+    const idleCrash = host.unobservedFailure()
+    if (idleCrash) { unsupported = idleCrash; return }
+    if (host.failed()) return
     try {
       const report = await host.request('report', undefined, { signal: AbortSignal.timeout(timeoutMs), timeoutMs }) as { unsupported?: string[] }
       if (report?.unsupported?.length) {

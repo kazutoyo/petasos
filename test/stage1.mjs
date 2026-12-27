@@ -128,8 +128,15 @@ for await (const chunk of process.stdin) {
   write('monorepo/apps/app-b/node_modules/react-native-worklets/src/featureFlags/staticFlags.json', JSON.stringify({BUNDLE_MODE_ENABLED: false}));
 
   const prevRn = process.env.PETASOS_RN;
-  delete process.env.PETASOS_RN;
   try {
+    // Explicit prebuilt fixture for setA avoids inheriting any manifestless local `.rn` checkout.
+    const prebuiltA = join(dir, 'prebuilt-a');
+    for (const file of ['private/react-native-fantom/build/tester-opt/fantom_tester', 'private/react-native-fantom/build/hermesc/hermesc']) {
+      chmodSync(write('prebuilt-a/' + file, '#!/bin/sh\n'), 0o755);
+    }
+    write('prebuilt-a/prebuilt.json', JSON.stringify({packages: pinned.sets[setA].packages}));
+    process.env.PETASOS_RN = prebuiltA;
+
     // App-scoped set selection works regardless of process.cwd().
     const infoA = resolveHost(appA);
     const infoB = resolveHost(appB);
@@ -140,6 +147,19 @@ for await (const chunk of process.stdin) {
     assert.match(infoA.mismatchLines.join('\n'), /react-native-worklets staticFeatureFlags\.BUNDLE_MODE_ENABLED/);
     assert.throws(() => assertCompatible(infoA), /PETASOS_ALLOW_MISMATCH=1/);
     assertCompatible(infoA, {allowMismatch: true});
+
+    // Local host built WITHOUT a declared native package reports a mismatch.
+    const noWorkletsHost = join(dir, 'no-worklets-host');
+    for (const file of ['private/react-native-fantom/build/tester-opt/fantom_tester', 'private/react-native-fantom/build/hermesc/hermesc']) {
+      chmodSync(write('no-worklets-host/' + file, '#!/bin/sh\n'), 0o755);
+    }
+    write('no-worklets-host/host-manifest.json', JSON.stringify({
+      manifestVersion: 1, kind: 'local', packages: {}, staticFeatureFlags: {}, capabilities: {deviceState: true},
+    }));
+    process.env.PETASOS_RN = noWorkletsHost;
+    const missingPkg = resolveHost(appB);
+    assert.equal(missingPkg.compatible, false);
+    assert.match(missingPkg.mismatchLines.join('\n'), /react-native-worklets.*built without it/);
 
     // Prebuilt host for setB matches appB cleanly.
     const prebuiltB = join(dir, 'prebuilt-b');
@@ -283,6 +303,9 @@ cp icon.xml "$3/drawable-mdpi/ic_test.xml"
     const forced = runCli(['build', '--platform', 'android', '--allow-mismatch']);
     assert.equal(forced.status, 0, forced.stdout + forced.stderr);
     assert.match(forced.stderr, /react-native-worklets: the app has 0\.0\.1/);
+    const forcedEnv = runCli(['build', '--platform', 'android'], {PETASOS_ALLOW_MISMATCH: '1'});
+    assert.equal(forcedEnv.status, 0, forcedEnv.stdout + forcedEnv.stderr);
+    assert.match(forcedEnv.stderr, /react-native-worklets: the app has 0\.0\.1/);
     console.log('ok    embedded Android XML cache invalidation + build mismatch refusal/--allow-mismatch');
   } else {
     console.log('skip  build cache test (no host found)');

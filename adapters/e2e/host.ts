@@ -30,6 +30,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
+  let failureObserved = false
+  let stopping = false
   let pending: PromiseWithResolvers<unknown> | undefined
   let reply: Reply | undefined
 
@@ -56,7 +58,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
 
   function fail(message: string, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
     failure ??= new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
-    pending?.reject(failure)
+    if (pending) {
+      failureObserved = true
+      pending.reject(failure)
+    }
   }
 
   createInterface({ input: child.stderr }).on('line', log)
@@ -139,7 +144,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
-      if (failure) return result.reject(failure)
+      if (failure) {
+        failureObserved = true
+        return result.reject(failure)
+      }
       const answered = pending = Promise.withResolvers<unknown>()
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
@@ -153,6 +161,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }
 
   async function stop() {
+    stopping = true
     for (const controller of transfers.values()) controller.abort()
     transfers.clear()
     idle.resolve()
@@ -161,5 +170,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     await closed
     clearTimeout(timer)
   }
-  return { request, waitForNetwork, stop, failed: () => !!failure }
+  return {
+    request, waitForNetwork, stop,
+    failed: () => !!failure,
+    unobservedFailure: () => (!stopping && failure && !failureObserved ? failure : undefined),
+  }
 }

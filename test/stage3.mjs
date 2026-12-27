@@ -125,8 +125,10 @@ console.log(JSON.stringify(out));
   const noCurlBin = join(dir, 'no-curl-bin');
   mkdirSync(noCurlBin);
   symlinkSync(process.execPath, join(noCurlBin, 'node'));
-  const tarPath = execFileSync('which', ['tar'], {encoding: 'utf8'}).trim();
-  symlinkSync(tarPath, join(noCurlBin, 'tar'));
+  for (const tool of ['tar', 'gzip']) {
+    const toolPath = execFileSync('which', [tool], {encoding: 'utf8'}).trim();
+    symlinkSync(toolPath, join(noCurlBin, tool));
+  }
   // Create a fake petasos install copy with a custom host.json pointing to a local file:// archive.
   const copyRoot = join(dir, 'petasos-copy');
   mkdirSync(join(copyRoot, 'src'), {recursive: true});

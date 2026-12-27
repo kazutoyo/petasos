@@ -89,10 +89,13 @@ export function resolveHost(app = '.') {
   const appRoot = resolve(app), set = setFor(appRoot), dir = hostDir(appRoot), isUsable = usable(dir);
   const problem = hostProblem(appRoot), manifest = readManifest(dir);
   const packages = manifest?.packages ?? (isUsable ? {} : pinned.sets[set].packages);
-  const problems = packageProblems(appRoot, packages);
+  const knownNative = Object.keys(pinned.sets[set].packages);
+  const manifestPackages = manifest ? Object.fromEntries(knownNative.map(id => [id, packages[id] ?? null])) : packages;
+  const problems = packageProblems(appRoot, manifestPackages);
   const flagProblems = featureFlagProblems(appRoot, manifest);
   const mismatchLines = [
-    ...problems.filter(({declared, runs}) => declared && !runs).map(({id, ours, theirs}) => `  ${id}: the app has ${theirs}, the host has ${ours}`),
+    ...problems.filter(({declared, runs}) => declared && !runs).map(({id, ours, theirs}) =>
+      ours ? `  ${id}: the app has ${theirs}, the host has ${ours}` : `  ${id}: the app has ${theirs}, the host was built without it`),
     ...flagProblems.filter(({declared}) => declared).map(({id, key, ours, theirs}) => `  ${id} staticFeatureFlags.${key}: the app has ${JSON.stringify(theirs)}, the host has ${JSON.stringify(ours)}`),
   ];
   return {

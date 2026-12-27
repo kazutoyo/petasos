@@ -71,7 +71,8 @@ node -e '
   const appPkg = fs.existsSync(path.join(app, "package.json")) ? JSON.parse(fs.readFileSync(path.join(app, "package.json"), "utf8")) : {};
   const packages = {}, staticFeatureFlags = {};
   for (const pair of pairs) {
-    const [id, dir] = pair.split("=");
+    const eq = pair.indexOf("=");
+    const id = pair.slice(0, eq), dir = pair.slice(eq + 1);
     if (!dir) continue;
     packages[id] = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
     const lib = id === "react-native-worklets" ? "worklets" : id === "react-native-reanimated" ? "reanimated" : null;

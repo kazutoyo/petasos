@@ -7,7 +7,7 @@
 
   globalThis.__petasos.plain.add('KeyboardControllerView').add('RNGestureHandlerRootView').add('RNGestureHandlerDetector').add('RNGestureHandlerButton');
   modules.RNSModule = {};
-  const insets = {top: device.insets.top, right: 0, bottom: device.insets.bottom, left: 0};
+  const insets = {top: device.insets.top, right: device.insets.right ?? 0, bottom: device.insets.bottom, left: device.insets.left ?? 0};
   modules.RNCSafeAreaContext = {getConstants: () => ({initialWindowMetrics: {insets, verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets,
     get frame() { return {x: 0, y: 0, width: device.width, height: device.height}; }}})};
   modules.RNSVGSoundModule = nothing(['playTouchSound']);
