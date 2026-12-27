@@ -191,11 +191,15 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 <details>
 <summary><b>Modules with a mock</b></summary>
 
-- **Expo:** Application, Asset, Audio, Blur, Clipboard, Constants, Crypto, Device, Fetch, Font, Haptics, Image, Image Picker (permissions only), Linear Gradient, Linking, Notifications, Router with native stacks and tabs, Splash Screen, Status Bar, Store Review, Symbols, Tracking Transparency, Video, Web Browser. File System only knows its directories
-- **Community:** Device Info, Edge to Edge, Keyboard Controller, Pager View, Safe Area Context, Screens, SVG
+- **Expo:** Apple Authentication, Application, Asset, Audio, Background Fetch, Background Task, Battery, Blur, Brightness, Calendar, Cellular, Clipboard, Constants, Contacts, Crypto, Device, Document Picker, Fetch, File System, Font, Haptics, Image, Image Picker, Intent Launcher, Keep Awake, Linear Gradient, Linking, Localization, Location, Media Library, Navigation Bar, Network, Notifications, Print, Router with native stacks and tabs, Screen Capture, Screen Orientation, Secure Store, Sensors, Sharing, Speech, Splash Screen, Status Bar, Store Review, Symbols, System UI, Task Manager, Tracking Transparency, UI, Updates, Video, Web Browser
+- **Community:** AsyncStorage, Device Info, Edge to Edge, Keyboard Controller, NetInfo, Pager View, Safe Area Context, Screens, SVG
 - **React Native Firebase:** App, Analytics, Auth, Crashlytics, Messaging, Remote Config
 
-Not there yet, among others: AsyncStorage, Secure Store and SQLite.
+Not there yet, among others: Camera, DateTimePicker, Lottie, Maps, Skia, SQLite, Stripe and WebView.
+
+There is no hardware and no user data behind these mocks. A camera, a position, contacts or photos are reported as missing when the app uses them, also with the permission. The network is always a Wi-Fi connection.
+
+Of Expo UI, the universal components work: `Text`, `Button`, `Switch`, `Checkbox`, `Slider`, `Picker`, `TextInput`, `List`, `ScrollView`, `BottomSheet` and others. They behave like the native ones, but only look similar. Their sizes come from the source of Material 3 on Android and are estimates on iOS.
 
 Audio and video play without sound or picture. A permission request is refused, unless an e2e test [grants it or answers the dialog](adapters/e2e/README.md#permissions).
 

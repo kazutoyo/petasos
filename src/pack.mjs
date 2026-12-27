@@ -29,6 +29,12 @@ const prelude = [...['driver.js', 'expo/prelude.js', ...modules].map(f => join(s
 // React Native names a bundled file by its path in the assets directory.
 const assetsDir = assetsFlag && resolve(assetsFlag.slice('--assets='.length));
 const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir, f)]));
+// Skia decodes bitmaps. Keep vector drawable XML available to the JS icon renderer on demand.
+if (platform === 'android') {
+  const vectors = Object.entries(assets).filter(([uri]) => /\/drawable[^/]*\/.*\.xml$/.test(uri));
+  if (vectors.length) prelude.push('function petasosVector(uri) { switch (uri) {',
+    ...vectors.map(([uri, path]) => 'case ' + JSON.stringify(uri) + ': return ' + JSON.stringify(readFileSync(path, 'utf8')) + ';'), '} }');
+}
 const js = out + '.js';
 writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(existsSync), assets})};`, ...prelude, '}', readFileSync(bundle, 'utf8')].join('\n'));
 execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', args.includes('--optimize') ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});

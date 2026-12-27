@@ -191,11 +191,15 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 <details>
 <summary><b>モックのあるモジュール</b></summary>
 
-- **Expo:** Application、Asset、Audio、Blur、Clipboard、Constants、Crypto、Device、Fetch、Font、Haptics、Image、Image Picker（権限のみ）、Linear Gradient、Linking、Notifications、Router（ネイティブのスタックとタブを含む）、Splash Screen、Status Bar、Store Review、Symbols、Tracking Transparency、Video、Web Browser。File System はディレクトリの場所を返すだけです
-- **コミュニティ:** Device Info、Edge to Edge、Keyboard Controller、Pager View、Safe Area Context、Screens、SVG
+- **Expo:** Apple Authentication、Application、Asset、Audio、Background Fetch、Background Task、Battery、Blur、Brightness、Calendar、Cellular、Clipboard、Constants、Contacts、Crypto、Device、Document Picker、Fetch、File System、Font、Haptics、Image、Image Picker、Intent Launcher、Keep Awake、Linear Gradient、Linking、Localization、Location、Media Library、Navigation Bar、Network、Notifications、Print、Router（ネイティブのスタックとタブを含む）、Screen Capture、Screen Orientation、Secure Store、Sensors、Sharing、Speech、Splash Screen、Status Bar、Store Review、Symbols、System UI、Task Manager、Tracking Transparency、UI、Updates、Video、Web Browser
+- **コミュニティ:** AsyncStorage、Device Info、Edge to Edge、Keyboard Controller、NetInfo、Pager View、Safe Area Context、Screens、SVG
 - **React Native Firebase:** App、Analytics、Auth、Crashlytics、Messaging、Remote Config
 
-AsyncStorage、Secure Store、SQLite などのモックは、まだありません。
+Camera、DateTimePicker、Lottie、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
+
+モックには、ハードウェアも利用者のデータもありません。カメラ、位置情報、連絡先、写真をアプリが使おうとすると、権限があっても、petasos にない機能として報告します。ネットワークは、常に Wi-Fi に接続した状態です。
+
+Expo UI は、`Text`、`Button`、`Switch`、`Checkbox`、`Slider`、`Picker`、`TextInput`、`List`、`ScrollView`、`BottomSheet` などの共通コンポーネントが動きます。動作はネイティブに合わせていますが、見た目は似せたものです。大きさは、Android では Material 3 のソースの値、iOS では推定の値です。
 
 音声と動画は再生の動作だけを再現し、音も映像も出ません。権限の要求は拒否されます。e2e のテストでは、[許可したり、ダイアログに答えたりできます](adapters/e2e/README.md#permissions)。
 

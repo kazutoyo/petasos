@@ -5,7 +5,7 @@
   const petasos = (globalThis.__petasos ??= {});
   const ios = config.platform === 'ios';
   const nativeModules = globalThis.nativeModuleProxy;
-  const host = nativeModules.NativeFantomCxx;
+  const host = petasos.fantom = nativeModules.NativeFantomCxx;
   const fabric = globalThis.nativeFabricUIManager;
   const DISCRETE = 3; // NativeEventCategory in React Native's NativeFantom.js
 
@@ -178,6 +178,7 @@
   const viewCommands = (petasos.commands = Object.create(null)), pans = (petasos.pans = Object.create(null));
   // petasos.draws maps a component name to a function that says what the native view draws: a list of paths, images, texts
   // and gradients in the view's own coordinates. native/Drawing.inc has their fields.
+  const controls = petasos.controls = new WeakMap(); // native view fiber -> accessibility props, text and tap handler
   const draws = (petasos.draws = Object.create(null));
   // The host draws these, or their native half only holds its children, so nothing is missing without a mock.
   // iOS puts RCT in front of some names. The mocks in src/modules add those of the libraries.
@@ -199,6 +200,7 @@
   const headerItems = petasos.headerItems = new Map();
   const autoFocused = new WeakSet(), focusTag = tag => { const f = find(tag); if (f) focus(f); };
   let committed = false;
+  petasos.invalidate = () => { committed = true; };
   function nativeViews() {
     if (!committed) return false;
     committed = false;
@@ -208,8 +210,10 @@
     for (const f of byTag.values()) {
       if (!checked.has(f.type)) check(f.type);
       if (behaviors[f.type]?.(f)) answered = true;
-      if (isInput(f) && propsOf(f).autoFocus && !autoFocused.has(f.stateNode)) {
-        autoFocused.add(f.stateNode);
+      if (isInput(f) && propsOf(f).autoFocus) {
+        const key = f.stateNode.canonical ?? f.stateNode;
+        if (autoFocused.has(key)) continue;
+        autoFocused.add(key);
         after(FRAME, focusTag.bind(null, tagOf(f)));
       }
     }
@@ -229,14 +233,24 @@
   };
   const center = r => ({x: r.x + r.width / 2, y: r.y + r.height / 2});
   const styleOf = p => Object.assign({}, ...[p.style].flat(Infinity).filter(Boolean));
-  const isScroll = f => /ScrollView$/.test(f.type);
-  const isInput = f => /TextInput/.test(f.type);
+  let isScroll = f => /ScrollView$/.test(f.type);
+  let isInput = f => /TextInput/.test(f.type);
+  petasos.enableControlRouting = () => {
+    isScroll = f => /ScrollView$/.test(f.type) || controls.get(f)?.scroll;
+    isInput = f => /TextInput/.test(f.type) || !!controls.get(f)?.input;
+    petasos.focusField = focusTag;
+    petasos.blurField = tag => { const f = find(tag); if (f) blur(ios ? f : undefined); };
+  };
   const isText = f => f.type === 'RCTText' || f.type === 'RCTVirtualText';
   const clips = f => isScroll(f) || styleOf(propsOf(f)).overflow === 'hidden';
   const screen = () => ({x: 0, y: 0, width: device.width, height: device.height});
   function visibleRect(f) {
     let r = intersect(rectOf(f), screen());
-    for (let p = parentView(f); p; p = parentView(p)) if (clips(p)) r = intersect(r, rectOf(p));
+    const top = petasos.popup?.();
+    for (let p = parentView(f); p; p = parentView(p)) {
+      if (clips(p)) r = intersect(r, rectOf(p));
+      if (p === top) break;
+    }
     return r;
   }
   function textIn(fiber) {
@@ -247,8 +261,9 @@
   const silent = p => p['aria-hidden'] || (ios ? p.accessibilityElementsHidden : p.importantForAccessibility === 'no-hide-descendants');
   // Android leaves children that take focus themselves out of their parent's name. iOS includes them.
   const spoken = f => {
-    const p = propsOf(f), own = p.accessibilityLabel ?? p['aria-label'];
+    const p = controls.get(f)?.props ?? propsOf(f), own = p.accessibilityLabel ?? p['aria-label'];
     if (own != null) return own;
+    if (controls.get(f)?.text != null) return controls.get(f).text;
     if (isText(f)) return textIn(f);
     return [...children(f)].filter(c => !silent(propsOf(c)) && (ios || propsOf(c).accessible !== true)).map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
   };
@@ -279,7 +294,7 @@
     }
     const covered = covers[fiber?.type]?.(fiber);
     for (const f of children(fiber)) {
-      const p = propsOf(f), style = styleOf(p);
+      const control = controls.get(f), p = control?.props ?? propsOf(f), style = styleOf(p);
       if (covered?.has(tagOf(f))) continue;
       if (style.display === 'none' || (ios && silent(p))) continue;
       const updates = host.getFabricUpdateProps(f.stateNode.node);
@@ -287,7 +302,7 @@
       const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? updates.opacity ?? style.opacity;
       const inner = opacity === 0 ? {x: 0, y: 0, width: 0, height: 0} : clips(f) ? seen : clip;
       const input = isInput(f), label = p.accessibilityLabel ?? p['aria-label'], accessible = p.accessible === true || input;
-      const text = isText(f) && !(ios && insideAccessible && p.testID == null);
+      const text = control?.text != null || isText(f) && !(ios && insideAccessible && p.testID == null);
       const role = roleOf(f, p);
       if (!text && !accessible && p.testID == null && label == null && (role === 'generic' || role === 'image')) { describe(f, inner, insideAccessible, out); continue; }
       if (isText(f) && !text) continue;
@@ -295,7 +310,7 @@
       for (const k of ['disabled', 'checked', 'selected', 'expanded']) { const v = s[k] ?? p['aria-' + k]; if (v != null) states[k] = v; }
       const node = {id: String(tagOf(f)), role, rect: ios ? rect : seen, states, children: []};
       if (p.testID != null) node.testId = p.testID;
-      if (text) { node.text = textIn(f); if (label != null) node.name = label; }
+      if (text) { node.text = control?.text ?? textIn(f); if (label != null) node.name = label; }
       else if (accessible || label != null || (!ios && givenRole(f, p) != null)) { const name = input ? (ios && p.multiline && p.placeholder && !inputState(f).text ? [label, p.placeholder].filter(Boolean).join(' ') : label) : spoken(f); if (name) node.name = name; }
       if (input) {
         if (p.placeholder) node.placeholder = p.placeholder;
@@ -385,12 +400,24 @@
     let f = hit(point);
     if (petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
+    const top = petasos.popup?.();
     for (const item of headerItems.values()) {
+      if (top && !within(item.screen, top)) continue;
       if (!item.press) continue;
       const r = item.node.rect;
       if (within(f, item.screen) && point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height) {
         item.press();
         committed = true;
+        flush();
+        advance(FRAME);
+        return;
+      }
+    }
+    for (let target = f; target; target = parentView(target)) {
+      const control = controls.get(target);
+      if (control?.input) { if (!isDisabled(target)) focus(target); return; }
+      if (control?.press) {
+        if (!isDisabled(target) && control.press(point) === true) committed = true;
         flush();
         advance(FRAME);
         return;
@@ -409,6 +436,8 @@
   let focused = null, keyboard = false;
   const KEYBOARD_HEIGHT = 328, KEYBOARD_MS = 383.3;
   function inputState(f) {
+    const input = controls.get(f)?.input;
+    if (input) return input;
     const p = propsOf(f), given = p.text ?? p.value ?? p.defaultValue ?? '';
     let s = inputs.get(tagOf(f));
     if (!s) inputs.set(tagOf(f), (s = {text: given, count: 0, given}));
@@ -434,20 +463,23 @@
   }
   function sendBlur(f) {
     if (!f) return;
+    const input = controls.get(f)?.input;
+    if (input) { input.focus(false); flush(); return; }
     const {text, count} = inputState(f), order = ios ? ['endEditing', 'blur'] : ['blur', 'endEditing'];
     for (const type of order) f = f && send(f, type, {text, eventCount: count});
   }
   function focus(f) {
     const old = focused != null && find(focused);
-    if (focused === tagOf(f) || propsOf(f).editable === false) return;
+    if (focused === tagOf(f) || propsOf(f).editable === false || controls.get(f)?.input && isDisabled(f)) return;
     const tag = (focused = tagOf(f));
     const oldTag = old && tagOf(old);
     if (keyboard && ios) keyboardEvents(['keyboardWillChangeFrame', 'keyboardWillShow', 'keyboardDidChangeFrame', 'keyboardDidShow'], keyboardFrame(true), keyboardFrame(true), 0);
     if (old) sendBlur(find(oldTag));
     f = find(tag);
     if (!f || focused !== tag) return;
-    const {text, count} = inputState(f);
-    send(f, 'focus', {text, eventCount: count});
+    const input = inputState(f);
+    if (input.focus) { input.focus(true); flush(); }
+    else send(f, 'focus', {text: input.text, eventCount: input.count});
     if (!keyboard) showKeyboard(true);
   }
   function blur(f) {
@@ -460,6 +492,7 @@
   petasos.dismissKeyboard = () => blur();
   function change(f, text) {
     const s = inputState(f), max = propsOf(f).maxLength;
+    if (s.change) { s.change(text); flush(); return; }
     if (max != null && text.length > max) text = [...text].slice(0, max).join('');
     if (text === s.text) return;
     s.text = text;
@@ -470,7 +503,14 @@
   const focusedInput = () => (focused != null && find(focused)) || fail('NOT_ACTIONABLE', 'no text input has focus');
   function press(key) {
     let f = focusedInput();
-    const p = propsOf(f), {text} = inputState(f);
+    const input = controls.get(f)?.input;
+    const p = controls.get(f)?.props ?? propsOf(f), {text} = inputState(f);
+    if (input && key === 'Enter') {
+      if (p.multiline) return change(f, text + '\n');
+      input.submit();
+      flush();
+      return blur(f);
+    }
     if (key === 'Enter') {
       f = send(f, 'keyPress', {key});
       if (!f) return;
@@ -479,10 +519,10 @@
       f = send(f, 'submitEditing', {text, eventCount: inputState(f).count});
       if (f && behavior === 'blurAndSubmit') blur(f);
     } else if (key === 'Backspace') {
-      f = send(f, 'keyPress', {key});
+      if (!input) f = send(f, 'keyPress', {key});
       if (f) change(f, [...text].slice(0, -1).join(''));
     } else if ([...key].length === 1) {
-      f = send(f, 'keyPress', {key});
+      if (!input) f = send(f, 'keyPress', {key});
       if (f) change(f, text + key);
     } else fail('UNSUPPORTED', `key ${key}`);
   }
@@ -506,6 +546,8 @@
     return true;
   };
   function scrollInfo(f) {
+    const scroll = controls.get(f)?.scroll;
+    if (scroll) return {...scroll, frame: rectOf(f)};
     const frame = rectOf(f), content = children(f).at(-1); // iOS puts a RefreshControl before the content
     if (!content) return null;
     const c = rectOf(content), inset = insetOf(f, frame);
@@ -514,6 +556,11 @@
   const clamp = (v, max, min = 0) => Math.min(Math.max(min, v), max);
   function scrollTo(f, x, y) {
     const s = scrollInfo(f);
+    if (s.move) {
+      s.move(clamp(x, s.maxX), clamp(y, s.maxY));
+      flush();
+      return;
+    }
     // Fantom defaults zoomScale to 0, which makes VirtualizedList jump to the end. Devices send 1.
     host.enqueueScrollEvent(f.stateNode.node, {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY), zoomScale: 1});
     flush();
@@ -521,6 +568,7 @@
   function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra) {
     if (!f) return;
     const s = scrollInfo(f);
+    if (s.move) return; // Expo UI does not register RN drag and momentum events.
     send(f, type, {contentOffset: {x: s.x, y: s.y}, contentSize: {width: s.content.width, height: s.content.height}, layoutMeasurement: {width: s.frame.width, height: s.frame.height}, contentInset: {top: 0, left: 0, bottom: 0, right: 0}, zoomScale: 1, velocity, ...extra});
   }
   // Each scroll view runs one movement at a time. A finger or a new command stops the old one.
@@ -585,10 +633,13 @@
       if (contact.move(point, s && !dragging && Math.abs(delta * k) > SLOP)) {
         dragging = true;
         if (axis === 'y' && !pan) petasos.dragged?.(find(tag), dy < 0);
-        if (pan) { if (find(tag)) pan.begin(find(tag)); } else scrollEvent(find(tag), 'scrollBeginDrag');
+        if (pan) { if (find(tag)) pan.begin(find(tag), from); } else scrollEvent(find(tag), 'scrollBeginDrag');
         s = find(tag);
       }
-      if (dragging && s && pan) { pan.move(s, (delta * k) / pan.size(s, axis)); flush(); } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
+      if (dragging && s && pan) {
+        if (pan.move(s, (delta * k) / pan.size(s, axis)) === true) committed = true;
+        flush();
+      } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
     }
     contact.end(to);
     const s = tag != null && find(tag);
@@ -636,7 +687,7 @@
 
   // --- Commands ---
   const get = id => find(id) ?? fail('NODE_STALE', `view ${id} is no longer on screen`);
-  const isDisabled = f => { for (; f; f = parentView(f)) { const p = propsOf(f); if (p.accessibilityState?.disabled ?? p['aria-disabled'] ?? (isInput(f) && p.editable === false)) return true; } return false; };
+  const isDisabled = f => { for (; f; f = parentView(f)) { const p = controls.get(f)?.props ?? propsOf(f); if (p.accessibilityState?.disabled ?? p['aria-disabled'] ?? (isInput(f) && p.editable === false)) return true; } return false; };
   // Returns the point to touch once the view can be touched. A person would also wait for a toast to go away.
   function actionable(id, timeout = 5000) {
     for (const end = now + timeout; ; advance(FRAME)) {
@@ -757,6 +808,7 @@
     dismissKeyboard() { blur(); advance(FRAME); },
     openLink({url}) { petasos.linkingUrl = url; emit('url', {url}); flush(); advance(FRAME); },
     back() {
+      if (petasos.dismissPopup?.()) { committed = true; flush(); advance(FRAME); return; }
       if (ios) {
         if (!petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');
         committed = true;

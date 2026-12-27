@@ -48,6 +48,7 @@
   const targets = Object.create(null);
   // Registering a name again adds to it, so an app can change single entries.
   function register(name, entries) {
+    if (!targets[name] && name in modules) void modules[name];
     if (targets[name]) return void Object.assign(targets[name], entries);
     const target = (targets[name] = Object.assign(new NativeModule(), entries));
     Object.defineProperty(target, '__expo_module_name__', {value: name});
@@ -62,9 +63,18 @@
 
   // An app adds mocks for its own modules with this, see the files that src/pack.mjs accepts.
   globalThis.__petasos.expoModule = register;
+  // Register the module name immediately, build the palette and prototypes on first use.
+  globalThis.__petasos.lazyExpoModule = (name, create) => {
+    Object.defineProperty(modules, name, {enumerable: true, configurable: true, get() {
+      delete modules[name];
+      register(name, create());
+      return modules[name];
+    }});
+  };
   globalThis.expo = {
     EventEmitter, NativeModule, SharedObject, SharedRef,
     getViewConfig(name, view) {
+      if (name === 'ExpoUI' && globalThis.__petasos.expoUIConfig) return globalThis.__petasos.expoUIConfig(view);
       report.simulated.push('getViewConfig:' + name + '.' + (view || 'default'));
       return null;
     },
