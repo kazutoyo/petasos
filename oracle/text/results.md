@@ -15,6 +15,10 @@ The largest absolute line metric differences were 0.625 pt on iOS and 0.762 dp o
 The 14 `wide` sizes were excluded from fitting. All pass on both platforms after preserving
 kerning across spaces on iOS. I checked their results during development.
 
+The recordings now hold 246 texts. The two with `textTransform: 'uppercase'` were taken out: React Native 0.88.2, which made
+them, leaves `textTransform` out of the key of its measure cache (`TextMeasureCache.h`), so they repeat the size of the same
+text without it. `test/text.mjs` checks the case of a text against what Foundation and `java.text` answer instead.
+
 ## Residual size differences
 
 These are all the nonzero differences in the recorded view sizes. Each is one physical pixel.

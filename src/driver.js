@@ -253,9 +253,27 @@
     }
     return r;
   }
-  function textIn(fiber) {
+  // What the screen shows, which test tools read on both platforms. The host does the same in native/PlatformText.inc.
+  const transforms = {
+    uppercase: s => s.toUpperCase(), lowercase: s => s.toLowerCase(),
+    capitalize(s) {
+      let result = '', inWord = false, number = false, last = ' ';
+      for (const c of ios ? s.toLowerCase() : s) {
+        const digit = c >= '0' && c <= '9';
+        if (ios && last === ' ') number = digit;
+        last = c;
+        if (c === "'" || c === '\u2019' || c === '.' && !ios) { result += c; continue; }
+        const word = c < '\x80' ? /[a-z]/i.test(c) || !ios && (digit || c === '_') : !(c < '\u00c0' || c >= '\u2000' && c < '\u2070' || c >= '\u3000' && c < '\u3040');
+        result += word && !inWord && !number ? c.toUpperCase() : c;
+        inWord = word;
+      }
+      return result;
+    },
+  };
+  function textIn(fiber, transform) {
+    if (fiber.tag === HOST) transform = styleOf(propsOf(fiber)).textTransform ?? propsOf(fiber).textTransform ?? transform;
     let s = '';
-    for (let f = fiber.child; f; f = f.sibling) if (f.tag !== OFFSCREEN || f.memoizedState === null) s += f.tag === HOST_TEXT ? f.memoizedProps : textIn(f);
+    for (let f = fiber.child; f; f = f.sibling) if (f.tag !== OFFSCREEN || f.memoizedState === null) s += f.tag === HOST_TEXT ? transforms[transform]?.(f.memoizedProps) ?? f.memoizedProps : textIn(f, transform);
     return s;
   }
   const silent = p => p['aria-hidden'] || (ios ? p.accessibilityElementsHidden : p.importantForAccessibility === 'no-hide-descendants');

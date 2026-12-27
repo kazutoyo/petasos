@@ -1,4 +1,12 @@
 // Included in TextLayout.cpp to share the font registry and shaping cache.
+}  // namespace facebook::react
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#else
+#include <unicode/locid.h>
+#include <unicode/unistr.h>
+#endif
+namespace facebook::react {
 namespace {
 using Fragment = AttributedString::Fragment;
 
@@ -240,13 +248,67 @@ void metrics(TextLine& line, const TextAttributes& style, bool cjk, bool first,
   line.capHeight = std::max(line.capHeight, m.fCapHeight);
   line.xHeight = std::max(line.xHeight, m.fXHeight);
 }
+
+std::string cased(const std::string& text, bool upper) {
+#ifdef __APPLE__
+  auto* string = CFStringCreateMutable(nullptr, 0);
+  CFStringAppendCString(string, text.c_str(), kCFStringEncodingUTF8);
+  upper ? CFStringUppercase(string, nullptr) : CFStringLowercase(string, nullptr);
+  std::string result(CFStringGetMaximumSizeForEncoding(CFStringGetLength(string), kCFStringEncodingUTF8) + 1, 0);
+  const bool ok = CFStringGetCString(string, result.data(), static_cast<CFIndex>(result.size()), kCFStringEncodingUTF8);
+  CFRelease(string);
+  if (!ok) return text;
+  result.resize(std::strlen(result.c_str()));
+  return result;
+#else
+  auto string = icu::UnicodeString::fromUTF8(text);
+  std::string result;
+  (upper ? string.toUpper(icu::Locale::getRoot()) : string.toLower(icu::Locale::getRoot())).toUTF8String(result);
+  return result;
+#endif
+}
+
+// RCTAttributedTextUtils.mm and TextTransform.kt. src/driver.js does the same for the text that tests read.
+// ponytail: the platforms look up what separates words in Unicode's tables, this knows ASCII and the common punctuation.
+std::string transformed(const std::string& text, TextTransform transform) {
+  if (transform == TextTransform::Uppercase || transform == TextTransform::Lowercase)
+    return cased(text, transform == TextTransform::Uppercase);
+  if (transform != TextTransform::Capitalize) return text;
+  const auto source = ios ? cased(text, false) : text;
+  std::string result;
+  bool inWord = false, number = false;
+  for (size_t i = 0, next = 0; i < source.size(); i = next) {
+    next = i + 1;
+    while (next < source.size() && (source[next] & 0xc0) == 0x80) ++next;
+    const auto c = source.substr(i, next - i);
+    const bool digit = c[0] >= '0' && c[0] <= '9';
+    if (ios && (i == 0 || source[i - 1] == ' ')) number = digit; // iOS leaves "3rd" alone
+    if (c == "'" || c == "\u2019" || (c == "." && !ios)) { result += c; continue; }
+    const bool word = c.size() == 1 ? std::isalpha(static_cast<unsigned char>(c[0])) || (!ios && (digit || c == "_"))
+                                    : !(c < "\u00c0" || (c >= "\u2000" && c < "\u2070") || (c >= "\u3000" && c < "\u3040"));
+    result += word && !inWord && !number ? cased(c, true) : c;
+    inWord = word;
+  }
+  return result;
+}
+
+AttributedString withCase(const AttributedString& text) {
+  const auto& fragments = text.getFragments();
+  if (std::ranges::none_of(fragments, [](const Fragment& f) { return f.textAttributes.textTransform.has_value(); })) return text;
+  AttributedString result;
+  for (auto fragment : fragments) {
+    if (!fragment.isAttachment()) fragment.string = transformed(fragment.string, fragment.textAttributes.textTransform.value_or(TextTransform::None));
+    result.appendFragment(std::move(fragment));
+  }
+  return result;
+}
 }  // namespace
 
 TextLayout layoutText(SkCanvas* canvas, const AttributedString& text,
                       const ParagraphAttributes& paragraph,
                       Float maximumWidth) {
   TextLayout result;
-  const auto resolved = resolveFontFallback(canvas, text);
+  const auto resolved = resolveFontFallback(canvas, withCase(text));
   std::vector<Piece> all;
   for (const auto& fragment : resolved.getFragments())
     split(all, fragment, maximumWidth);

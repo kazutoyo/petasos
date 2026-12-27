@@ -241,8 +241,6 @@
 "slat{\"fontFamily\":\"serif\"}": {"lines":[["Hamburg 0123",113.143,21.333,17.143,4.19]],"size":[113.143,21.333]},
 "sja{\"fontVariant\":[\"tabular-nums\"]}": {"lines":[["日本語の文章",96,23.619,18.667,4.952]],"size":[96,23.619]},
 "slat{\"fontVariant\":[\"tabular-nums\"]}": {"lines":[["Hamburg 0123",107.048,21.714,17.143,4.571]],"size":[107.048,21.714]},
-"sja{\"textTransform\":\"uppercase\"}": {"lines":[["日本語の文章",96,23.619,18.667,4.952]],"size":[96,23.619]},
-"slat{\"textTransform\":\"uppercase\"}": {"lines":[["Hamburg 0123",107.048,21.714,17.143,4.571]],"size":[107.048,21.714]},
 "input12": {"size":[49.905,39.238]},
 "input14": {"size":[56.381,41.524]},
 "input16": {"size":[62.857,44.571]},

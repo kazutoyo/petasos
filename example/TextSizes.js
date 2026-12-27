@@ -14,8 +14,10 @@ for (const [k, t] of Object.entries(T)) for (const fontSize of [10, 11, 12, 13, 
 for (const w of ['100', '300', '500', '600', '700', '800', '900']) for (const k of ['ja', 'lat']) for (const fontSize of [14, 20]) cases.push({id: k + fontSize + 'w' + w, t: T[k], style: {fontSize, fontWeight: w}});
 for (const [k, t] of Object.entries(P)) for (const fontSize of [12, 14, 16]) for (const width of [100, 160, 233, 340]) for (const extra of [{}, {lineHeight: 24}]) cases.push({id: 'p' + k + fontSize + 'x' + width + (extra.lineHeight ? 'lh' : ''), t, width, style: {fontSize, ...extra}});
 for (const n of [1, 2]) for (const k of ['ja', 'lat', 'mix']) cases.push({id: 'n' + n + k, t: P[k], width: 160, n, style: {fontSize: 14}});
-for (const s of [{letterSpacing: 1}, {letterSpacing: -0.5}, {fontStyle: 'italic'}, {lineHeight: 30}, {lineHeight: 12}, {fontFamily: 'serif'}, {fontVariant: ['tabular-nums']}, {textTransform: 'uppercase'}]) for (const k of ['ja', 'lat']) cases.push({id: 's' + k + JSON.stringify(s), t: T[k], style: {fontSize: 16, ...s}});
+for (const s of [{letterSpacing: 1}, {letterSpacing: -0.5}, {fontStyle: 'italic'}, {lineHeight: 30}, {lineHeight: 12}, {fontFamily: 'serif'}, {fontVariant: ['tabular-nums']}]) for (const k of ['ja', 'lat']) cases.push({id: 's' + k + JSON.stringify(s), t: T[k], style: {fontSize: 16, ...s}});
 for (const fontSize of [12, 14, 16, 20]) cases.push({id: 'input' + fontSize, input: true, style: {fontSize}});
+// Not recorded, and first so that they are on screen: React Native 0.88 answers with the size of the same text without the transform when it has measured that before.
+for (const textTransform of ['uppercase', 'lowercase', 'capitalize']) cases.unshift({id: textTransform, t: "well-known don't STOP example.com 3rd éa stra\u00dfe x2y (it)", style: {fontSize: 16, textTransform}});
 
 const r = x => Math.round(x * 1000) / 1000;
 const out = {};
@@ -36,7 +38,7 @@ export default function TextSizes() {
         if (c.input) return <TextInput key={c.id} defaultValue="Ab 日本" style={c.style} onLayout={onLayout} />;
         return (
           <View key={c.id} collapsable={false} style={c.width ? {width: c.width, alignItems: 'flex-start'} : null}>
-            <Text style={c.style} numberOfLines={c.n} onLayout={onLayout}
+            <Text testID={c.id} style={c.style} numberOfLines={c.n} onLayout={onLayout}
               onTextLayout={e => put(c.id, 'lines', e.nativeEvent.lines.map(l => [l.text, r(l.width), r(l.height), r(l.ascender), r(l.descender)]))}>{c.t}</Text>
           </View>
         );
