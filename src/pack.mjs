@@ -1,15 +1,18 @@
 // Puts the driver and the native mocks in front of an app bundle, and compiles the result to bytecode.
-// usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--assets=<the bundler's assets directory>] [--optimize] [mocks.js ...]
+// usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<the bundler's assets directory>] [--optimize] [--allow-mismatch] [mocks.js ...]
 // Hermes takes 6 s to optimize a bundle of 10 MB and 1 s without that, and the app then does the same, a little slower.
 import {execFileSync} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {requireHost} from './host.mjs';
+import {appVersions, requireHost} from './host.mjs';
 
-const args = process.argv.slice(2), assetsFlag = args.find(a => a.startsWith('--assets='));
-const [platform, bundle, out, ...mocks] = args.filter(a => a !== assetsFlag && a !== '--optimize');
-if (!['ios', 'android'].includes(platform) || !bundle || !out) { console.error('usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--assets=<dir>] [--optimize] [mocks.js ...]'); process.exit(2); }
-const src = import.meta.dirname, rn = requireHost();
+const args = process.argv.slice(2), assetsFlag = args.find(a => a.startsWith('--assets=')), appFlag = args.find(a => a.startsWith('--app='));
+const allowMismatch = args.includes('--allow-mismatch');
+const [platform, bundle, out, ...mocks] = args.filter(a => a !== assetsFlag && a !== appFlag && a !== '--optimize' && a !== '--allow-mismatch');
+if (!['ios', 'android'].includes(platform) || !bundle || !out) { console.error('usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--optimize] [--allow-mismatch] [mocks.js ...]'); process.exit(2); }
+const appDir = appFlag ? appFlag.slice('--app='.length) : null;
+const src = import.meta.dirname, rn = requireHost(appDir ?? '.', {checkCompatibility: !!appDir, allowMismatch});
+const versions = appDir ? appVersions(appDir) : {};
 const fonts = ['', '-Bold', '-Oblique', '-BoldOblique'].map(s => join(rn, `node_modules/dejavu-fonts-ttf/ttf/DejaVuSans${s}.ttf`));
 fonts.push(join(rn, 'node_modules/@expo-google-fonts/noto-color-emoji/400Regular/NotoColorEmoji_400Regular.ttf'));
 const system = '/System/Library/Fonts';
@@ -27,15 +30,27 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
 const modules = existsSync(join(src, 'modules')) ? readdirSync(join(src, 'modules')).filter(f => f.endsWith('.js')).sort().map(f => 'modules/' + f) : [];
 const prelude = [...['driver.js', 'expo/prelude.js', ...modules].map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
-const assetsDir = assetsFlag && resolve(assetsFlag.slice('--assets='.length));
-const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir, f)]));
+const assetsDir = assetsFlag ? resolve(assetsFlag.slice('--assets='.length)) : null;
+const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true, encoding: 'utf8'}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir ?? '', f)]));
 // Skia decodes bitmaps. Keep vector drawable XML available to the JS icon renderer on demand.
 if (platform === 'android') {
   const vectors = Object.entries(assets).filter(([uri]) => /\/drawable[^/]*\/.*\.xml$/.test(uri));
   if (vectors.length) prelude.push('function petasosVector(uri) { switch (uri) {',
     ...vectors.map(([uri, path]) => 'case ' + JSON.stringify(uri) + ': return ' + JSON.stringify(readFileSync(path, 'utf8')) + ';'), '} }');
 }
+const bundleSource = readFileSync(bundle, 'utf8');
+function looksMinified(source) {
+  if (source.length < 4096) return false;
+  const lines = source.split('\n');
+  const avg = source.length / lines.length;
+  const longChars = lines.reduce((sum, l) => sum + (l.length > 1000 ? l.length : 0), 0);
+  return avg > 400 || longChars / source.length > 0.7;
+}
+const minified = looksMinified(bundleSource);
+if (minified) {
+  console.error(`petasos: warning: ${bundle} looks minified. Caught lookups of missing native modules (getEnforcing / requireNativeModule) cannot be detected reliably in minified bundles; bundle with --minify false.`);
+}
 const js = out + '.js';
-writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(existsSync), assets})};`, ...prelude, '}', readFileSync(bundle, 'utf8')].join('\n'));
+writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(existsSync), assets, versions, minified})};`, ...prelude, '}', bundleSource].join('\n'));
 execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', args.includes('--optimize') ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
 rmSync(js);
