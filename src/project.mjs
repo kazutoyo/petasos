@@ -5,7 +5,7 @@ import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rename
 import {availableParallelism} from 'node:os';
 import {dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fetchHost, hostDir, hostProblem, pinned, testerIn} from './host.mjs';
+import {fetchHost, hostDir, hostProblem, mismatches, pinned, testerIn} from './host.mjs';
 
 const src = import.meta.dirname;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -50,6 +50,8 @@ const seconds = start => `${((performance.now() - start) / 1000).toFixed(1)} s`;
 async function host() {
   if (hostProblem() && !process.env.PETASOS_RN) await fetchHost(console.log);
   if (hostProblem()) throw new Error(hostProblem());
+  const different = mismatches('.');
+  if (different.length) console.error(`The host has other versions than the app, which can make the app crash. petasos doctor says more.\n${different.join('\n')}`);
   return testerIn(hostDir());
 }
 

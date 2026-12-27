@@ -2,7 +2,7 @@
 // The petasos command.
 import {existsSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {fetchHost, hostDir, hostProblem, installed, packageProblems, pinned, system, systemProblem} from './host.mjs';
+import {fetchHost, hostDir, hostPackages, hostProblem, installed, mismatches, packageProblems, pinned, system, systemProblem} from './host.mjs';
 
 const usage = `usage: petasos <command>
 
@@ -36,11 +36,12 @@ const commands = {
     if (process.env.PETASOS_RN && missing) say(false, 'the host in PETASOS_RN', missing);
     else if (!missing && !existsSync(local)) console.log(`ok    a host that was built in ${dir}. Its libraries are not compared here. scripts/build-native.sh there does it`);
     else {
-      const all = packageProblems(app, existsSync(local) ? JSON.parse(readFileSync(local, 'utf8')).packages : undefined), different = all.filter(({declared}) => declared);
-      say(!different.length, 'versions of the libraries with C++', `The host has other versions than the app:\n${different.map(({id, ours, theirs}) => `  ${id}: the app has ${theirs}, the host has ${ours}`).join('\n')}\n` +
+      const different = mismatches(app);
+      say(!different.length, 'versions of the libraries with C++', `The host has other versions than the app:\n${different.join('\n')}\n` +
         'Do not change the app for it. Build a host for this app instead: https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself');
+      for (const {id, ours, theirs, declared, runs} of packageProblems(app, hostPackages(app))) if (runs) console.log(`note  ${id} ${theirs} runs on the C++ of ${ours} here. The tests of petasos pass with this pair, but a phone has the C++ of ${theirs}`);
       // In a monorepo it may belong to another app.
-      for (const {id, ours, theirs} of all.filter(({declared}) => !declared)) console.log(`note  ${id} ${theirs} is installed, but not in the package.json of the app. If the app uses it, it needs a host with that version instead of ${ours}`);
+      else if (!declared) console.log(`note  ${id} ${theirs} is installed, but not in the package.json of the app. If the app uses it, it needs a host with that version instead of ${ours}`);
       if (!missing) console.log(`ok    the host is in ${dir}`); else console.log(`      the host is not downloaded yet. petasos fetch does it (${pinned.tag})`);
     }
     if (process.platform === 'linux') console.log('      On Linux only the android platform is accurate, because the fonts of iOS come with macOS.');

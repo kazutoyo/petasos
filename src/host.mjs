@@ -24,6 +24,14 @@ export function hostProblem(app) {
   if (usable(dir)) return;
   return process.env.PETASOS_RN ? `PETASOS_RN is ${process.env.PETASOS_RN}, and there is no complete host in that directory. Correct it, or unset it to use the downloaded host.` : `The host is not in ${dir}. Run: npx petasos fetch`;
 }
+// The versions in a host that was built in a checkout are not known here. scripts/build-native.sh compares them.
+export function hostPackages(app) {
+  const dir = hostDir(app), local = join(dir, 'prebuilt.json');
+  if (existsSync(local)) return JSON.parse(readFileSync(local, 'utf8')).packages;
+  return usable(dir) ? {} : pinned.sets[setFor(app)].packages;
+}
+export const mismatches = app => packageProblems(app, hostPackages(app)).filter(({declared, runs}) => declared && !runs)
+  .map(({id, ours, theirs}) => `  ${id}: the app has ${theirs}, the host has ${ours}`);
 export function requireHost() {
   const problem = hostProblem();
   if (problem) throw new Error(problem);
@@ -48,16 +56,25 @@ export function installed(id, app) {
     if (dir === dirname(dir)) return null;
   }
 }
-// The C++ of these libraries is part of the host, so an app that has one needs the same version. In a monorepo, one that the app
-// does not declare may belong to another app.
+// Other versions whose JavaScript runs on the C++ in a host: {library: {version in the host: versions in the app}}. Only pairs that
+// passed test/worklets.mjs and test/gestures.mjs on the published host, see CONTRIBUTING.md. A rule for patch releases would be
+// wrong: Reanimated accepts every one when it starts, but 4.7.2 changed a function between its two halves and crashes on 4.7.1.
+const tested = {
+  'react-native-gesture-handler': {'3.5.2': ['3.5.0', '3.5.1']},
+  'react-native-reanimated': {'4.7.1': ['4.7.0'], '4.8.1': ['4.8.0']},
+  'react-native-worklets': {'0.13.3': ['0.13.0', '0.13.1', '0.13.2', '0.13.4'], '0.14.1': ['0.14.0', '0.14.2', '0.14.3']},
+};
+// The C++ of these libraries is part of the host, so an app that has one needs the same version, or one that is tested. In a
+// monorepo, one that the app does not declare may belong to another app.
 export function packageProblems(app, packages = pinned.sets[setFor(app)].packages) {
   const file = join(resolve(app), 'package.json'), own = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const declared = {...own.dependencies, ...own.devDependencies, ...own.peerDependencies};
-  return Object.entries(packages).map(([id, ours]) => ({id, ours, theirs: installed(id, app)?.version, declared: id in declared})).filter(({ours, theirs}) => theirs && theirs !== ours);
+  return Object.entries(packages).map(([id, ours]) => ({id, ours, theirs: installed(id, app)?.version, declared: id in declared})).filter(({ours, theirs}) => theirs && theirs !== ours)
+    .map(found => ({...found, runs: tested[found.id]?.[found.ours]?.includes(found.theirs) ?? false}));
 }
 // Each set of versions has its own host. This is the one with the fewest differences, the first of them if several have as many.
 function setFor(app) {
-  const score = name => packageProblems(app, pinned.sets[name].packages).reduce((sum, {declared}) => sum + (declared ? 100 : 1), 0);
+  const score = name => packageProblems(app, pinned.sets[name].packages).reduce((sum, {declared, runs}) => sum + (declared && !runs ? 100 : 1), 0);
   return Object.keys(pinned.sets).reduce((best, name) => (score(name) < score(best) ? name : best));
 }
 

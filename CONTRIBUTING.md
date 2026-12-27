@@ -25,6 +25,16 @@ scripts/build-native.sh <app directory>     # adds the C++ code of your app's pa
 
 Then [point petasos at it](adapters/e2e/README.md#other-library-versions) with `PETASOS_RN`. On Linux, `docker build --build-arg SETUP=--build -t petasos .` does the first two steps without an Android SDK. The image takes 4.2 GB.
 
+## Accept another patch release of a library
+
+`doctor` accepts a version that differs from the host only when the pair is in `tested` in [src/host.mjs](src/host.mjs). To add one, install that version in an app and run both tests with the published host. They need the checkout above for bundling:
+
+```bash
+export PETASOS_TESTER=<published host>/private/react-native-fantom/build/tester-opt/fantom_tester # `petasos fetch` in the app prints <published host>
+node test/worklets.mjs <app directory>
+node test/gestures.mjs <app directory>
+```
+
 ## Release a version
 
 1. On main, run `npm version patch` (or `minor`). It commits the new version and adds the tag.

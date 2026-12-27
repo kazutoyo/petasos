@@ -7,7 +7,7 @@ import {basename, join, resolve} from 'node:path';
 
 const app = resolve(process.argv[2]);
 const fantom = resolve(process.env.PETASOS_RN ?? '.rn', 'private/react-native-fantom');
-const tester = join(fantom, 'build/tester-opt/fantom_tester');
+const tester = process.env.PETASOS_TESTER ?? join(fantom, 'build/tester-opt/fantom_tester');
 const dir = mkdtempSync(join(fantom, 'worklets-'));
 const steps = [
   ['launch'], ['observe', {advance: 144}], ['observe', {advance: 160}],

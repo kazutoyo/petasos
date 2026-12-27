@@ -62,6 +62,17 @@ try {
   const other = petasos(['doctor']);
   assert.equal(other.status, 1);
   assert.match(other.stdout, /react-native-worklets: the app has 0\.0\.1, the host has/);
+  // Another patch release only passes when it was tested with the host.
+  const version = text => write('node_modules/react-native-worklets/package.json', JSON.stringify({version: text}));
+  assert.equal(pinned.sets[usual].packages['react-native-worklets'], '0.13.3', 'choose tested versions for the new host, here and in src/host.mjs');
+  for (const text of ['0.13.2', '0.13.4']) {
+    version(text);
+    const near = petasos(['doctor']);
+    assert.equal(near.status, 0, text);
+    assert.match(near.stdout, /ok {4}versions of the libraries with C\+\+\nnote  react-native-worklets .* a phone has the C\+\+ of/);
+  }
+  version('0.13.99');
+  assert.equal(petasos(['doctor']).status, 1);
   // Each set of versions has its own host, and an app gets the one with its versions.
   const id = 'react-native-worklets', wanted = pinned.sets[second].packages[id];
   assert.notEqual(wanted, pinned.sets[usual].packages[id]);

@@ -75,6 +75,8 @@ If the app uses native modules that petasos lacks, `open` names them and ends wi
 
 The program that runs the app (the *host*) contains the C++ code of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, in the versions listed in [host.json](host.json). There is one host for Expo SDK 58 and one for SDK 59, and petasos downloads the one that fits your app. For the first three libraries they have the versions that Expo recommended in December 2026.
 
+Some neighboring patch releases of Reanimated, Worklets and Gesture Handler are tested with these hosts, such as an app with Reanimated 4.8.0 on the host with 4.8.1. `doctor` accepts them and prints a note. Any other difference can make the app crash, so `doctor` reports it as a problem.
+
 Do not change versions only for petasos. You can [build a host for your app](CONTRIBUTING.md#build-the-host-yourself) instead, which needs 6 GB of disk space and parts of the Android SDK. A host for another set of versions is added when a real app needs it, so [open an issue](https://github.com/kazutoyo/petasos/issues) if yours does.
 
 </details>

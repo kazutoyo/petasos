@@ -75,6 +75,8 @@ petasos が対応していないネイティブモジュールをアプリが使
 
 アプリを動かすプログラム（ホストと呼びます）には、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが入っています。それぞれのバージョンは [host.json](host.json) に書いてあります。ホストは Expo SDK 58 用と SDK 59 用の 2 種類があり、petasos がアプリに合う方をダウンロードします。はじめの 3 つのライブラリは、2026 年 12 月時点で Expo が推奨するバージョンです。
 
+Reanimated、Worklets、Gesture Handler には、パッチバージョンが違っていても、このホストで動くことをテストした組み合わせがあります（ホストの Reanimated が 4.8.1 で、アプリが 4.8.0 の場合など）。その場合、`doctor` は注意だけを表示します。それ以外の違いはアプリがクラッシュする原因になりうるため、`doctor` は問題として報告します。
+
 petasos のためだけに、アプリのライブラリのバージョンを変えないでください。代わりに、[アプリに合わせたホストをビルド](CONTRIBUTING.md#build-the-host-yourself)（英語）できます。ビルドには、6 GB の空き容量と Android SDK の一部が必要です。ほかのバージョンの組み合わせは、実際に必要なアプリがあれば追加します。必要な場合は [Issue](https://github.com/kazutoyo/petasos/issues) で知らせてください。
 
 </details>
