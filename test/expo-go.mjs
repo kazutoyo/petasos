@@ -26,8 +26,10 @@ async function check(restarted) {
   const proxy = globalThis.NitroModulesProxy;
   const saved = new m.FileSystem.FileSystemFile(m.FileSystem.documentDirectory + 'copy');
   equal(saved.exists, restarted);
-  if (restarted) equal(proxy === NitroModulesProxy, true);
-  equal(NitroModulesProxy.hasHybridObject('NitroFetch'), true);
+  if (restarted) {
+    equal(proxy === NitroModulesProxy, true);
+    equal(NitroModulesProxy.hasHybridObject('NitroFetch'), true);
+  }
   equal(m.ExpoSecureStore.getValueWithKeySync('saved', {}), restarted ? 'secret' : null);
   equal(await call('multiGet', ['saved']), [['saved', restarted ? 'value' : null]]);
   const picker = m.ExponentImagePicker;
@@ -45,6 +47,7 @@ async function check(restarted) {
   await call('multiRemove', ['k']);
   equal(await call('multiGet', ['k']), [['k', null]]);
   appStore().set('saved', 'app value');
+  equal(NitroModulesProxy.hasHybridObject('NitroFetch'), true);
   await call('multiSet', [['k', 'value']]);
   await call('clear');
   equal(await call('getAllKeys'), []);
