@@ -647,6 +647,16 @@
       if (now >= end) fail('NOT_ACTIONABLE', `view ${id} is ${problem}`);
     }
   }
+  // The same for a tab or a button in a header, which have no view of their own.
+  function uncovered(id, timeout = 5000) {
+    for (const end = now + timeout; ; advance(FRAME)) {
+      const item = headerItems.get(id);
+      if (!item) fail('NODE_STALE', `view ${id} is gone`);
+      const p = center(item.node.rect), target = hit(p);
+      if (!item.press || (target && within(target, item.screen))) return p;
+      if (now >= end) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+    }
+  }
   // A list that still moves takes the first touch to stop itself, so wait for it as a person does.
   function settle(id, timeout = 5000) {
     for (const end = now + timeout; now < end && touchedTags(get(id)).some(tag => moving.has(tag));) advance(FRAME);
@@ -695,8 +705,8 @@
         root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()])}};
     },
     perform({id, kind, ms}) {
-      const item = headerItems.get(String(id));
-      if (item && kind === 'tap') return tapAt(center(item.node.rect));
+      const item = String(id).replace(/-title$/, ''); // the text in a tab on Android
+      if (kind === 'tap' && headerItems.has(item)) return tapAt(uncovered(item));
       const f = get(id);
       if (kind === 'scrollIntoView') return scrollIntoView(id);
       if (kind === 'blur') return blur(f);

@@ -52,5 +52,12 @@ try {
       if (lacks) assert.ok(reply.error.endsWith(`Not in petasos: ${lacks}`), reply.error);
     }
   }));
+  // A tab under another view, such as a splash screen, is not pressed. Here nothing of the app is at that point.
+  const js = join(dir, 'tab.js'), hbc = join(dir, 'tab.hbc');
+  writeFileSync(js, "__petasos.headerItems.set('-1', {screen: {}, press() { throw new Error('pressed'); }, node: {rect: {x: 0, y: 0, width: 10, height: 10}}});");
+  execFileSync('node', ['src/pack.mjs', 'android', js, hbc]);
+  const taps = ['-1', '-1-title'].map(id => `$$petasos("perform", {"id": "${id}", "kind": "tap"})`).map(c => c.length + '\n' + c).join('');
+  const replies = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: taps}).stdout.split('\n').filter(l => l.includes('"type":"lc"')).map(l => JSON.parse(l));
+  assert.deepEqual(replies.map(r => r.code), ['NOT_ACTIONABLE', 'NOT_ACTIONABLE']);
   console.log(`PASS ${Object.keys(cases).length} cases`);
 } finally { rmSync(dir, {recursive: true, force: true}); }
