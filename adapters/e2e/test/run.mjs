@@ -23,6 +23,7 @@ try {
   }
   assert.equal(cases.timer.status, 'passed')
   assert.equal(cases.storage.status, 'passed')
+  assert.equal(cases.permissions.status, 'passed')
   const png = cases.storage.artifacts.find(a => a.kind === 'screenshot')
   assert.equal(readFileSync(join(output, 'results', png.path)).toString('hex', 0, 8), '89504e470d0a1a0a')
   assert.equal(cases.disabled.error.code, 'ACTION_FAILED')
@@ -35,6 +36,8 @@ try {
   assert.match(cases.swallowed.error.message, /Not in petasos: Pay\.now/)
   assert.ok(cases.crash.durationMs < 2000 && cases.hang.durationMs < 2000)
   assert.equal(cli.status, 3)
+  assert.throws(() => petasos().validateApp({ permissions: { camra: 'deny' } }, { targetName: 'a' }), /target "a" app.permissions: petasos knows no permission "camra"/)
+  assert.throws(() => petasos().validateApp({ permissions: { camera: 'no' } }, { targetName: 'a' }), /must be one of grant, deny, reset/)
   // Exercise lifecycle paths that interrupt a normal CLI run.
   const options = { tester: './test/host.mjs', bundle: 'fake.bundle', platform: 'ios', env: { RECORD: record } }
   const controller = new AbortController()
@@ -51,8 +54,8 @@ try {
   await engine.dispose(context)
 
   const hosts = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  assert.equal(hosts.length, 12)
-  assert.equal(new Set(hosts.map(([, path]) => path)).size, 9)
+  assert.equal(hosts.length, 15)
+  assert.equal(new Set(hosts.map(([, path]) => path)).size, 10)
   for (const [pid, path] of hosts) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
     assert.ok(!existsSync(path))

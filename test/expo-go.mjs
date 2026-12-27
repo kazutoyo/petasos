@@ -135,7 +135,7 @@ async function check(restarted) {
   equal(event, state);
   equal([state.type, state.isConnected, state.details.isConnectionExpensive], ['wifi', true, false]);
   equal(state.isInternetReachable, ios ? undefined : true);
-  __petasos.permission.prompt = async () => 'granted';
+  __petasos.permissionDialog = async () => 'granted';
   equal((await m.ExpoNotificationPermissionsModule.requestPermissionsAsync()).granted, true);
   equal(await __turboModuleProxy('NativeRNFBTurboMessaging').hasPermission(), 1);
   __petasos.permission('contacts', 'granted');

@@ -197,7 +197,7 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 
 Not there yet, among others: AsyncStorage, Secure Store and SQLite.
 
-Audio and video play without sound or picture. Permission requests are refused, because nobody is there to accept them.
+Audio and video play without sound or picture. A permission request is refused, unless an e2e test [grants it or answers the dialog](adapters/e2e/README.md#permissions).
 
 </details>
 

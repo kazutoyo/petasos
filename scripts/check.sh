@@ -10,10 +10,10 @@ report() { for name; do if [ "$(cat "$log/$name.status")" = 0 ]; then echo "ok  
 run ios scripts/test.sh ios & run android scripts/test.sh android & wait
 report ios android
 texts=; [ "$(uname)" = Darwin ] || texts=android # the fonts of iOS only come with macOS
-run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run expo-go node test/expo-go.mjs & run unsupported node test/unsupported.mjs & run draft node test/draft.mjs & run package node test/package.mjs & native=
+run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run expo-go node test/expo-go.mjs & run permissions node test/permissions.mjs & run unsupported node test/unsupported.mjs & run draft node test/draft.mjs & run package node test/package.mjs & native=
 if has NITRO MMKV; then native=nitro; run nitro node test/nitro.mjs & else echo "skip  nitro (needs scripts/build-native.sh with an app that has MMKV)"; fi
 if has NITRO UNISTYLES GESTURES; then native="$native modules"; run modules node test/modules.mjs & else echo "skip  modules (needs scripts/build-native.sh with an app that has Unistyles and Gesture Handler)"; fi
 run assets node test/assets.mjs & run intl node test/intl.mjs & run engine npm test & run e2e sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run' &
 run network node test/network.mjs & run text node test/text.mjs $texts & run e2e-network sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & wait
-report assets intl keyboard expo expo-go unsupported draft package $native network text engine e2e e2e-network
+report assets intl keyboard expo expo-go permissions unsupported draft package $native network text engine e2e e2e-network
 exit $failed

@@ -1,4 +1,7 @@
-import { test, expect } from 'e2e'
+import { test as base, expect } from 'e2e'
+import type { Device } from '../index.d.mts'
+
+const test = base.extend<{ device: Device }>()
 
 test('timer', async ({ screen }) => {
   await expect(screen.getByRole('button', { name: 'Start' })).toBeVisible()
@@ -24,6 +27,19 @@ test('storage', async ({ app, screen }) => {
   await app.clearState()
   await expect(email).toHaveValue('')
   await app.screenshot('cleared')
+})
+
+test('permissions', async ({ app, screen, device }) => {
+  await expect(screen.getByText('permissions {"camera":"deny"}')).toBeVisible()
+  await device.openApp('com.example.fake', { relaunch: true, permissions: { photos: 'reset' } })
+  await expect(screen.getByText('permissions {"photos":"reset"}')).toBeVisible()
+  await device.alert('dismiss')
+  await expect(screen.getByText('alert dismiss')).toBeVisible()
+  await app.restart()
+  await expect(screen.getByText('permissions {"camera":"deny"}')).toBeVisible()
+  const failure = (call: Promise<void>) => call.then(() => '', error => String(error.message))
+  expect(await failure(device.openApp('com.example.fake', { permissions: { camra: 'deny' } as object }))).toContain('knows no permission "camra"')
+  expect(await failure(device.openApp('com.example.other'))).toContain('only runs the app under test')
 })
 
 test('disabled', async ({ screen }) => { await screen.getByText('Disabled').tap({ timeout: 500 }) })

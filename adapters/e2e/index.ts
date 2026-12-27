@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
-  defineEngine, EngineError, resolveExpression, type EngineAttemptContext, type EngineCleanupContext,
-  type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
+  ConfigurationError, defineEngine, EngineError, resolveExpression, TestError, type EngineAttemptContext, type EngineCleanupContext,
+  type EngineAppInfo, type EngineFixtureContext, type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
 } from '@e2e-dev/core/engine'
 import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
@@ -27,6 +27,23 @@ type HostNode = Pick<SemanticNode, 'role' | 'name' | 'text' | 'value' | 'testId'
   id: string, placeholder?: string, children: HostNode[]
 }
 type Context = EngineCleanupContext
+type Permissions = Readonly<Record<string, string | undefined>> | 'all'
+
+// The names of @e2e-dev/mobile, and tracking.
+const PERMISSIONS = ['camera', 'microphone', 'photos', 'contacts', 'notifications', 'calendar', 'location', 'reminders', 'motion', 'siri', 'media-library', 'tracking']
+const STATES = ['grant', 'deny', 'reset']
+const badConfig = (message: string) => new ConfigurationError('INVALID_CONFIG', message)
+const badArgument = (message: string) => new TestError('INVALID_ARGUMENT', message)
+function permissionStates(permissions: Permissions, where: string, refuse: (message: string) => Error) {
+  if (permissions === 'all') return Object.fromEntries([...PERMISSIONS, 'location-always'].map(name => [name, 'grant']))
+  if (permissions === null || typeof permissions !== 'object') throw refuse(`${where} must be 'all' or an object`)
+  const entries = Object.entries(permissions).filter(([, state]) => state !== undefined)
+  for (const [name, state] of entries) {
+    if (!PERMISSIONS.includes(name)) throw refuse(`${where}: petasos knows no permission "${name}". Use ${PERMISSIONS.join(', ')}`)
+    if (!STATES.includes(state!)) throw refuse(`${where}.${name} must be one of ${STATES.join(', ')}, got ${JSON.stringify(state)}`)
+  }
+  return Object.fromEntries(entries)
+}
 type Swipe = Extract<LocatorAction, { kind: 'swipe' }>
 
 function budget(context: Context) {
@@ -47,6 +64,7 @@ export function petasos(options: PetasosOptions = {}) {
   let bundle = options.bundle && resolve(options.bundle)
   let network = options.network
   let attempt: EngineAttemptContext
+  let permissions: Record<string, string | undefined> | undefined
   let files: string | undefined
   let host: ReturnType<typeof spawnHost>
   let lastRead: number | undefined
@@ -90,7 +108,7 @@ export function petasos(options: PetasosOptions = {}) {
     await host.request(command, arg, context)
   }
 
-  async function launch(context: Context) {
+  async function launch(context: Context, states = permissions) {
     context.signal.throwIfAborted()
     snapshot = undefined
     nodes.clear()
@@ -99,7 +117,7 @@ export function petasos(options: PetasosOptions = {}) {
     }, attempt, network, error => { unsupported ??= error })
     try {
       if (video) await record(context)
-      await act('launch', { platform, ...device, appKey }, context)
+      await act('launch', { platform, ...device, appKey, permissions: states }, context)
     } catch (error) {
       await host.stop()
       throw error
@@ -119,14 +137,14 @@ export function petasos(options: PetasosOptions = {}) {
     files = undefined
   }
 
-  async function restart(context: Context, reset = false) {
+  async function restart(context: Context, reset = false, states?: typeof permissions) {
     const remaining = budget(context)
     await host.stop()
     if (reset) {
       rmSync(files!, { recursive: true, force: true })
       mkdirSync(files!, { mode: 0o700 })
     }
-    await launch(remaining())
+    await launch(remaining(), states)
   }
 
   function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
@@ -141,8 +159,33 @@ export function petasos(options: PetasosOptions = {}) {
     return act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, context)
   }
 
+  // The part of @e2e-dev/mobile's `device` that works here, with the same names.
+  function deviceFixture(context: EngineFixtureContext) {
+    return context.fixture('device', {
+      async openApp(app: string, { relaunch, permissions, ...other }: { relaunch?: boolean, permissions?: Permissions } = {}) {
+        if (context.app.bundleId && app !== context.app.bundleId)
+          throw new EngineError('UNSUPPORTED_CAPABILITY', `petasos only runs the app under test, ${context.app.bundleId}, not ${app}`, { retryable: false })
+        const unknown = Object.entries(other).find(([, value]) => value !== undefined)
+        if (unknown) throw new EngineError('UNSUPPORTED_CAPABILITY', `device.openApp({ ${unknown[0]} })`, { retryable: false })
+        const states = permissions && permissionStates(permissions, 'device.openApp({ permissions })', badArgument)
+        // On a phone, a changed permission ends the app too.
+        if (relaunch || states) await restart(context.operation(), false, states)
+      },
+      async alert(action: 'accept' | 'dismiss') {
+        if (action !== 'accept' && action !== 'dismiss')
+          throw badArgument(`device.alert takes 'accept' or 'dismiss', got ${JSON.stringify(action)}`)
+        await act('alert', { action }, context.operation())
+      },
+    }, { openApp: { kind: 'resource', label: app => app }, alert: { kind: 'resource', label: action => action } })
+  }
+
   return defineEngine({
     name: 'petasos', version, spiVersion: 1, platform, isolation: 'attempt',
+    grantsAllPermissions: true,
+    validateApp({ permissions }, { targetName }) {
+      if (permissions) permissionStates(permissions, `target "${targetName}" app.permissions`, badConfig)
+    },
+    fixtures: { device: deviceFixture },
     // Once per run, before the first test: Metro alone knows whether the app has changed.
     async prepare({ projectRoot, env, signal }) {
       if (options.bundle) return
@@ -150,7 +193,8 @@ export function petasos(options: PetasosOptions = {}) {
       await promisify(execFile)(process.execPath, [cli, ...args], { cwd: projectRoot, env, signal, maxBuffer: 1 << 28 })
         .catch(error => { throw new EngineError('ENGINE_FAILURE', (error.stderr || error.message).trim(), { retryable: false }) })
     },
-    async init({ projectRoot }) {
+    async init({ projectRoot, app }: { projectRoot: string, app?: EngineAppInfo }) {
+      permissions = app?.allPermissions ? permissionStates('all', '', badConfig) : app?.permissions
       if (options.bundle) return
       const project = findProject(projectRoot)
       bundle = join(project, 'build', platform + '.hbc')

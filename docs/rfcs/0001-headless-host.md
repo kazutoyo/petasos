@@ -148,7 +148,7 @@ Drawing
 
 - Images are drawn with macOS's decoder, or on Linux with one for PNG, JPEG and WebP only. Other formats, such as GIF on Linux, stay empty. Animated images show their first frame. In SVG, fills with gradients and patterns, clip paths, masks, text and filters are missing.
 - Tab bars, sheets, blur and Liquid Glass are approximations. The positions of the iOS tab bar and sheet were compared with an iPhone 17 simulator. The Android ones come from the libraries' sources and Material's sizes, and were not compared with a device.
-- Alerts, action sheets, permission dialogs, menus, the status bar and the keyboard are not drawn. Permission requests are always refused.
+- Alerts, action sheets, permission dialogs, menus, the status bar and the keyboard are not drawn. A permission request is refused, unless an e2e test names the permission.
 - Screens and sheets appear without sliding in, although their events take as long as on a device.
 - A sheet stays at its first detent and cannot be dragged. `modal` and `pageSheet` screens fill the whole screen.
 - Android's `elevation` shadows and inset `boxShadow` are missing.

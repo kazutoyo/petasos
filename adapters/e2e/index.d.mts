@@ -1,4 +1,4 @@
-import type { Engine } from '@e2e-dev/core/engine'
+import type { EngineHandle } from '@e2e-dev/core/engine'
 import type { Network } from '../../src/network.mjs'
 
 export interface PetasosOptions {
@@ -19,4 +19,13 @@ export interface PetasosOptions {
   env?: Record<string, string>
 }
 export type { Network }
-export function petasos(options?: PetasosOptions): Engine
+
+export type PermissionName = 'camera' | 'microphone' | 'photos' | 'contacts' | 'notifications' | 'calendar' | 'location' | 'reminders' | 'motion' | 'siri' | 'media-library' | 'tracking'
+/** The part of the `device` of `@e2e-dev/mobile` that works in petasos. */
+export interface Device {
+  /** Brings the app to the front. `relaunch` or `permissions` starts it again and keeps its storage. */
+  openApp(app: string, options?: { relaunch?: boolean, permissions?: Partial<Record<PermissionName, 'grant' | 'deny' | 'reset'>> | 'all' }): Promise<void>
+  /** Answers the permission dialog that is open. */
+  alert(action: 'accept' | 'dismiss'): Promise<void>
+}
+export function petasos(options?: PetasosOptions): EngineHandle<{ device: Device }, 'ios' | 'android', 'attempt'>

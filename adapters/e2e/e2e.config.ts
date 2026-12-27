@@ -8,5 +8,6 @@ export default {
       platform: 'ios', bundle: 'fake.bundle', tester: './test/host.mjs',
       env: { RECORD: process.env.RECORD! },
     }),
+    app: { bundleId: 'com.example.fake', permissions: { camera: 'deny' } },
   }],
 }

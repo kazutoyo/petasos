@@ -72,6 +72,44 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 - Secure fields omit text and values. Screenshots show a password as dots.
 - `npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`. The video plays in the app's time, as on a phone. Drawing every frame makes the test much slower, so record only when you want to watch.
 
+## Permissions
+
+petasos refuses a permission as soon as the app asks for it. To test something else, name the permission in the target:
+
+```ts
+app: { linkBase: 'myapp://', permissions: { camera: 'grant', location: 'reset' } },
+```
+
+| State | What the app sees |
+|---|---|
+| `grant` | The permission is granted. `permissions: 'all'` grants every one |
+| `deny` | On iOS the user has refused, and no dialog opens. On Android the app has lost the permission and asks again, as on an emulator |
+| `reset` | The app has not asked yet. When it does, the dialog stays open until the test answers it |
+
+One test can start the app with other permissions, and answer the dialog:
+
+```ts
+import { test as base, expect } from 'e2e'
+import type { Device } from 'petasos/e2e'
+
+const test = base.extend<{ device: Device }>()
+
+test('shows what to do without the camera', async ({ screen, device }) => {
+  await device.openApp('com.example.myapp', { relaunch: true, permissions: { camera: 'reset' } })
+  await screen.getByText('Scan a code').tap()
+  await device.alert('dismiss') // or 'accept'
+  await expect(screen.getByText('Allow the camera in Settings')).toBeVisible()
+})
+```
+
+`openApp` and `alert` have the same names as in `@e2e-dev/mobile`, so the test also runs on a simulator. The other functions of its `device` are not there.
+
+- The names are those of `@e2e-dev/mobile` and `tracking`: `camera`, `microphone`, `photos`, `contacts`, `notifications`, `calendar`, `location`, `reminders`, `motion`, `siri` and `media-library`. Another name is an error.
+- petasos does not draw the dialog and does not list its buttons. While it is open, a tap fails and says so.
+- The app gets the permission, not what it protects. There is no camera picture and no position, so using them fails with `Not in petasos: ...`.
+- Permissions last over `app.restart()`, as storage does. Those of the target are set again at each start.
+- `device.alert` only answers permission dialogs, not `Alert.alert()` of React Native.
+
 ## Networking
 
 By default the function in `petasos/network.mts` answers the app's requests. It gets a standard Request and returns a Response or a promise. A request without an answer fails, and its method and URL are in the log. There is no fallback to the internet. A target can have its own function:

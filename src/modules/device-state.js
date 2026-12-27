@@ -36,7 +36,7 @@
     if (action === 'request') {
       if (current.granted || !canAskAgain) return Promise.resolve(current);
       // A driver can return a promise that resolves when the dialog is answered.
-      return Promise.resolve(permission.prompt?.(name) ?? 'denied').then(answer => permission(name, answer));
+      return Promise.resolve(p.permissionDialog?.(name) ?? 'denied').then(answer => permission(name, answer));
     }
     // ponytail: Android shows a rationale after one refusal, then blocks further prompts.
     if (action === 'undetermined') states.delete(name);

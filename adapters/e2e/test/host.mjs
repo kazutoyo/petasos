@@ -9,10 +9,12 @@ const rect = { x: 0, y: 0, width: 320, height: 640 }
 const node = (id, props = {}) => ({ id, name: id, role: 'button', states: {}, rect, children: [], ...props })
 let virtualMs = 0
 let timer = Infinity
+let permissions, alert
 function run(command, arg) {
   switch (command) {
     case 'launch':
       if (arg.appKey === 'broken') throw Error('launch failed')
+      permissions = arg.permissions
       console.log('host ready')
       console.log('{"event":"started"}')
       return {}
@@ -24,11 +26,15 @@ function run(command, arg) {
           node('Email', { role: 'textbox', value: existsSync(file) ? readFileSync(file, 'utf8') : '' }),
           ...existsSync(file) ? [node('Password', { role: 'textbox', states: { secure: true }, text: 'private', value: 'private' })] : [],
           node('Disabled', { states: { disabled: true } }), node('Crash'), node('Hang'), node('Lacking'),
+          node('permissions', { role: 'text', text: 'permissions ' + JSON.stringify(permissions) }), node('alert', { role: 'text', text: 'alert ' + alert }),
           node('toast', { role: 'text', text: 'Ready', states: { hidden: virtualMs < timer || virtualMs >= timer + 3000 } }),
         ] }) }
     case 'fill':
       if (arg.id !== 'Email') throw Error('wrong input')
       writeFileSync(file, arg.text)
+      return {}
+    case 'alert':
+      alert = arg.action
       return {}
     case 'swipe':
       if (arg.from.y <= arg.to.y || !arg.ms) throw Error('expected finger to move up')

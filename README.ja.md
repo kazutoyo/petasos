@@ -197,7 +197,7 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 
 AsyncStorage、Secure Store、SQLite などのモックは、まだありません。
 
-音声と動画は再生の動作だけを再現し、音も映像も出ません。権限の要求は、許可する人がいないため、拒否されたものとして扱います。
+音声と動画は再生の動作だけを再現し、音も映像も出ません。権限の要求は拒否されます。e2e のテストでは、[許可したり、ダイアログに答えたりできます](adapters/e2e/README.md#permissions)。
 
 </details>
 

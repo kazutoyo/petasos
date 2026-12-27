@@ -678,12 +678,37 @@
   petasos.addImage = (uri, base64, file) => { assets[uri] = file ?? 'data:;base64,' + base64; host.registerAsset(uri, assets[uri]); return petasos.imageSize(uri); };
   // Loads a font file of the app under the family name that the app uses for it.
   petasos.loadFont = (family, uri) => { if (assets[uri]) host.registerFont(`${family}\n${assets[uri]}`); };
+  // --- Permission dialogs. They stay open for the permissions that a test names. Nobody answers the others, so they are refused. ---
+  const dialogs = [], touches = ['perform', 'fill', 'tapAt', 'swipe', 'type', 'press', 'dismissKeyboard', 'back'];
+  function setPermissions(states) {
+    const {permission, persistentMap} = petasos, named = persistentMap('dialogs');
+    for (const [name, state] of Object.entries(states)) {
+      permission(name, 'undetermined');
+      // Android forgets that the app has asked when a tool revokes a permission, so it asks again. iOS records a refusal.
+      if (state === 'grant' || (state === 'deny' && ios)) permission(name, state === 'grant' ? 'granted' : 'denied');
+      named.set(name, true);
+    }
+  }
+  petasos.permissionDialog = name => {
+    if (!petasos.persistentMap('dialogs').has(name === 'location-always' ? 'location' : name)) return 'denied';
+    let dialog = dialogs.find(d => d.name === name);
+    if (!dialog) dialogs.push(dialog = {name, ...Promise.withResolvers()});
+    return dialog.promise;
+  };
   const commands = {
+    alert({action}) {
+      for (const end = now + 5000; !dialogs.length && now < end;) advance(FRAME);
+      const dialog = dialogs.shift() ?? fail('NOT_ACTIONABLE', 'no permission dialog is open. One opens when the app asks for a permission that app.permissions or device.openApp names');
+      globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => dialog.resolve(action === 'accept' ? 'granted' : 'denied'));
+      flush();
+      advance(FRAME);
+    },
     respond(answer) {
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => petasos.respond(answer));
       flush();
     },
-    launch({width, height, scale, appKey, initialProps = {}, url = null, explore = false} = {}) {
+    launch({width, height, scale, appKey, initialProps = {}, url = null, explore = false, permissions} = {}) {
+      if (permissions) setPermissions(permissions);
       exploring = explore;
       const registry = globalThis.RN$AppRegistry;
       if (!registry) fail('APP_CRASHED', 'the bundle did not finish loading');
@@ -750,6 +775,7 @@
     const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now, inFlight: petasos.inFlight ?? 0}));
     try {
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
+      if (dialogs.length && touches.includes(name)) fail('NOT_ACTIONABLE', `the permission dialog for ${dialogs[0].name} covers the app. Answer it with device.alert('accept') or device.alert('dismiss')`);
       const value = commands[name](arg) ?? {};
       if (name !== 'report' && name !== 'screenshot') {
         if (globalThis.RN$hasHandledFatalException()) fail('APP_CRASHED', `the app crashed: ${crash?.message ?? 'see the log'}`);
