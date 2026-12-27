@@ -4,7 +4,7 @@ Please report a vulnerability [privately on GitHub](https://github.com/kazutoyo/
 
 ## How petasos reaches you
 
-- **The npm package** has no dependencies and no install scripts. GitHub Actions hands each version to npm without a stored token ([workflow](.github/workflows/npm.yml)), and a maintainer approves it with two-factor authentication. Version 0.0.1 was published by hand.
+- **The npm package** has no dependencies and no install scripts. GitHub Actions publishes each version without a stored token ([workflow](.github/workflows/npm.yml)), after its tests passed and a maintainer approved the job on GitHub. Version 0.0.1 was published by hand.
 - **The compiled host** is built by [GitHub Actions](.github/workflows/host.yml) and attached to a GitHub release. The npm package contains its SHA-256, and petasos does not unpack a download with another one.
 
 ## What petasos runs

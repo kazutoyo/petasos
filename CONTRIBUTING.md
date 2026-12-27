@@ -27,5 +27,5 @@ Then [point petasos at it](adapters/e2e/README.md#other-library-versions) with `
 ## Release a version
 
 1. On main, run `npm version patch` (or `minor`). It commits the new version and adds the tag.
-2. `git push --follow-tags`. [npm.yml](.github/workflows/npm.yml) tests the tag and hands the package to npm.
-3. Look at it with `npm stage list petasos` and `npm stage view <id>`, then publish it with `npm stage approve <id>`, or do both under "Staged Packages" on npmjs.com.
+2. `git push --follow-tags`. [npm.yml](.github/workflows/npm.yml) tests the tag and then waits.
+3. Approve the `npm` environment: open the run on GitHub in a browser, also on a phone, and choose "Review deployments". The job then publishes the version.
