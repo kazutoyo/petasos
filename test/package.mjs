@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {execFile, execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
@@ -24,8 +24,8 @@ try {
 
   // A small archive in the place of the real one.
   const system = `${process.platform}-${process.arch}`, manifest = join(install, 'host.json'), pinned = JSON.parse(readFileSync(manifest, 'utf8'));
-  const release = join(dir, 'release', pinned.tag), archive = join(release, `${pinned.tag}-${system}.tar.gz`), tester = 'private/react-native-fantom/build/tester-opt/fantom_tester';
-  for (const file of [tester, 'private/react-native-fantom/build/hermesc/hermesc']) chmodSync(write('fake/' + file, 'host'), 0o755); write('fake/prebuilt.json', JSON.stringify(pinned)); mkdirSync(release, {recursive: true});
+  const [usual, second] = Object.keys(pinned.sets), named = set => `${pinned.tag}-${set}-${system}`, release = join(dir, 'release', pinned.tag), archive = join(release, `${named(usual)}.tar.gz`), tester = 'private/react-native-fantom/build/tester-opt/fantom_tester';
+  for (const file of [tester, 'private/react-native-fantom/build/hermesc/hermesc']) chmodSync(write('fake/' + file, 'host'), 0o755); write('fake/prebuilt.json', JSON.stringify(pinned.sets[usual])); mkdirSync(release, {recursive: true});
   execFileSync('tar', ['-czf', archive, '-C', join(dir, 'fake'), '.']);
   const from = {PETASOS_DOWNLOAD: 'file://' + join(dir, 'release')}, left = () => (existsSync(env.PETASOS_CACHE) ? readdirSync(env.PETASOS_CACHE) : []);
   const wrong = petasos(['fetch'], from);
@@ -36,19 +36,20 @@ try {
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /could not be downloaded[^]*PETASOS_RN/);
   assert.deepEqual(left(), []);
-  writeFileSync(manifest, JSON.stringify({...pinned, sha256: {[system]: createHash('sha256').update(readFileSync(archive)).digest('hex')}}));
+  const digest = createHash('sha256').update(readFileSync(archive)).digest('hex'), withDigests = sha256 => JSON.stringify({...pinned, sets: Object.fromEntries(Object.entries(pinned.sets).map(([set, {packages}]) => [set, {packages, sha256}]))});
+  writeFileSync(manifest, withDigests({[system]: digest}));
   write('node_modules/react-native/package.json', '{"version": "0.99.0"}');
   assert.match(petasos(['doctor']).stdout, /not downloaded yet/);
   const same = await Promise.all([1, 2, 3].map(() => promisify(execFile)(process.execPath, [bin, 'fetch'], {cwd: dir, env: {...env, ...from}}))); // at once
-  const host = join(env.PETASOS_CACHE, `${pinned.tag}-${system}`);
+  const host = join(env.PETASOS_CACHE, named(usual));
   for (const {stdout} of same) assert.equal(stdout, host + '\n');
-  assert.deepEqual(left(), [`${pinned.tag}-${system}`]);
+  assert.deepEqual(left(), [named(usual)]);
   assert.equal(petasos(['fetch'], {PETASOS_DOWNLOAD: 'file:///nowhere'}).stdout, host + '\n'); // now offline
 
   rmSync(join(host, 'private/react-native-fantom/build/hermesc'), {recursive: true}); // an incomplete one is replaced
   assert.equal(petasos(['fetch'], from).stdout, host + '\n');
   assert.ok(existsSync(join(host, 'private/react-native-fantom/build/hermesc/hermesc')));
-  assert.deepEqual(left(), [`${pinned.tag}-${system}`]);
+  assert.deepEqual(left(), [named(usual)]);
   const nowhere = petasos(['doctor'], {PETASOS_RN: '/nowhere'});
   assert.equal(nowhere.status, 1);
   assert.match(nowhere.stdout, /PETASOS_RN is \/nowhere/);
@@ -61,7 +62,14 @@ try {
   const other = petasos(['doctor']);
   assert.equal(other.status, 1);
   assert.match(other.stdout, /react-native-worklets: the app has 0\.0\.1, the host has/);
-  writeFileSync(manifest, JSON.stringify({...pinned, sha256: {}}));
+  // Each set of versions has its own host, and an app gets the one with its versions.
+  const id = 'react-native-worklets', wanted = pinned.sets[second].packages[id];
+  assert.notEqual(wanted, pinned.sets[usual].packages[id]);
+  write(`node_modules/${id}/package.json`, JSON.stringify({version: wanted}));
+  assert.match(petasos(['doctor']).stdout, /ok {4}versions of the libraries with C\+\+\n.*not downloaded yet/);
+  copyFileSync(archive, join(release, `${named(second)}.tar.gz`));
+  assert.equal(petasos(['fetch'], from).stdout, join(env.PETASOS_CACHE, named(second)) + '\n');
+  writeFileSync(manifest, withDigests({}));
   assert.match(petasos(['doctor']).stdout, /There is no host for/);
 
   // A test with the real host.

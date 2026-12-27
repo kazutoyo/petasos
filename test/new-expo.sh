@@ -1,8 +1,9 @@
 #!/bin/bash
 # The README's steps with the app that create-expo-app makes today, so that a release of Expo which breaks them is noticed.
-# Needs npm, and downloads the host that host.json names. usage: test/new-expo.sh
+# Needs npm, and downloads the host that host.json names for the app.
+# usage: test/new-expo.sh [tag of the template, such as next. Without it, the one that create-expo-app chooses]
 set -euo pipefail
-cd "$(dirname "$0")/.."; dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+template=default${1:+@$1}; cd "$(dirname "$0")/.."; dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
 export CI=1 NO_COLOR=1 EXPO_NO_TELEMETRY=1
 npm pack --silent --pack-destination "$dir" >/dev/null; mv "$dir"/petasos-*.tgz "$dir/petasos.tgz"
 cd "$dir"
@@ -12,7 +13,7 @@ step() { # name, text that has to be in the output, command
   echo "ok    $name ($((SECONDS - start)) s)"
 }
 app() { (cd app && "$@"); }
-step 'create-expo-app' '' npx --yes create-expo-app@latest app --yes
+step 'create-expo-app' '' npx --yes create-expo-app@latest app --yes --template "$template"
 app node -p '"      Expo " + require("expo/package.json").version + ", React Native " + require("react-native/package.json").version'
 step 'install' '' app npm install -D --no-audit --no-fund "$dir/petasos.tgz"
 step 'doctor' 'ok    versions of the libraries with C++' app npx petasos doctor

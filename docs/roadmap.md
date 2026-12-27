@@ -11,7 +11,7 @@ The steps below are in order. Each one ends with a check that anyone can run.
 | 3. `petasos init` and `petasos open` (done) | Set up an app with one command and look at its screens with another. `open` bundles every time and packs only when something changed, and so does e2e with petasos as its engine. `init` lists the native modules that the app used and petasos lacks, with drafts that a coding agent fills in from the native source | Both commands work on an Expo app and a bare React Native app. A second `init` keeps edited files. A change to the app always shows the next time. |
 | 4. Small and cloud machines (done, on Docker and in a Claude Code cloud session) | Run on a plain Ubuntu machine with 1 CPU, without a JDK, the Android SDK or a network connection during the tests | A clean container in CI does it, and prints the time of bundling, packing and testing separately. |
 | 5. Mocks compared with devices | See which answers of a mock were recorded on a device, read from the native source, or simplified | A recorder notes what native modules answer while tests or `e2e explore` use the app on a device. Without a list of allowed values it keeps only their types. petasos gives the same answers, and a wrong one put in on purpose is found. |
-| 6. A second set of library versions | Use a downloaded host with more than one version of React Native, Reanimated and the others | Two sets are built in CI and the right one is chosen for an app. |
+| 6. A second set of library versions (done, for Expo SDK 58 and 59) | Use a downloaded host with more than one version of Reanimated and the others | Two sets are built in CI and the right one is chosen for an app. |
 
 ## Decisions
 

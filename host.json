@@ -1,16 +1,35 @@
 {
-  "tag": "host-808703568b96",
-  "packages": {
-    "react-native-gesture-handler": "3.3.0",
-    "react-native-mmkv": "4.3.2",
-    "react-native-nitro-modules": "0.37.1",
-    "react-native-reanimated": "4.7.1",
-    "react-native-unistyles": "3.8.1",
-    "react-native-worklets": "0.13.3"
-  },
-  "sha256": {
-    "darwin-arm64": "0dc75513e754a2410e095041172ff8ae5115f9b293a1f8da2588854faff61629",
-    "linux-arm64": "cadaa62932dec4c3018168ee74af2af70d9bdf7318be1dfccb9b1505b193c01d",
-    "linux-x64": "843b1d93259655aec8d0f00161c096c266a98ab866f01ed8111b5f9bff8840b2"
+  "tag": "host-4af022f8c237",
+  "sets": {
+    "sdk58": {
+      "packages": {
+        "react-native-gesture-handler": "3.3.0",
+        "react-native-mmkv": "4.3.2",
+        "react-native-nitro-modules": "0.37.1",
+        "react-native-reanimated": "4.7.1",
+        "react-native-unistyles": "3.8.1",
+        "react-native-worklets": "0.13.3"
+      },
+      "sha256": {
+        "darwin-arm64": "7e55a7dbc52bf5f50e6015ded94737d8d110b77e48593399a892956f213a85d9",
+        "linux-arm64": "9717367ce406ae438cafaf5b70b63de4a49f7200029d03f38eeba737cc1c63fc",
+        "linux-x64": "4ff437ceae1caac0bc6bf440a228b9829bc2ac465b91d2805e4f436bfaf1ffdb"
+      }
+    },
+    "sdk59": {
+      "packages": {
+        "react-native-gesture-handler": "3.5.2",
+        "react-native-mmkv": "4.3.2",
+        "react-native-nitro-modules": "0.37.2",
+        "react-native-reanimated": "4.8.1",
+        "react-native-unistyles": "3.9.1",
+        "react-native-worklets": "0.14.1"
+      },
+      "sha256": {
+        "darwin-arm64": "358aeefc72046b8e8e7da285c220fe85cf1314e8b3e27c55e52e88039c054de7",
+        "linux-arm64": "e81cb5d9f9e6a7ac6f0477ba99d6aa7dc146bb6b06de54a3756a168b9df6a9d2",
+        "linux-x64": "437df3bc4c0ad520f5d016bec5a22dacd072f6711d960e2129dd5c8dbfec6365"
+      }
+    }
   }
 }

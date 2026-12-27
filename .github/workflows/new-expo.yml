@@ -1,4 +1,5 @@
-# Opens the app that create-expo-app makes today, on every change and once a day, because Expo changes without us.
+# Opens the app that create-expo-app makes today, on every change and once a day, because Expo changes without us. Also the one
+# of the next SDK, which is 59 now and has a host of its own. It fails when that SDK needs a new set in prebuilt/.
 # Apart from host.yml, so that a new release of Expo does not keep a host from being published.
 name: new Expo app
 on:
@@ -20,6 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, ubuntu-24.04]
+        template: ['', next]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -30,4 +32,4 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: test/new-expo.sh
+      - run: test/new-expo.sh ${{ matrix.template }}

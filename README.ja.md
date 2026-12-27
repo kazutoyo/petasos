@@ -31,7 +31,7 @@
 
 必要なものは次のとおりです。
 
-- **アプリ:** Expo または React Native のアプリ。パッケージが `node_modules` にインストールされていること。React Native 0.86 と 0.88、Expo SDK 57 と 58 で動作を確認しています
+- **アプリ:** Expo または React Native のアプリ。パッケージが `node_modules` にインストールされていること。React Native 0.88 と 0.89、Expo SDK 58 と 59 で動作を確認しています
 - **Node:** 22.23 以降、または 24.8 以降
 - **マシン:** macOS 14 以降の Apple シリコン搭載 Mac、または Ubuntu 24.04 などの Linux（glibc 2.39 以降）
 
@@ -73,9 +73,9 @@ petasos が対応していないネイティブモジュールをアプリが使
 <details>
 <summary><b><code>doctor</code> でライブラリのバージョンが合わないと表示されたら</b></summary>
 
-アプリを動かすプログラム（ホストと呼びます）には、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが入っています。それぞれのバージョンは [host.json](host.json) に書いてあります。はじめの 3 つは、2026 年 12 月時点で Expo SDK 58 が推奨するバージョンです。
+アプリを動かすプログラム（ホストと呼びます）には、Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles の C++ コードが入っています。それぞれのバージョンは [host.json](host.json) に書いてあります。ホストは Expo SDK 58 用と SDK 59 用の 2 種類があり、petasos がアプリに合う方をダウンロードします。はじめの 3 つのライブラリは、2026 年 12 月時点で Expo が推奨するバージョンです。
 
-petasos のためだけに、アプリのライブラリのバージョンを変えないでください。代わりに、[アプリに合わせたホストをビルド](CONTRIBUTING.md#build-the-host-yourself)（英語）できます。ビルドには、6 GB の空き容量と Android SDK の一部が必要です。今後はほかのバージョンの組み合わせのホストもダウンロードできるようにする[予定](docs/roadmap.md)です。
+petasos のためだけに、アプリのライブラリのバージョンを変えないでください。代わりに、[アプリに合わせたホストをビルド](CONTRIBUTING.md#build-the-host-yourself)（英語）できます。ビルドには、6 GB の空き容量と Android SDK の一部が必要です。ほかのバージョンの組み合わせは、実際に必要なアプリがあれば追加します。必要な場合は [Issue](https://github.com/kazutoyo/petasos/issues) で知らせてください。
 
 </details>
 

@@ -31,7 +31,7 @@
 
 You need:
 
-- **An app** made with Expo or React Native, with its packages installed in `node_modules`. Tested with React Native 0.86 and 0.88, and with Expo SDK 57 and 58
+- **An app** made with Expo or React Native, with its packages installed in `node_modules`. Tested with React Native 0.88 and 0.89, and with Expo SDK 58 and 59
 - **Node** 22.23 or later, or 24.8 or later
 - **A Mac** with Apple silicon and macOS 14 or later, **or Linux** such as Ubuntu 24.04 (glibc 2.39 or later)
 
@@ -73,9 +73,9 @@ If the app uses native modules that petasos lacks, `open` names them and ends wi
 <details>
 <summary><b>If <code>doctor</code> says that library versions differ</b></summary>
 
-The program that runs the app (the *host*) contains the C++ code of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, in the versions listed in [host.json](host.json). For the first three these are the versions that Expo SDK 58 recommended in December 2026.
+The program that runs the app (the *host*) contains the C++ code of Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV and Unistyles, in the versions listed in [host.json](host.json). There is one host for Expo SDK 58 and one for SDK 59, and petasos downloads the one that fits your app. For the first three libraries they have the versions that Expo recommended in December 2026.
 
-Do not change versions only for petasos. You can [build a host for your app](CONTRIBUTING.md#build-the-host-yourself) instead, which needs 6 GB of disk space and parts of the Android SDK. More sets of versions to download are [planned](docs/roadmap.md).
+Do not change versions only for petasos. You can [build a host for your app](CONTRIBUTING.md#build-the-host-yourself) instead, which needs 6 GB of disk space and parts of the Android SDK. A host for another set of versions is added when a real app needs it, so [open an issue](https://github.com/kazutoyo/petasos/issues) if yours does.
 
 </details>
 

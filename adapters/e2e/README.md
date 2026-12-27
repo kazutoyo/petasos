@@ -145,7 +145,7 @@ petasos({ platform: 'android', bundle: './build/app.android.hbc' })
 
 ## Other library versions
 
-The host contains the C++ of Nitro Modules, MMKV, Unistyles, Worklets, Reanimated and Gesture Handler in the versions that `host.json` lists. If `petasos doctor` says that your app has others, [build a host](../../CONTRIBUTING.md#build-the-host-yourself) for the app in a checkout of petasos. Then point petasos at it:
+The host contains the C++ of Nitro Modules, MMKV, Unistyles, Worklets, Reanimated and Gesture Handler in the versions that `host.json` lists, and petasos chooses the host that fits the app. If `petasos doctor` says that your app has others, [build a host](../../CONTRIBUTING.md#build-the-host-yourself) for the app in a checkout of petasos. Then point petasos at it:
 
 ```sh
 export PETASOS_RN=/path/to/petasos/.rn

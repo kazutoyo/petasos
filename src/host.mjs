@@ -8,20 +8,19 @@ import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
 
 const root = resolve(import.meta.dirname, '..');
-export const pinned = JSON.parse(readFileSync(join(root, 'host.json'), 'utf8')); // {tag, packages, sha256: {system-cpu: digest}}
+export const pinned = JSON.parse(readFileSync(join(root, 'host.json'), 'utf8')); // {tag, sets: {name: {packages, sha256: {system-cpu: digest}}}}
 // Node for Intel also runs on Apple silicon, and the host does not care.
 const translated = process.platform === 'darwin' && process.arch === 'x64' && spawnSync('sysctl', ['-n', 'sysctl.proc_translated'], {encoding: 'utf8'}).stdout?.trim() === '1';
 export const system = `${process.platform}-${translated ? 'arm64' : process.arch}`;
 const cache = resolve(process.env.PETASOS_CACHE ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'petasos'));
-const cached = join(cache, `${pinned.tag}-${system}`);
 
 export const testerIn = dir => join(dir, 'private/react-native-fantom/build/tester-opt/fantom_tester');
 export const compilerIn = dir => join(dir, 'private/react-native-fantom/build/hermesc/hermesc');
 export const usable = dir => [testerIn(dir), compilerIn(dir)].every(file => { try { accessSync(file, constants.X_OK); return true; } catch { return false; } });
 // A host that was built in a checkout of petasos comes before the downloaded one.
-export const hostDir = () => resolve(process.env.PETASOS_RN ?? (usable(join(root, '.rn')) ? join(root, '.rn') : cached));
-export function hostProblem() {
-  const dir = hostDir();
+export const hostDir = (app = '.') => resolve(process.env.PETASOS_RN ?? (usable(join(root, '.rn')) ? join(root, '.rn') : join(cache, `${pinned.tag}-${setFor(app)}-${system}`)));
+export function hostProblem(app) {
+  const dir = hostDir(app);
   if (usable(dir)) return;
   return process.env.PETASOS_RN ? `PETASOS_RN is ${process.env.PETASOS_RN}, and there is no complete host in that directory. Correct it, or unset it to use the downloaded host.` : `The host is not in ${dir}. Run: npx petasos fetch`;
 }
@@ -32,7 +31,7 @@ export function requireHost() {
 }
 
 export function systemProblem() {
-  if (!pinned.sha256[system]) return `There is no host for ${system}. petasos runs on macOS with Apple silicon, and on Linux with x64 or arm64.`;
+  if (!Object.values(pinned.sets).some(({sha256}) => sha256[system])) return `There is no host for ${system}. petasos runs on macOS with Apple silicon, and on Linux with x64 or arm64.`;
   if (process.platform === 'linux') {
     const glibc = process.report.getReport().header.glibcVersionRuntime;
     if (!glibc) return 'The host needs glibc, and this Linux has another C library, as Alpine does. Use an image such as node:24-trixie or Ubuntu 24.04.';
@@ -49,17 +48,28 @@ export function installed(id, app) {
     if (dir === dirname(dir)) return null;
   }
 }
-// The C++ of these libraries is part of the host, so an app that has one needs the same version.
-export const packageProblems = (app, packages = pinned.packages) => Object.entries(packages).map(([id, ours]) => ({id, ours, theirs: installed(id, app)?.version})).filter(({ours, theirs}) => theirs && theirs !== ours);
+// The C++ of these libraries is part of the host, so an app that has one needs the same version. In a monorepo, one that the app
+// does not declare may belong to another app.
+export function packageProblems(app, packages = pinned.sets[setFor(app)].packages) {
+  const file = join(resolve(app), 'package.json'), own = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const declared = {...own.dependencies, ...own.devDependencies, ...own.peerDependencies};
+  return Object.entries(packages).map(([id, ours]) => ({id, ours, theirs: installed(id, app)?.version, declared: id in declared})).filter(({ours, theirs}) => theirs && theirs !== ours);
+}
+// Each set of versions has its own host. This is the one with the fewest differences, the first of them if several have as many.
+function setFor(app) {
+  const score = name => packageProblems(app, pinned.sets[name].packages).reduce((sum, {declared}) => sum + (declared ? 100 : 1), 0);
+  return Object.keys(pinned.sets).reduce((best, name) => (score(name) < score(best) ? name : best));
+}
 
-export async function fetchHost(log = () => {}) {
+export async function fetchHost(log = () => {}, app = '.') {
+  const set = setFor(app), name = `${pinned.tag}-${set}-${system}`, cached = join(cache, name);
   if (usable(cached)) return cached;
   const problem = systemProblem();
   if (problem) throw new Error(problem);
   const base = process.env.PETASOS_DOWNLOAD ?? 'https://github.com/kazutoyo/petasos/releases/download';
-  const name = `${pinned.tag}-${system}.tar.gz`, url = `${base}/${pinned.tag}/${name}`;
+  const url = `${base}/${pinned.tag}/${name}.tar.gz`;
   mkdirSync(cache, {recursive: true});
-  const tmp = mkdtempSync(join(cache, '.download-')), archive = join(tmp, name), files = join(tmp, 'host'), run = promisify(execFile);
+  const tmp = mkdtempSync(join(cache, '.download-')), archive = join(tmp, 'host.tar.gz'), files = join(tmp, 'host'), run = promisify(execFile);
   try {
     log(`Downloading ${url}`);
     // curl follows the proxy settings of the environment, which Node does not do in every version.
@@ -69,7 +79,7 @@ export async function fetchHost(log = () => {}) {
     });
     const hash = createHash('sha256');
     await pipeline(createReadStream(archive), hash);
-    if (hash.digest('hex') !== pinned.sha256[system]) throw new Error(`${url} is not the file that this version of petasos expects. It was not unpacked.`);
+    if (hash.digest('hex') !== pinned.sets[set].sha256[system]) throw new Error(`${url} is not the file that this version of petasos expects. It was not unpacked.`);
     mkdirSync(files);
     await run('tar', ['-xzf', archive, '-C', files]);
     if (!usable(files)) throw new Error(`${url} does not contain a complete host.`);

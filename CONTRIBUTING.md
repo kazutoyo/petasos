@@ -6,14 +6,14 @@ scripts/setup.sh                  # downloads the compiled host into .rn/
 scripts/test.sh                   # runs example/flow.mjs against example/App.js
 scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
 scripts/check.sh                  # runs all checks
-test/new-expo.sh                  # opens the app that create-expo-app makes today, needs npm
+test/new-expo.sh                  # opens the app that create-expo-app makes today, needs npm. With `next`, that of the next SDK
 ```
 
 There is also a `Dockerfile`.
 
 ## Build the host yourself
 
-The host is the command-line program that runs the app. You only need to build it when you change its C++ code, or when your app has other versions of the libraries in [host.json](host.json).
+The host is the command-line program that runs the app. You only need to build it when you change its C++ code, or when your app has other versions of the libraries than both hosts in [host.json](host.json).
 
 This needs a checkout of this repository, JDK 17 or later, about 6 GB of free disk space and some parts of the Android SDK. It took about 6 minutes on an M2 Max. On GitHub's runners, building and checking it took 25 to 35 minutes. Install the parts with the SDK's command-line tools ("Android SDK Command-line Tools" in Android Studio's SDK Manager):
 
