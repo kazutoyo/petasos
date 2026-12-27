@@ -1,6 +1,6 @@
 {
   "name": "petasos",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Run React Native apps in seconds without a simulator or an emulator, for end-to-end tests, CI and coding agents",
   "license": "MIT",
   "repository": {
