@@ -25,6 +25,7 @@ export interface PetasosOptions {
   clock?: string | number
   allowMismatch?: boolean
   appKey?: string
+  initialProps?: Record<string, unknown>
   env?: Record<string, string>
 }
 
@@ -64,7 +65,7 @@ const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../pac
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
-  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey } = options
+  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps } = options
   const resolvedDeviceOption = (device !== undefined || colorScheme !== undefined)
     ? resolveDeviceOption(device, { platform, colorScheme })
     : undefined
@@ -101,13 +102,14 @@ export function petasos(options: PetasosOptions = {}) {
     const now = performance.now()
     // Six 500ms steps reach 3s in ~400ms at e2e's 100ms cadence, with
     // six chances to see a 3s toast. Keep up with slower real-time polls.
+    // Measure from the end of the previous read so slow frame rendering (e.g. with video on) does not snowball `advance`.
     const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
-    if (poll) lastRead = now
     const remaining = budget(context)
     if (advance) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }
+    if (poll) lastRead = performance.now()
     nodes.clear()
     snapshot = { root: convert(root), viewport, keyboardVisible }
     return snapshot
@@ -140,7 +142,7 @@ export function petasos(options: PetasosOptions = {}) {
         ...(typeof effectiveDevice.height === 'number' && { height: effectiveDevice.height }),
         ...(typeof effectiveDevice.scale === 'number' && { scale: effectiveDevice.scale }),
       }
-      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, permissions: states }, context)
+      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, ...(initialProps && { initialProps }), permissions: states }, context)
     } catch (error) {
       await host.stop()
       throw error

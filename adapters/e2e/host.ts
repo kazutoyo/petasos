@@ -81,7 +81,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
-        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, false)
+        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, { external: false, startTimerOnSend: true })
       }).catch(error => fail(error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
@@ -124,7 +124,12 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }))
 
   let queue = Promise.resolve()
-  function request(command: string, arg: unknown, context: EngineCleanupContext, external = true) {
+  function request(
+    command: string,
+    arg: unknown,
+    context: EngineCleanupContext,
+    { external = true, startTimerOnSend = false }: { external?: boolean, startTimerOnSend?: boolean } = {},
+  ) {
     const result = Promise.withResolvers<unknown>()
     let callerSettled = false
     let current: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
@@ -139,15 +144,20 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     // A last look shortly before the deadline of an assertion is the exception: with this code e2e reports what the
     // assertion was about. The host goes on, and the queue waits for its answer.
     const short = command === 'observe' && context.timeoutMs < 1000
-    const timer = setTimeout(() => {
-      callerSettled = true
-      if (current) current.settled = true
-      if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
-      if (external) failureObserved = true
-      fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
-      kill()
-      result.reject(failure)
-    }, Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10)))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const armTimer = () => {
+      if (timer !== undefined) return
+      timer = setTimeout(() => {
+        callerSettled = true
+        if (current) current.settled = true
+        if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
+        if (external) failureObserved = true
+        fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
+        kill()
+        result.reject(failure)
+      }, Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10)))
+    }
+    if (!startTimerOnSend) armTimer()
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
@@ -155,6 +165,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (external && !callerSettled) failureObserved = true
         return result.reject(failure)
       }
+      if (startTimerOnSend) armTimer()
       const answered = current = pending = Object.assign(Promise.withResolvers<unknown>(), { external, settled: callerSettled })
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
@@ -164,7 +175,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     return result.promise.finally(() => {
       callerSettled = true
       if (current) current.settled = true
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
       context.signal.removeEventListener('abort', cancel)
     })
   }

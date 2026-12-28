@@ -68,22 +68,51 @@ const cli = join(root, 'src/cli.mjs');
   }
 }
 
-// 4. Adapter PetasosOptions accepts preset string, colorScheme, and clock
+// 4. Adapter PetasosOptions accepts preset string, colorScheme, clock, and initialProps (#2),
+//    observe() measures advance from the end of the previous read (#4),
+//    and respond() waits in queue behind slow observe() without prematurely timing out (#5).
 {
   const dir = mkdtempSync(join(tmpdir(), 'petasos-adapter-opts-'));
   const fakeTester = join(dir, 'fake-tester.mjs');
   const envLog = join(dir, 'env.json');
+  const cmdLog = join(dir, 'cmds.json');
   writeFileSync(fakeTester, `#!/usr/bin/env node
 import {writeFileSync} from 'node:fs';
 writeFileSync(${JSON.stringify(envLog)}, JSON.stringify({
   PETASOS_DEVICE: process.env.PETASOS_DEVICE,
   PETASOS_CLOCK: process.env.PETASOS_CLOCK,
 }));
-process.stdin.setEncoding('utf8');
+const seen = [];
+let buf = Buffer.alloc(0);
 process.stdin.on('data', chunk => {
-  if (!chunk.includes('$$petasos(')) return;
-  console.log(JSON.stringify({type: 'lc', ok: true, value: {}, virtualMs: 0, inFlight: 0}));
-  console.log(JSON.stringify({type: 'repl-eval-complete'}));
+  buf = Buffer.concat([buf, chunk]);
+  while (true) {
+    const nl = buf.indexOf(10);
+    if (nl < 0) break;
+    const len = Number(buf.subarray(0, nl).toString());
+    if (buf.length < nl + 1 + len) break;
+    const body = buf.subarray(nl + 1, nl + 1 + len).toString();
+    buf = buf.subarray(nl + 1 + len);
+    const m = /^\\$\\$petasos\\("([^"]+)", (.*)\\)$/.exec(body);
+    if (!m) continue;
+    const [, cmd, raw] = m;
+    const arg = raw === 'undefined' ? undefined : JSON.parse(raw);
+    seen.push({cmd, arg});
+    writeFileSync(${JSON.stringify(cmdLog)}, JSON.stringify(seen));
+    const reply = value => {
+      console.log(JSON.stringify({type: 'lc', ok: true, value, virtualMs: 0, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    };
+    if (cmd === 'observe') {
+      // Simulate slow frame rendering (700ms) while a network request resolves mid-observe (#4 & #5)
+      if (seen.filter(s => s.cmd === 'observe').length === 1) {
+        console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/slow', method: 'GET', headers: {}}));
+      }
+      setTimeout(() => reply({root: {id: 'root', role: 'generic', rect: {x: 0, y: 0, width: 375, height: 667}, states: {}, children: []}, viewport: {width: 375, height: 667}, keyboardVisible: false}), 700);
+    } else {
+      reply({});
+    }
+  }
 });
 `);
   chmodSync(fakeTester, 0o755);
@@ -95,16 +124,76 @@ process.stdin.on('data', chunk => {
       device: 'iphone-se',
       colorScheme: 'dark',
       clock: '2026-06-01T12:00:00Z',
+      initialProps: {screen: 'settings'},
+      network: async () => new Response('ok'),
     });
-    const ctx = {signal: AbortSignal.timeout(5000), artifactsDir: dir};
+    const ctx = {signal: AbortSignal.timeout(10_000), artifactsDir: dir, appLog() {}};
     await engine.startAttempt(ctx);
+    const opCtx = {signal: AbortSignal.timeout(10_000), timeoutMs: 10_000};
+    await engine.observe(opCtx);
+    await engine.observe(opCtx);
+    await engine.observe(opCtx);
     await engine.endAttempt(ctx);
-    const seen = JSON.parse((await import('node:fs')).readFileSync(envLog, 'utf8'));
-    const dev = JSON.parse(seen.PETASOS_DEVICE);
+    const fs = await import('node:fs');
+    const seenEnv = JSON.parse(fs.readFileSync(envLog, 'utf8'));
+    const dev = JSON.parse(seenEnv.PETASOS_DEVICE);
     assert.equal(dev.model, 'iPhone SE');
     assert.equal(dev.width, 375);
     assert.equal(dev.colorScheme, 'dark');
-    assert.equal(seen.PETASOS_CLOCK, '2026-06-01T12:00:00Z');
+    assert.equal(seenEnv.PETASOS_CLOCK, '2026-06-01T12:00:00Z');
+
+    const cmds = JSON.parse(fs.readFileSync(cmdLog, 'utf8'));
+    const launch = cmds.find(c => c.cmd === 'launch');
+    assert.deepEqual(launch.arg.initialProps, {screen: 'settings'});
+    // #4: Subsequent observe() calls must NOT include the 700ms render time of the previous observe
+    const observes = cmds.filter(c => c.cmd === 'observe');
+    assert.equal(observes[0].arg.advance, 0);
+    assert.equal(observes[1].arg.advance, 500);
+    assert.equal(observes[2].arg.advance, 500);
+    // #5: Network response arrived during slow observe and was delivered via respond without crashing host
+    assert.ok(cmds.some(c => c.cmd === 'respond'));
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+// 5. `src/host.ts` startTimerOnSend allows respond to wait in queue longer than its own timeout (#5)
+{
+  const dir = mkdtempSync(join(tmpdir(), 'petasos-host-queue-'));
+  const fakeTester = join(dir, 'slow-tester.mjs');
+  writeFileSync(fakeTester, `#!/usr/bin/env node
+let buf = Buffer.alloc(0);
+process.stdin.on('data', chunk => {
+  buf = Buffer.concat([buf, chunk]);
+  while (true) {
+    const nl = buf.indexOf(10);
+    if (nl < 0) break;
+    const len = Number(buf.subarray(0, nl).toString());
+    if (buf.length < nl + 1 + len) break;
+    const body = buf.subarray(nl + 1, nl + 1 + len).toString();
+    buf = buf.subarray(nl + 1 + len);
+    const m = /^\\$\\$petasos\\("([^"]+)", (.*)\\)$/.exec(body);
+    if (!m) continue;
+    const [, cmd] = m;
+    const delay = cmd === 'observe' ? 400 : 10;
+    setTimeout(() => {
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {cmd}, virtualMs: 0, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    }, delay);
+  }
+});
+`);
+  chmodSync(fakeTester, 0o755);
+  try {
+    const {spawnHost} = await import('../adapters/e2e/host.ts');
+    const host = spawnHost(fakeTester, join(dir, 'dummy.hbc'), process.env, {signal: AbortSignal.timeout(5000), appLog() {}});
+    const p1 = host.request('observe', {advance: 0}, {signal: AbortSignal.timeout(5000), timeoutMs: 2000});
+    // Queued behind 400ms observe, with only 150ms execution timeout: must succeed because timer starts on send
+    const p2 = host.request('respond', {id: 1}, {signal: AbortSignal.timeout(5000), timeoutMs: 150}, {startTimerOnSend: true});
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.deepEqual(r1, {cmd: 'observe'});
+    assert.deepEqual(r2, {cmd: 'respond'});
+    await host.stop();
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

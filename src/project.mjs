@@ -132,14 +132,15 @@ export async function build(...args) {
 }
 
 // Opens the app, and goes on where a test would fail.
-/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string}} [extra] */
-async function explore(project, platform, tester, link = '', {deviceEnv, clock} = {}) {
+/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>}} [extra] */
+async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps} = {}) {
   const shots = join(project, 'build/shots'), picture = join(project, 'build', platform + '.png');
   for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
   /** @type {NodeJS.ProcessEnv} */
   const env = {...process.env, PETASOS_PROJECT: project, PETASOS_LINK: link};
   if (deviceEnv && Object.keys(deviceEnv).length) env.PETASOS_DEVICE = JSON.stringify(deviceEnv);
   if (clock !== undefined) env.PETASOS_CLOCK = clock;
+  if (initialProps !== undefined) env.PETASOS_INITIAL_PROPS = JSON.stringify(initialProps);
   const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
   const line = out.split('\n').find(l => l.startsWith('{"unsupported"')), last = existsSync(shots) && readdirSync(shots).find(f => f.endsWith('-observe.png'));
   if (last) renameSync(join(shots, last), picture);
@@ -172,13 +173,20 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   return !failed && !unsupported.length;
 }
 export async function open(...args) {
-  const {rest: [link, more], 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, ...found} = options(
+  const {rest: [link, more], 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, ...found} = options(
     args,
     ['--allow-mismatch', '--json'],
-    ['--platform', '--device', '--color-scheme', '--clock'],
+    ['--platform', '--device', '--color-scheme', '--clock', '--initial-props'],
   );
   if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) {
-    throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--json] [--allow-mismatch]');
+    throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--json] [--allow-mismatch]');
+  }
+  let initialProps;
+  if (initialPropsRaw !== undefined) {
+    try { initialProps = JSON.parse(initialPropsRaw); } catch (e) { throw new Error(`Invalid --initial-props JSON: ${e instanceof Error ? e.message : String(e)}`); }
+    if (!initialProps || typeof initialProps !== 'object' || Array.isArray(initialProps)) {
+      throw new Error('--initial-props must be a JSON object');
+    }
   }
   const project = findProject(process.cwd());
   const inheritedDevice = parseDeviceEnv(process.env.PETASOS_DEVICE);
@@ -190,7 +198,7 @@ export async function open(...args) {
   const normalizedClock = resolveClockOption(clock);
   const hostInfo = await host(dirname(project), {allowMismatch});
   await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json});
-  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock}), {json: !!json})) process.exitCode = 1;
+  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock, initialProps}), {json: !!json})) process.exitCode = 1;
 }
 
 const templates = {

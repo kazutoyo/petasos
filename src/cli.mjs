@@ -8,7 +8,7 @@ const usage = `usage: petasos <command>
 
   init                     in the directory of an app: write petasos/, open the app once, and draft mocks for the native
                            modules that petasos lacks. Keeps files that exist
-  open [link] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--json] [--allow-mismatch]
+  open [link] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--json] [--allow-mismatch]
                            bundle the app, open it, print what is on screen, and save a screenshot
   build [--platform ios|android] [--optimize] [--allow-mismatch]
                            bundle and pack the app into petasos/build, for tests. e2e does this itself
