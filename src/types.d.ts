@@ -74,3 +74,29 @@ export interface DeviceProfile {
   apiLevel: number | null;
   keyboardHeight: number;
 }
+
+export interface ContractShape {
+  kind: 'null' | 'undefined' | 'boolean' | 'number' | 'string' | 'array' | 'object' | 'function' | 'error' | 'union' | 'unknown';
+  value?: boolean | number | string;
+  items?: ContractShape;
+  keys?: Record<string, ContractShape>;
+  variants?: ContractShape[];
+  name?: string;
+  code?: string;
+}
+
+export interface ContractEntry {
+  module: string;
+  method: string;
+  source: 'device' | 'native-source' | 'simplified';
+  shape: ContractShape;
+}
+
+export interface ContractMismatch {
+  module: string;
+  method: string;
+  path: string;
+  kind: 'missing-entry' | 'error-mismatch' | 'type-mismatch' | 'missing-key' | 'value-mismatch';
+  expected: string;
+  actual: string;
+}

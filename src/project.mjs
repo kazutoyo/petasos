@@ -6,6 +6,7 @@ import {availableParallelism} from 'node:os';
 import {dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
+import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
 
 const src = import.meta.dirname;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -81,8 +82,8 @@ async function host(app, {allowMismatch} = {}) {
 
 // Metro runs unless told not to, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
 // packed again when it, a mock, embedded assets, host or petasos is another one.
-/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean}} [opts] */
-async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch} = {}) {
+/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean, quiet?: boolean}} [opts] */
+async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch, quiet} = {}) {
   const app = dirname(project);
   const out = join(project, 'build'), js = join(out, platform + '.js'), hbc = join(out, platform + '.hbc'), assets = join(out, 'assets-' + platform), stamp = join(out, platform + '.key');
   mkdirSync(out, {recursive: true});
@@ -118,7 +119,7 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
     writeFileSync(stamp, key);
     times.push(`packed in ${seconds(start)}`);
   }
-  if (times.length) console.log(`${platform}: ${times.join(', ')}`);
+  if (times.length) (quiet ? console.error : console.log)(`${platform}: ${times.join(', ')}`);
   return hbc;
 }
 export async function build(...args) {
@@ -131,20 +132,38 @@ export async function build(...args) {
 }
 
 // Opens the app, and goes on where a test would fail.
-async function explore(project, platform, tester, link = '') {
+/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string}} [extra] */
+async function explore(project, platform, tester, link = '', {deviceEnv, clock} = {}) {
   const shots = join(project, 'build/shots'), picture = join(project, 'build', platform + '.png');
   for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
+  /** @type {NodeJS.ProcessEnv} */
   const env = {...process.env, PETASOS_PROJECT: project, PETASOS_LINK: link};
+  if (deviceEnv && Object.keys(deviceEnv).length) env.PETASOS_DEVICE = JSON.stringify(deviceEnv);
+  if (clock !== undefined) env.PETASOS_CLOCK = clock;
   const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
   const line = out.split('\n').find(l => l.startsWith('{"unsupported"')), last = existsSync(shots) && readdirSync(shots).find(f => f.endsWith('-observe.png'));
   if (last) renameSync(join(shots, last), picture);
   rmSync(shots, {recursive: true, force: true});
   return {out, picture, ...(line && JSON.parse(line)), failed: !!code || !line};
 }
-function tell(project, platform, {out, picture, unsupported = [], empty = [], unanswered = [], failed}) {
+function tell(project, platform, {out, picture, unsupported = [], empty = [], unanswered = [], failed}, {json = false} = {}) {
   const app = dirname(project);
+  const screenLines = out.split('\n').filter(l => l && !l.startsWith('{'));
+  if (json) {
+    console.log(JSON.stringify({
+      ok: !failed && !unsupported.length,
+      platform,
+      failed,
+      screenshot: existsSync(picture) ? relative(app, picture) : null,
+      unsupported,
+      empty,
+      unanswered,
+      screen: screenLines,
+    }, null, 2));
+    return !failed && !unsupported.length;
+  }
   console.log(`\nWhat is on the ${platform} screen:\n`);
-  console.log(out.split('\n').filter(l => l && !l.startsWith('{')).slice(0, 60).map(l => '  ' + l).join('\n'));
+  console.log(screenLines.slice(0, 60).map(l => '  ' + l).join('\n'));
   if (failed) console.log('\nThe app did not open. The reason is above.');
   if (existsSync(picture)) console.log(`\nScreenshot: ${relative(app, picture)}`);
   if (unanswered.length) console.log(`\nThese requests failed, because ${relative(app, join(project, 'network.mts'))} has no answer for them:\n${unanswered.map(u => '  ' + u.replace('Network request failed: ', '').slice(0, 300)).join('\n')}`);
@@ -153,11 +172,25 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   return !failed && !unsupported.length;
 }
 export async function open(...args) {
-  const {rest: [link, more], 'allow-mismatch': allowMismatch, ...found} = options(args, ['--allow-mismatch'], ['--platform']), platform = platformOf(found), project = findProject(process.cwd());
-  if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--allow-mismatch]');
+  const {rest: [link, more], 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, ...found} = options(
+    args,
+    ['--allow-mismatch', '--json'],
+    ['--platform', '--device', '--color-scheme', '--clock'],
+  );
+  if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) {
+    throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--json] [--allow-mismatch]');
+  }
+  const project = findProject(process.cwd());
+  const inheritedDevice = parseDeviceEnv(process.env.PETASOS_DEVICE);
+  const explicitDevice = (device !== undefined || colorScheme !== undefined)
+    ? resolveDeviceOption(device, {platform: found.platform ? /** @type {'ios' | 'android'} */ (platformOf(found)) : undefined, colorScheme})
+    : undefined;
+  const platform = platformOf({platform: found.platform ?? explicitDevice?.platform ?? defaultPlatform});
+  const deviceEnv = explicitDevice ? mergeDeviceEnvs(inheritedDevice, explicitDevice, {platform}) : undefined;
+  const normalizedClock = resolveClockOption(clock);
   const hostInfo = await host(dirname(project), {allowMismatch});
-  await bundle(project, platform, hostInfo, {allowMismatch});
-  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link))) process.exitCode = 1;
+  await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json});
+  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock}), {json: !!json})) process.exitCode = 1;
 }
 
 const templates = {
