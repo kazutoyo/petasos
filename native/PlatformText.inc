@@ -210,41 +210,76 @@ std::vector<size_t> breaks(std::span<const Piece> pieces, Float limit,
   return next;
 }
 
+bool isCustomFont(const std::string& family) {
+  if (family.empty() || family == "System" || family == "sans-serif" ||
+      family == "serif" || family == systemFamily || family == japaneseFamily ||
+      family == emojiFontFamily || family == "Noto Serif" ||
+      family == "DejaVu Sans") {
+    return false;
+  }
+  auto& registry = fontRegistry();
+  std::lock_guard lock(registry.mutex);
+  for (const auto& entry : registry.fonts) {
+    if (entry.family == family) return true;
+  }
+  return false;
+}
+
 void metrics(TextLine& line, const TextAttributes& style, bool cjk, bool first,
              bool last, bool simple) {
   auto font = applyFont(nullptr, style);
   const auto size = font.getSize();
   const auto specified = style.lineHeight * getFontSizeMultiplier(style);
+  SkFontMetrics m{};
+  font.getMetrics(&m);
+  const bool custom = isCustomFont(style.fontFamily);
   Float a, d;
   if (ios) {
-    a = size * .9521484375f;
-    d = size * .2412109375f;
+    if (custom) {
+      // SkFontMetrics::fAscent is negative (above baseline), fDescent is positive.
+      a = -m.fAscent;
+      d = m.fDescent;
+    } else {
+      a = size * .9521484375f;
+      d = size * .2412109375f;
+    }
     if (std::isfinite(specified)) {
       d += std::max(0.f, (specified - a - d) / 2);
       a = specified - d;
     }
   } else {
     const auto px = std::round(size * density);
-    a = std::round(px * (cjk ? 1.16f : .927734375f));
-    d = std::round(px * (cjk ? .288f : .244140625f));
-    if (std::isfinite(specified)) {
-      const auto height = std::ceil(specified * density - .001f);
-      a += std::ceil((height - a - d) / 2);
-      d = height - a;
-    } else if (cjk) {
-      a = simple ? std::ceil(px * 1.16f) : std::round(px * 1.16f);
-      d = simple ? std::ceil(px * .288f) : std::round(px * .288f);
+    if (custom) {
+      a = std::round(-m.fAscent * density);
+      d = std::round(m.fDescent * density);
+      if (std::isfinite(specified)) {
+        const auto height = std::ceil(specified * density - .001f);
+        a += std::ceil((height - a - d) / 2);
+        d = height - a;
+      } else {
+        if (first && m.fTop < m.fAscent) a = std::ceil(-m.fTop * density);
+        if (last && m.fBottom > m.fDescent) d = std::ceil(m.fBottom * density);
+      }
     } else {
-      if (first) a = std::ceil(px * 1.0562f);
-      if (last) d = std::ceil(px * .271f);
+      a = std::round(px * (cjk ? 1.16f : .927734375f));
+      d = std::round(px * (cjk ? .288f : .244140625f));
+      if (std::isfinite(specified)) {
+        const auto height = std::ceil(specified * density - .001f);
+        a += std::ceil((height - a - d) / 2);
+        d = height - a;
+      } else if (cjk) {
+        a = simple ? std::ceil(px * 1.16f) : std::round(px * 1.16f);
+        d = simple ? std::ceil(px * .288f) : std::round(px * .288f);
+      } else {
+        if (first) a = std::ceil(px * 1.0562f);
+        if (last) d = std::ceil(px * .271f);
+      }
     }
     a /= density;
     d /= density;
   }
   line.ascent = std::max(line.ascent, a);
   line.height = std::max(line.height, a + d);
-  SkFontMetrics m{};
-  font.getMetrics(&m);
   line.capHeight = std::max(line.capHeight, m.fCapHeight);
   line.xHeight = std::max(line.xHeight, m.fXHeight);
 }
