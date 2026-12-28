@@ -211,18 +211,10 @@ std::vector<size_t> breaks(std::span<const Piece> pieces, Float limit,
 }
 
 bool isCustomFont(const std::string& family) {
-  if (family.empty() || family == "System" || family == "sans-serif" ||
-      family == "serif" || family == systemFamily || family == japaneseFamily ||
-      family == emojiFontFamily || family == "Noto Serif" ||
-      family == "DejaVu Sans") {
-    return false;
-  }
+  if (family.empty()) return false;
   auto& registry = fontRegistry();
   std::lock_guard lock(registry.mutex);
-  for (const auto& entry : registry.fonts) {
-    if (entry.family == family) return true;
-  }
-  return false;
+  return std::ranges::find(customFamilies, family) != customFamilies.end();
 }
 
 void metrics(TextLine& line, const TextAttributes& style, bool cjk, bool first,
@@ -278,10 +270,14 @@ void metrics(TextLine& line, const TextAttributes& style, bool cjk, bool first,
     a /= density;
     d /= density;
   }
-  const Float prevDescent =
-      line.height > line.ascent ? line.height - line.ascent : 0.f;
-  line.ascent = std::max(line.ascent, a);
-  line.height = std::max(line.height, line.ascent + std::max(prevDescent, d));
+  if (custom && !std::isfinite(specified) && line.height > 0) {
+    const Float prevDescent = line.height - line.ascent;
+    line.ascent = std::max(line.ascent, a);
+    line.height = std::max(line.height, line.ascent + std::max(prevDescent, d));
+  } else {
+    line.ascent = std::max(line.ascent, a);
+    line.height = std::max(line.height, a + d);
+  }
   line.capHeight = std::max(line.capHeight, m.fCapHeight);
   line.xHeight = std::max(line.xHeight, m.fXHeight);
 }

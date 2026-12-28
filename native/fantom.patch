@@ -330,7 +330,7 @@ index 89e3c13..8dd784a 100644
  #include <mutex>
  #include <span>
  #include <stdexcept>
-@@ -37,7 +39,10 @@
+@@ -37,7 +39,11 @@
  namespace facebook::react {
  namespace {
  
@@ -339,6 +339,7 @@ index 89e3c13..8dd784a 100644
 +Float density = 1;
 +std::string systemFamily;
 +std::string japaneseFamily;
++std::vector<std::string> customFamilies;
  constexpr auto emojiFontFamily = "Noto Color Emoji";
  
  struct RegisteredFont {
@@ -545,7 +546,7 @@ index 89e3c13..8dd784a 100644
    throw std::runtime_error(
        "Fantom requires its bundled default font before measuring text");
  }
-@@ -361,28 +450,49 @@ AttributedString resolveFontFallback(
+@@ -361,28 +451,51 @@ AttributedString resolveFontFallback(
  
  } // namespace
  
@@ -571,8 +572,10 @@ index 89e3c13..8dd784a 100644
    }
 +  paths.push_back(font);
 +  if (named) {
++    auto name = font.substr(0, split);
++    customFamilies.push_back(name);
 +    auto shapingFont = makeShapingFont(face.get());
-+    registry.fonts.push_back({font.substr(0, split), std::move(face), std::move(shapingFont)});
++    registry.fonts.push_back({std::move(name), std::move(face), std::move(shapingFont)});
 +    return;
 +  }
    SkString family;
