@@ -58,6 +58,8 @@ function run(command, arg) {
     case 'screenshot':
       writeFileSync(arg, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
       return {}
+    case 'report':
+      return { unsupported: [] }
     default: throw Object.assign(Error(command), { code: 'UNSUPPORTED' })
   }
 }

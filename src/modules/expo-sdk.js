@@ -22,9 +22,10 @@
   module('ExpoHaptics', {impactAsync: later(), notificationAsync: later(), selectionAsync: later(), performHapticsAsync: later()});
   module('ExpoStatusBar', {getVerticalBarEdge: () => null, setVerticalBarBehavior() {}});
   module('ExpoLinking', {getLinkingURL: () => p.linkingUrl ?? null, clearInitialURL() { p.linkingUrl = null; }});
-  module('ExpoDevice', {isDevice: true, brand: ios ? 'Apple' : 'google', manufacturer: ios ? 'Apple' : 'Google', modelId: ios ? 'iPhone18,3' : null, modelName: ios ? 'iPhone 17' : 'Pixel 9', designName: ios ? null : 'tokay', productName: ios ? null : 'tokay',
-    deviceName: ios ? 'iPhone' : 'Pixel 9', deviceType: 1, deviceYearClass: 2025, totalMemory: 8e9, supportedCpuArchitectures: ['arm64'], osName: ios ? 'iOS' : 'Android', osVersion: ios ? '27.2' : '15', osBuildId: 'petasos', osInternalBuildId: 'petasos',
-    osBuildFingerprint: ios ? null : 'petasos', platformApiLevel: ios ? null : 35, getDeviceTypeAsync: later(1), isRootedExperimentalAsync: later(false)});
+  const d = p.device;
+  module('ExpoDevice', {isDevice: true, brand: d.brand, manufacturer: d.manufacturer, modelId: d.modelId, modelName: d.model, designName: d.designName, productName: d.productName,
+    deviceName: d.deviceName, deviceType: 1, deviceYearClass: 2025, totalMemory: 8e9, supportedCpuArchitectures: ['arm64'], osName: d.osName, osVersion: d.osVersion, osBuildId: 'petasos', osInternalBuildId: 'petasos',
+    osBuildFingerprint: ios ? null : 'petasos', platformApiLevel: d.apiLevel, getDeviceTypeAsync: later(1), isRootedExperimentalAsync: later(false)});
   module('ExpoApplication', {applicationId: 'test.petasos', applicationName: 'petasos', nativeApplicationVersion: '1.0.0', nativeBuildVersion: '1', androidId: ios ? null : 'petasos',
     getInstallationTimeAsync: later(Date.now()), getLastUpdateTimeAsync: later(Date.now()), getIosIdForVendorAsync: later('00000000-0000-4000-8000-000000000000'), getInstallReferrerAsync: later(''),
     getApplicationReleaseTypeAsync: later(1), getPushNotificationServiceEnvironmentAsync: later(null)});

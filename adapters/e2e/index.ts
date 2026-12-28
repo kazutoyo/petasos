@@ -61,6 +61,7 @@ const cli = join(import.meta.dirname, '../../src/cli.mjs')
 export function petasos(options: PetasosOptions = {}) {
   const { platform = defaultPlatform as 'ios' | 'android', device, appKey } = options
   let tester = options.tester
+  let appRoot: string | undefined
   let bundle = options.bundle && resolve(options.bundle)
   let network = options.network
   let attempt: EngineAttemptContext
@@ -112,12 +113,30 @@ export function petasos(options: PetasosOptions = {}) {
     context.signal.throwIfAborted()
     snapshot = undefined
     nodes.clear()
-    host = spawnHost(tester ??= testerIn(requireHost()), bundle!, {
-      ...process.env, ...options.env, PETASOS_FILES_DIR: files,
+    const parseDevice = (raw?: string) => (raw ? JSON.parse(raw) as Record<string, unknown> : {})
+    const inherited = parseDevice(process.env.PETASOS_DEVICE)
+    const explicit = parseDevice(options.env?.PETASOS_DEVICE)
+    const mergedInsets = inherited.insets || explicit.insets
+      ? { ...(inherited.insets as object | undefined), ...(explicit.insets as object | undefined) }
+      : undefined
+    const effectiveDevice: Record<string, unknown> = {
+      platform,
+      ...device,
+      ...inherited,
+      ...explicit,
+      ...(mergedInsets && { insets: mergedInsets }),
+    }
+    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true })), bundle!, {
+      ...process.env, ...options.env, PETASOS_DEVICE: JSON.stringify(effectiveDevice), PETASOS_FILES_DIR: files,
     }, attempt, network, error => { unsupported ??= error })
     try {
       if (video) await record(context)
-      await act('launch', { platform, ...device, appKey, permissions: states }, context)
+      const launchDims = {
+        ...(typeof effectiveDevice.width === 'number' && { width: effectiveDevice.width }),
+        ...(typeof effectiveDevice.height === 'number' && { height: effectiveDevice.height }),
+        ...(typeof effectiveDevice.scale === 'number' && { scale: effectiveDevice.scale }),
+      }
+      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, permissions: states }, context)
     } catch (error) {
       await host.stop()
       throw error
@@ -137,8 +156,31 @@ export function petasos(options: PetasosOptions = {}) {
     files = undefined
   }
 
+  async function checkUnsupported(timeoutMs = 500) {
+    if (unsupported || !host) return
+    const idleCrash = host.unobservedFailure()
+    if (idleCrash) { unsupported = idleCrash; return }
+    if (host.failed()) return
+    try {
+      const report = await host.request('report', undefined, { signal: AbortSignal.timeout(timeoutMs), timeoutMs }) as { unsupported?: string[] }
+      if (report?.unsupported?.length) {
+        unsupported = new EngineError(
+          'ENGINE_FAILURE',
+          `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${report.unsupported.join(', ')}`,
+          { retryable: false },
+        )
+      }
+    } catch (error) {
+      // Ignore minimal test stubs that do not implement `report`; surface real host failures/timeouts.
+      if (!(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) {
+        unsupported ??= error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false })
+      }
+    }
+  }
+
   async function restart(context: Context, reset = false, states?: typeof permissions) {
     const remaining = budget(context)
+    await checkUnsupported(Math.min(500, remaining().timeoutMs))
     await host.stop()
     if (reset) {
       rmSync(files!, { recursive: true, force: true })
@@ -194,11 +236,14 @@ export function petasos(options: PetasosOptions = {}) {
         .catch(error => { throw new EngineError('ENGINE_FAILURE', (error.stderr || error.message).trim(), { retryable: false }) })
     },
     async init({ projectRoot, app }: { projectRoot: string, app?: EngineAppInfo }) {
+      appRoot = projectRoot
       permissions = app?.allPermissions ? permissionStates('all', '', badConfig) : app?.permissions
-      if (options.bundle) return
-      const project = findProject(projectRoot)
-      bundle = join(project, 'build', platform + '.hbc')
-      network ??= await networkOf(project)
+      if (!options.bundle) {
+        const project = findProject(projectRoot)
+        bundle = join(project, 'build', platform + '.hbc')
+        network ??= await networkOf(project)
+      }
+      if (!tester) tester = testerIn(requireHost(appRoot, { checkCompatibility: true }))
     },
     async startAttempt(context) {
       attempt = context
@@ -214,6 +259,7 @@ export function petasos(options: PetasosOptions = {}) {
     },
     // The app used native code that petasos does not have. The test may have caught that error, but it must not pass.
     async settleAttempt() {
+      await checkUnsupported()
       const error = unsupported
       unsupported = undefined
       if (error) throw error

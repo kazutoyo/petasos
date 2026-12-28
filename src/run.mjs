@@ -10,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 const [tester, bundle, flowPath, ...flags] = process.argv.slice(2);
 const quiet = flags.includes('--quiet');
 const shots = flags.find(f => f.startsWith('--shots='))?.slice(8);
-const {default: flow, network = 'none'} = await import(pathToFileURL(resolve(flowPath)));
+const {default: flow, network = 'none'} = await import(pathToFileURL(resolve(flowPath)).href);
 const t0 = performance.now();
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();

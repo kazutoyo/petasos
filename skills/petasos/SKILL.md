@@ -82,7 +82,7 @@ Write after each answer where it comes from: `// from source: ios/MyModule.swift
 
 ```js
 (() => {
-  const { expoModule, ignore, modules } = __petasos, ios = __petasosConfig.platform === 'ios'
+  const { expoModule, ignore, modules, nativeModule } = __petasos, ios = __petasosConfig.platform === 'ios'
 
   // An SDK that only sends, such as analytics. The listed functions do nothing. List only those whose result the app does
   // not use, and give the others an answer. Any other function makes the test fail.
@@ -91,10 +91,10 @@ Write after each answer where it comes from: `// from source: ios/MyModule.swift
   // A module from requireNativeModule('MyExpoModule'). A function without an entry throws and names itself.
   expoModule('MyExpoModule', { version: '1.0', load: async () => [] })
 
-  // A module from NativeModules or TurboModuleRegistry. Here too a function without an entry fails. Write `name: undefined`
-  // for a function that the app checks for and the native module does not have.
-  modules.MyModule = { getConstants: () => ({}), addListener() {}, removeListeners() {}, open: async () => null }
+  // A module from NativeModules or TurboModuleRegistry. `nativeModule` merges into an existing mock. Write `name: undefined`
+  // (or `__petasos.ABSENT`) for a function that the app checks for and the native module does not have.
+  nativeModule('MyModule', { getConstants: () => ({}), addListener() {}, removeListeners() {}, open: async () => null })
 })()
 ```
 
-`expoModule` with a known name changes single entries of petasos' own mock, for example the `manifest` of `ExponentConstants` when the app reads its settings from there. See `src/modules` in the package for larger examples, also of native views.
+`expoModule` and `nativeModule` with a known name change single entries of petasos' own mock, for example the `manifest` of `ExponentConstants` when the app reads its settings from there. Larger apps can also split mocks into sorted files under `petasos/mocks/*.js`. See `src/modules` in the package for larger examples, also of native views.

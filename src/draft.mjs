@@ -5,18 +5,23 @@ import {execFile} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {basename, dirname, extname, join, relative, resolve} from 'node:path';
 import {promisify} from 'node:util';
+import {findBin} from './host.mjs';
 
 const [appArg, ...wanted] = process.argv.slice(2);
 if (!appArg || !existsSync(join(appArg, 'package.json'))) { console.error('usage: node src/draft.mjs <app directory> [module ...]'); process.exit(2); }
 const app = resolve(appArg), label = {ios: 'iOS', android: 'Android'}, kinds = {ios: ['.swift', '.m', '.mm'], android: ['.kt', '.java']};
-const json = async (...args) => { // some print warnings first
-  const {stdout} = await promisify(execFile)('npx', ['--no-install', ...args], {cwd: app, maxBuffer: 1 << 28});
+const json = async (cmd, ...args) => { // some print warnings first
+  const local = findBin(cmd, app);
+  const {stdout} = local
+    ? await promisify(execFile)(local, args, {cwd: app, maxBuffer: 1 << 28})
+    : await promisify(execFile)('npx', ['--no-install', cmd, ...args], {cwd: app, maxBuffer: 1 << 28});
   return JSON.parse(stdout.slice(stdout.search(/^\{/m)));
 };
 
 // Autolinking knows the platforms of a package and what the app excludes.
 async function linked(platform) {
-  const expo = 'expo' in {...JSON.parse(readFileSync(join(app, 'package.json'))).dependencies};
+  const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
+  const expo = 'expo' in {...pkg.dependencies, ...pkg.devDependencies};
   const [modules, config] = await Promise.all([
     expo ? json('expo-modules-autolinking', 'resolve', '-p', platform, '--json') : {modules: []},
     expo ? json('expo-modules-autolinking', 'react-native-config', '-p', platform, '--json') : json('react-native', 'config'),

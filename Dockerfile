@@ -24,7 +24,7 @@ COPY native native
 COPY scripts scripts
 COPY prebuilt prebuilt
 COPY example example
-COPY package.json host.json ./
+COPY package.json host.json compat.json ./
 COPY src/bundle.js src/host.mjs src/cli.mjs src/
 COPY test/assets-app.js test/intl-app.js test/
 RUN scripts/setup.sh $SETUP && rm -rf ~/.gradle /usr/local/share/.cache

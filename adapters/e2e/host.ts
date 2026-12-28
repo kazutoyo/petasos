@@ -7,13 +7,16 @@ import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
 import { answer, type Network } from '../../src/network.mjs'
 
-type Reply = { ok: true, value: unknown } | { ok: false, code: string, error: string }
+type Reply =
+  | { ok: true, value: unknown, unsupported?: string[] }
+  | { ok: false, code: string, error: string, unsupported?: string[] }
 
 // Phones keep downloaded images on disk. These stay for as long as the worker runs, also when an app starts again.
 // The host reads the files itself: passing a megabyte of images through its JavaScript takes half a second.
 let imageDir: string | undefined
-const images = new Map<string, object>()
-function saveImage(response: { body?: string | null }) {
+type NetworkResponse = { id?: number, error?: string, status?: number, body?: string | null, file?: string, [key: string]: unknown }
+const images = new Map<string, NetworkResponse>()
+function saveImage(response: NetworkResponse): NetworkResponse {
   if (!imageDir) {
     const dir = imageDir = mkdtempSync(join(tmpdir(), 'petasos-images-'))
     process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
@@ -27,7 +30,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
-  let pending: PromiseWithResolvers<unknown> | undefined
+  let failureObserved = false
+  let stopping = false
+  let pending: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
   let reply: Reply | undefined
 
   const transfers = new Map<number, AbortController>()
@@ -53,7 +58,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
 
   function fail(message: string, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
     failure ??= new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
-    pending?.reject(failure)
+    if (pending) {
+      if (pending.external && !pending.settled) failureObserved = true
+      pending.reject(failure)
+    }
   }
 
   createInterface({ input: child.stderr }).on('line', log)
@@ -67,13 +75,13 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       transfers.set(id, controller)
       const image = network === 'device' && message.image ? JSON.stringify([message.url, message.headers]) : undefined
       const known = image && images.get(image)
-      const response: Promise<{ id?: number, error?: string, status?: number }> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
+      const response: Promise<NetworkResponse> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
       response.then(async response => {
         if (controller.signal.aborted || failure) return
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
-        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 })
+        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, false)
       }).catch(error => fail(error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
@@ -81,13 +89,21 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     } else if (message?.type === 'lc') reply = message
     else if (message?.type === 'repl-eval-complete') {
       if (!reply) fail('Petasos host returned no result')
-      else if (reply.ok) pending?.resolve(reply.value)
       else {
-        const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
-          : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
-        const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
-        if (reply.code === 'UNSUPPORTED_NATIVE') onUnsupported?.(error)
-        pending?.reject(error)
+        if (reply.unsupported?.length) {
+          const text = !reply.ok && reply.code === 'UNSUPPORTED_NATIVE'
+            ? reply.error
+            : `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${reply.unsupported.join(', ')}`
+          onUnsupported?.(new EngineError('ENGINE_FAILURE', text, { retryable: false }))
+        }
+        if (reply.ok) pending?.resolve(reply.value)
+        else {
+          const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
+            : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
+          const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
+          if (reply.code === 'UNSUPPORTED_NATIVE' && !reply.unsupported?.length) onUnsupported?.(error)
+          pending?.reject(error)
+        }
       }
       pending = reply = undefined
     } else log(line)
@@ -108,9 +124,13 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }))
 
   let queue = Promise.resolve()
-  function request(command: string, arg: unknown, context: EngineCleanupContext) {
+  function request(command: string, arg: unknown, context: EngineCleanupContext, external = true) {
     const result = Promise.withResolvers<unknown>()
+    let callerSettled = false
+    let current: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
     const cancel = () => {
+      callerSettled = true
+      if (current) current.settled = true
       abort()
       result.reject(failure)
     }
@@ -120,7 +140,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     // assertion was about. The host goes on, and the queue waits for its answer.
     const short = command === 'observe' && context.timeoutMs < 1000
     const timer = setTimeout(() => {
+      callerSettled = true
+      if (current) current.settled = true
       if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
+      if (external) failureObserved = true
       fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
       kill()
       result.reject(failure)
@@ -128,20 +151,26 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
-      if (failure) return result.reject(failure)
-      const answered = pending = Promise.withResolvers<unknown>()
+      if (failure) {
+        if (external && !callerSettled) failureObserved = true
+        return result.reject(failure)
+      }
+      const answered = current = pending = Object.assign(Promise.withResolvers<unknown>(), { external, settled: callerSettled })
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
       child.stdin.write(Buffer.byteLength(source) + '\n' + source)
       await answered.promise
     }).catch(result.reject)
     return result.promise.finally(() => {
+      callerSettled = true
+      if (current) current.settled = true
       clearTimeout(timer)
       context.signal.removeEventListener('abort', cancel)
     })
   }
 
   async function stop() {
+    stopping = true
     for (const controller of transfers.values()) controller.abort()
     transfers.clear()
     idle.resolve()
@@ -150,5 +179,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     await closed
     clearTimeout(timer)
   }
-  return { request, waitForNetwork, stop }
+  return {
+    request, waitForNetwork, stop,
+    failed: () => !!failure,
+    unobservedFailure: () => (!stopping && failure && !failureObserved ? failure : undefined),
+  }
 }

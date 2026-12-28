@@ -156,14 +156,14 @@
       if (error) return error;
       const real = globalThis.NitroModulesProxy;
       const methods = {
-        createHybridObject: name => hybrids[name]?.() ?? real.createHybridObject(name),
+        createHybridObject: name => hybrids[name]?.() ?? (real ? real.createHybridObject(name) : p.unsupported('NitroModules.' + name)),
         hasHybridObject: name => !!hybrids[name] || !!real?.hasHybridObject(name),
         getAllHybridObjectNames: () => [...new Set([...Object.keys(hybrids), ...(real?.getAllHybridObjectNames() ?? [])])],
         isHybridObject: obj => objects.has(obj) || !!real?.isHybridObject(obj),
         hasNativeState: obj => objects.has(obj) || !!real?.hasNativeState(obj),
-        updateMemorySize: obj => objects.has(obj) ? obj : real.updateMemorySize(obj),
+        updateMemorySize: obj => objects.has(obj) ? obj : real?.updateMemorySize(obj),
         // Libraries box the proxy itself to use it in worklets. Other runtimes can only take the host's own.
-        box: obj => objects.has(obj) ? {unbox: () => obj} : real.box(obj === globalThis.NitroModulesProxy ? real : obj),
+        box: obj => objects.has(obj) ? {unbox: () => obj} : real ? real.box(obj === globalThis.NitroModulesProxy ? real : obj) : p.unsupported('NitroModules.box'),
       };
       globalThis.NitroModulesProxy = new Proxy(methods, {get(target, key) {
         if (Object.hasOwn(target, key)) return target[key];

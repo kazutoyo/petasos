@@ -5,23 +5,31 @@ rn=$(realpath "${PETASOS_RN:-$root/.rn}")
 app=$(realpath "${1:?usage: scripts/build-native.sh <app directory>}")
 if [ -e "$rn/prebuilt.json" ]; then
   # A downloaded host cannot be changed. It fits when the app has the same versions of the packages that it uses.
-  node -e '
-    const [file, app] = process.argv.slice(1), {packages} = JSON.parse(require("fs").readFileSync(file)); let differs = 0;
+  node --input-type=module -e '
+    import {readFileSync} from "node:fs";
+    import {pathToFileURL} from "node:url";
+    const [hostMod, file, app] = process.argv.slice(1);
+    const {installed} = await import(pathToFileURL(hostMod).href);
+    const {packages} = JSON.parse(readFileSync(file, "utf8")); let differs = 0;
     for (const [id, ours] of Object.entries(packages)) {
-      let theirs; try { theirs = require(require.resolve(id + "/package.json", {paths: [app]})).version; } catch { continue; }
+      const theirs = installed(id, app)?.version;
+      if (!theirs) continue;
       if (theirs !== ours) { differs = 1; console.error(`${id}: the app has ${theirs}, the downloaded host has ${ours}`); }
     }
     if (differs) console.error("Build a host for this app: scripts/setup.sh --build, then this script again."); else console.log("The downloaded host fits this app.");
-    process.exit(differs)' "$rn/prebuilt.json" "$app"
+    process.exit(differs)' "$root/src/host.mjs" "$rn/prebuilt.json" "$app"
   exit
 fi
 tester=$rn/private/react-native-fantom/tester
 build=$rn/private/react-native-fantom/build/tester-opt
 cmake=$(sed -n 's/^CMAKE_COMMAND:INTERNAL=//p' "$build/CMakeCache.txt")
 package() {
-  node -e 'try {
-    console.log(require("path").dirname(require.resolve(process.argv[1]+"/package.json",{paths:[process.argv[2]]})))
-  } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e }' "$1" "$app"
+  node --input-type=module -e '
+    import {pathToFileURL} from "node:url";
+    const {installed} = await import(pathToFileURL(process.argv[1]).href);
+    const found = installed(process.argv[2], process.argv[3]);
+    if (found) console.log(found.dir);
+  ' "$root/src/host.mjs" "$1" "$app"
 }
 nitro=$(package react-native-nitro-modules)
 mmkv=$(package react-native-mmkv)
@@ -57,3 +65,26 @@ for arg in "${args[@]}"; do
   fi
 done
 "$cmake" --build "$build" --target fantom_tester -j 6
+node -e '
+  const fs = require("fs"), path = require("path");
+  const [out, app, rnCommit, ...pairs] = process.argv.slice(1);
+  const appPkg = fs.existsSync(path.join(app, "package.json")) ? JSON.parse(fs.readFileSync(path.join(app, "package.json"), "utf8")) : {};
+  const packages = {}, staticFeatureFlags = {};
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    const id = pair.slice(0, eq), dir = pair.slice(eq + 1);
+    if (!dir) continue;
+    packages[id] = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
+    const lib = id === "react-native-worklets" ? "worklets" : id === "react-native-reanimated" ? "reanimated" : null;
+    if (lib) {
+      const flagsFile = path.join(dir, "src/featureFlags/staticFlags.json");
+      if (fs.existsSync(flagsFile)) {
+        staticFeatureFlags[lib] = {...JSON.parse(fs.readFileSync(flagsFile, "utf8")), ...(appPkg[lib]?.staticFeatureFlags ?? {})};
+      }
+    }
+  }
+  const manifest = {manifestVersion: 1, kind: "local", reactNativeCommit: rnCommit || null, packages, staticFeatureFlags, capabilities: {deviceState: true}};
+  fs.writeFileSync(out, JSON.stringify(manifest, null, 2) + "\n");
+' "$rn/host-manifest.json" "$app" "$(git -C "$rn" rev-parse HEAD 2>/dev/null || true)" \
+  "react-native-nitro-modules=$nitro" "react-native-mmkv=$mmkv" "react-native-unistyles=$uni" \
+  "react-native-gesture-handler=$gesture" "react-native-reanimated=$reanimated" "react-native-worklets=$(package react-native-worklets)"

@@ -1,15 +1,17 @@
 // petasos init, build and open: the files that an app needs, its bundle, and what petasos lacks for it.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {availableParallelism} from 'node:os';
 import {dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fetchHost, hostDir, hostProblem, mismatches, pinned, testerIn} from './host.mjs';
+import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
 
 const src = import.meta.dirname;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
+/** @param {string[]} args @param {string[]} [flags] @param {string[]} [values] */
 function options(args, flags = [], values = []) {
+  /** @type {{rest: string[], [key: string]: any}} */
   const found = {rest: []};
   for (let i = 0; i < args.length; i++) {
     const [name, inline] = args[i].split(/=(.*)/s);
@@ -20,25 +22,43 @@ function options(args, flags = [], values = []) {
   }
   return found;
 }
-/** The directory with the app's bundle.sh, network.mts and mocks.js: petasos/ or .petasos/ in the app, or `from` itself. */
+/** The directory with the app's bundle.sh, network.mts and mocks.js (or mocks/): petasos/ or .petasos/ in the app, or `from` itself. */
 export function findProject(from) {
-  const found = [from, join(from, 'petasos'), join(from, '.petasos')].find(d => existsSync(join(d, 'bundle.sh')) && existsSync(join(d, 'mocks.js')));
+  const hasMocks = d => existsSync(join(d, 'mocks.js')) || existsSync(join(d, 'mocks'));
+  const found = [from, join(from, 'petasos'), join(from, '.petasos')].find(d => existsSync(join(d, 'bundle.sh')) && hasMocks(d));
   if (!found) throw new Error(`petasos is not set up in ${from}. Go to the directory of the app, or run there: npx petasos init`);
   return found;
+}
+/** Ordered list of app mock files: mocks.js followed by sorted *.js files inside mocks/. */
+export function mockFilesOf(project) {
+  const list = [];
+  const main = join(project, 'mocks.js');
+  if (existsSync(main)) list.push(main);
+  const dir = join(project, 'mocks');
+  if (existsSync(dir)) {
+    const extra = readdirSync(dir, {recursive: true, withFileTypes: true})
+      .filter(f => f.isFile() && f.name.endsWith('.js'))
+      .map(f => join(f.parentPath, f.name))
+      .sort();
+    list.push(...extra);
+  }
+  return list;
 }
 export const defaultPlatform = process.platform === 'darwin' ? 'ios' : 'android';
 /** How the app's requests are answered: by the function in network.mts, or not at all. */
 export async function networkOf(project) {
   const file = join(project, 'network.mts');
   if (!existsSync(file)) return 'none';
-  const {network} = await import(pathToFileURL(file));
+  const {network} = await import(pathToFileURL(file).href);
   if (typeof network !== 'function') throw new Error(`${file} does not export a function with the name network`);
   return network;
 }
+/** @param {{platform?: string}} opts */
 function platformOf({platform = defaultPlatform}) {
   if (!['ios', 'android'].includes(platform)) throw new Error('--platform is ios or android');
   return platform;
 }
+/** @param {string} command @param {string[]} args @param {{quiet?: boolean, cwd?: string, env?: NodeJS.ProcessEnv}} [opts] */
 const child = (command, args, {quiet, ...more} = {}) => new Promise((done, fail) => {
   const p = spawn(command, args, {stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit', ...more});
   let out = '', stdout = '';
@@ -47,22 +67,27 @@ const child = (command, args, {quiet, ...more} = {}) => new Promise((done, fail)
   p.on('error', fail).on('close', (code, signal) => done({code: code ?? 1, out, stdout}));
 });
 const seconds = start => `${((performance.now() - start) / 1000).toFixed(1)} s`;
-async function host() {
-  if (hostProblem() && !process.env.PETASOS_RN) await fetchHost(console.log);
-  if (hostProblem()) throw new Error(hostProblem());
-  const different = mismatches('.');
-  if (different.length) console.error(`The host has other versions than the app, which can make the app crash. petasos doctor says more.\n${different.join('\n')}`);
-  return testerIn(hostDir());
+/** @param {string} app @param {{allowMismatch?: boolean}} [opts] */
+async function host(app, {allowMismatch} = {}) {
+  let info = resolveHost(app);
+  if (info.problem && !process.env.PETASOS_RN) {
+    await fetchHost(console.log, app);
+    info = resolveHost(app);
+  }
+  if (info.problem) throw new Error(info.problem);
+  assertCompatible(info, {allowMismatch});
+  return info;
 }
 
 // Metro runs unless told not to, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
-// packed again when it, a mock or petasos is another one.
-async function bundle(project, platform, {optimize, bundled} = {}) {
+// packed again when it, a mock, embedded assets, host or petasos is another one.
+/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean}} [opts] */
+async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch} = {}) {
   const app = dirname(project);
   const out = join(project, 'build'), js = join(out, platform + '.js'), hbc = join(out, platform + '.hbc'), assets = join(out, 'assets-' + platform), stamp = join(out, platform + '.key');
   mkdirSync(out, {recursive: true});
   let start = performance.now();
-  const times = [], mocks = join(project, 'mocks.js');
+  const times = [], mocks = mockFilesOf(project);
   if (!bundled) {
     rmSync(js, {force: true}); // so that a bundle.sh that writes somewhere else is noticed
     const metro = await child('bash', [join(project, 'bundle.sh'), platform, js, assets], {quiet: true, cwd: app});
@@ -71,12 +96,23 @@ async function bundle(project, platform, {optimize, bundled} = {}) {
   }
   start = performance.now();
   const files = d => readdirSync(d, {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name)).sort();
-  const hash = createHash('sha256').update(JSON.stringify([hostDir(), pinned.tag, !!optimize, existsSync(assets) ? files(assets) : []]));
-  for (const file of [js, ...(existsSync(mocks) ? [mocks] : []), ...files(src)]) hash.update(file).update(readFileSync(file));
+  const assetFiles = existsSync(assets) ? files(assets) : [];
+  const compilerStat = statSync(hostInfo.compiler);
+  const hash = createHash('sha256').update(JSON.stringify([
+    platform, hostInfo.dir, pinned.tag, hostInfo.manifest, compilerStat.size, compilerStat.mtimeMs, !!optimize, appVersions(app), assetFiles,
+  ]));
+  const embeddedAssets = platform === 'android' ? assetFiles.filter(f => /\/drawable[^/]*\/.*\.xml$/.test(f.replaceAll('\\', '/'))) : [];
+  for (const file of [js, ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
   const key = hash.digest('hex');
   if (!existsSync(hbc) || !existsSync(stamp) || readFileSync(stamp, 'utf8') !== key) {
     rmSync(stamp, {force: true});
-    const args = [join(src, 'pack.mjs'), platform, js, hbc, ...(existsSync(assets) ? ['--assets=' + assets] : []), ...(optimize ? ['--optimize'] : []), ...(existsSync(mocks) ? [mocks] : [])];
+    const args = [
+      join(src, 'pack.mjs'), platform, js, hbc, '--app=' + app,
+      ...(existsSync(assets) ? ['--assets=' + assets] : []),
+      ...(optimize ? ['--optimize'] : []),
+      ...(allowMismatch ? ['--allow-mismatch'] : []),
+      ...mocks,
+    ];
     const packed = await child(process.execPath, args, {quiet: true});
     if (packed.code) throw new Error(`petasos could not pack the bundle for ${platform}:\n${packed.out.trim().slice(-3000)}`);
     writeFileSync(stamp, key);
@@ -86,20 +122,20 @@ async function bundle(project, platform, {optimize, bundled} = {}) {
   return hbc;
 }
 export async function build(...args) {
-  const {rest, optimize, ...found} = options(args, ['--optimize'], ['--platform']), project = findProject(process.cwd());
+  const {rest, optimize, 'allow-mismatch': allowMismatch, ...found} = options(args, ['--optimize', '--allow-mismatch'], ['--platform']), project = findProject(process.cwd());
   if (rest.length) throw new Error(`petasos build does not take ${rest[0]}`);
   const platforms = found.platform ? [platformOf(found)] : process.platform === 'darwin' ? ['ios', 'android'] : ['android'];
-  await host();
-  if (availableParallelism() > 4) await Promise.all(platforms.map(p => bundle(project, p, {optimize})));
-  else for (const p of platforms) await bundle(project, p, {optimize}); // two Metros need twice the memory
+  const hostInfo = await host(dirname(project), {allowMismatch});
+  if (availableParallelism() > 4) await Promise.all(platforms.map(p => bundle(project, p, hostInfo, {optimize, allowMismatch})));
+  else for (const p of platforms) await bundle(project, p, hostInfo, {optimize, allowMismatch}); // two Metros need twice the memory
 }
 
 // Opens the app, and goes on where a test would fail.
-async function explore(project, platform, link = '') {
+async function explore(project, platform, tester, link = '') {
   const shots = join(project, 'build/shots'), picture = join(project, 'build', platform + '.png');
   for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
   const env = {...process.env, PETASOS_PROJECT: project, PETASOS_LINK: link};
-  const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), testerIn(hostDir()), join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
+  const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
   const line = out.split('\n').find(l => l.startsWith('{"unsupported"')), last = existsSync(shots) && readdirSync(shots).find(f => f.endsWith('-observe.png'));
   if (last) renameSync(join(shots, last), picture);
   rmSync(shots, {recursive: true, force: true});
@@ -117,11 +153,11 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   return !failed && !unsupported.length;
 }
 export async function open(...args) {
-  const {rest: [link, more], ...found} = options(args, [], ['--platform']), platform = platformOf(found), project = findProject(process.cwd());
-  if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android]');
-  await host();
-  await bundle(project, platform);
-  if (!tell(project, platform, await explore(project, platform, link))) process.exitCode = 1;
+  const {rest: [link, more], 'allow-mismatch': allowMismatch, ...found} = options(args, ['--allow-mismatch'], ['--platform']), platform = platformOf(found), project = findProject(process.cwd());
+  if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--allow-mismatch]');
+  const hostInfo = await host(dirname(project), {allowMismatch});
+  await bundle(project, platform, hostInfo, {allowMismatch});
+  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link))) process.exitCode = 1;
 }
 
 const templates = {
@@ -130,8 +166,17 @@ const templates = {
 # Bundles the app for petasos, which runs this in the directory of the app. Set the app's test environment here if it has one.
 # usage: bundle.sh <ios|android> <out.js> <assets directory>
 set -euo pipefail
+run_cli() {
+  local bin=$1 dir=$PWD; shift
+  while true; do
+    if [ -x "$dir/node_modules/.bin/$bin" ]; then exec "$dir/node_modules/.bin/$bin" "$@"; fi
+    [ "$dir" != "/" ] || break
+    dir=$(dirname "$dir")
+  done
+  exec npx --no-install "$bin" "$@"
+}
 ${expo ? `entry=$(node -e "require('expo/scripts/resolveAppEntry')" "$PWD" "$1" absolute | tail -1)` : 'entry=index.js; [ ! -f "index.$1.js" ] || entry=index.$1.js'}
-npx --no-install ${expo ? 'expo export:embed' : 'react-native bundle'} --platform "$1" --dev false --minify false \\
+run_cli ${expo ? 'expo export:embed' : 'react-native bundle'} --platform "$1" --dev false --minify false \\
   --entry-file "$entry" --bundle-output "$2" --assets-dest "$3"
 `,
   'network.mts': () => `// Answers the app's requests. Nothing here reaches a server. A request without an answer fails.
@@ -161,13 +206,13 @@ export async function init(...args) {
     if (!exists) writeFileSync(path, text({expo}));
   }
   console.log();
-  await host();
+  const hostInfo = await host(app);
   const platform = defaultPlatform, mocks = join(project, 'mocks.js'), drafted = new Set;
   let found;
   // An app often stops at the first module that it lacks, so look again after drafting it.
   for (let round = 0; round < 10; round++) {
-    await bundle(project, platform, {bundled: round > 0}); // only the mocks changed
-    found = await explore(project, platform);
+    await bundle(project, platform, hostInfo, {bundled: round > 0}); // only the mocks changed
+    found = await explore(project, platform, hostInfo.tester);
     const names = (found.unsupported ?? []).filter(u => u.startsWith('native module ')).map(u => u.slice(14)).filter(n => !drafted.has(n));
     if (!names.length) break;
     names.forEach(n => drafted.add(n));

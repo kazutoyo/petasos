@@ -46,14 +46,27 @@ cp mmkv-*/LICENSE.TXT "$tmp/licenses/mmkv.txt"; cp node_modules/dejavu-fonts-ttf
 cp node_modules/@expo-google-fonts/noto-color-emoji/LICENSE_FONT "$tmp/licenses/noto-fonts.txt" 
 echo "fonts/Roboto-Regular.ttf: Apache License 2.0, see folly-*-LICENSE. fonts/Noto*: SIL Open Font License 1.1, see noto-fonts.txt." > "$tmp/licenses/fonts.txt"
 cp "$root/THIRD_PARTY_NOTICES.md" "$root/LICENSE" "$tmp/licenses/"
+min_glibc=
+if [ "$(uname)" != Darwin ]; then
+  min_glibc=$(objdump -T "$to"/* "$tmp/$build/hermesc/hermesc" 2>/dev/null | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -V | tail -1 || true)
+fi
 node -e '
-  const fs = require("fs"), [name, app, licenses, out] = process.argv.slice(1), packages = {};
-  for (const id of Object.keys(require(app + "/package.json").dependencies)) {
+  const fs = require("fs"), path = require("path"), [name, app, licenses, out, rnCommit, minGlibc] = process.argv.slice(1);
+  const appPkg = JSON.parse(fs.readFileSync(path.join(app, "package.json"), "utf8"));
+  const packages = {}, staticFeatureFlags = {};
+  for (const id of Object.keys(appPkg.dependencies)) {
     const dir = `${app}/node_modules/${id}`; packages[id] = require(dir + "/package.json").version;
     const file = fs.readdirSync(dir).find(f => /^licen[cs]e/i.test(f));
     if (file) fs.copyFileSync(`${dir}/${file}`, `${licenses}/${id}.txt`);
   }
-  fs.writeFileSync(out, JSON.stringify({name, packages}, null, 2) + "\n");' "$name" "$root/prebuilt/$set" "$tmp/licenses" "$tmp/prebuilt.json"
+  for (const [id, lib] of [["react-native-worklets", "worklets"], ["react-native-reanimated", "reanimated"]]) {
+    const flagsFile = `${app}/node_modules/${id}/src/featureFlags/staticFlags.json`;
+    if (fs.existsSync(flagsFile)) {
+      staticFeatureFlags[lib] = {...JSON.parse(fs.readFileSync(flagsFile, "utf8")), ...(appPkg[lib]?.staticFeatureFlags ?? {})};
+    }
+  }
+  const manifest = {manifestVersion: 1, kind: "prebuilt", name, reactNativeCommit: rnCommit || null, ...(minGlibc && {minGlibc}), packages, staticFeatureFlags, capabilities: {deviceState: true}};
+  fs.writeFileSync(out, JSON.stringify(manifest, null, 2) + "\n");' "$name" "$root/prebuilt/$set" "$tmp/licenses" "$tmp/prebuilt.json" "$(git rev-parse HEAD 2>/dev/null || true)" "$min_glibc"
 [ "$(ls "$tmp/licenses" | wc -l)" -ge 25 ] || { echo "package.sh: licenses are missing" >&2; exit 1; }
 tar -C "$tmp" -czf "$out/$name.tar.gz" .
 ls -lh "$out/$name.tar.gz"

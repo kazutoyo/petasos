@@ -53,7 +53,11 @@ async function start(platform) {
   const js = join(dir, 'app.js'), bundle = join(dir, 'app.hbc');
   writeFileSync(js, `(${fixture})();`);
   execFileSync(process.execPath, ['src/pack.mjs', platform, js, bundle]);
-  const child = spawn(testerIn(requireHost()), ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error'], {stdio: ['pipe', 'pipe', 'inherit'], timeout: 30000});
+  const child = spawn(testerIn(requireHost()), ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error'], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    timeout: 30000,
+    env: {...process.env, PETASOS_CLOCK: '2026-12-27T00:30:00Z'},
+  });
   const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
   async function raw(name, arg = {}, before = '') {
     const source = `${before}$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
@@ -132,9 +136,10 @@ try {
 
   assert.equal((await app.find('Previous Month')).states.disabled, true);
   assert.equal((await app.find('Saturday, December 19')).states.disabled, true);
-  await app.tap('Monday, December 28');
+  const dec28 = (await app.names()).find(n => n.endsWith('Monday, December 28')) ?? 'Monday, December 28';
+  await app.tap(dec28);
   assert.deepEqual(await app.said(), [['2026-12-28T00:30:00.000Z']]);
-  assert.equal((await app.find('Monday, December 28')).states.selected, true);
+  assert.equal((await app.find(dec28)).states.selected, true);
 
   const wheel = async value => (await app.nodes()).find(n => n.value === value).rect, below = r => ({x: r.x + r.width / 2, y: r.y + r.height / 2 + 32});
   await app.call('tapAt', below(await wheel('30 minutes')));

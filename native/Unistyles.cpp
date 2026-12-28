@@ -1,21 +1,88 @@
 #include <HybridObjectRegistry.hpp>
 #include <ReactCommon/CallInvoker.h>
+#include <cstdlib>
+#include <string>
 #include "HybridStyleSheet.h"
 #include "HybridShadowRegistry.h"
 
 namespace margelo::nitro::unistyles {
 
-// NativePlatform+android.kt for a fixed portrait, edge-to-edge window.
-struct Platform final : HybridNativePlatformSpec {
-  Platform() : HybridObject(TAG) {}
+namespace {
+struct DeviceConfig {
+  bool ios = false;
+  double width = 411.43;
+  double height = 923.43;
+  double scale = 2.625;
+  double fontScale = 1.0;
+  double insetTop = 24.0;
+  double insetBottom = 24.0;
+  double insetLeft = 0.0;
+  double insetRight = 0.0;
+  bool dark = false;
 
-  Insets getInsets() override { return Insets(24, 24, 0, 0, 0); }
-  ColorScheme getColorScheme() override { return ColorScheme::LIGHT; }
-  double getFontScale() override { return 1; }
-  double getPixelRatio() override { return 2.625; }
-  Orientation getOrientation() override { return Orientation::PORTRAIT; }
+  static DeviceConfig load(jsi::Runtime& rt) {
+    DeviceConfig cfg;
+    const char* raw = std::getenv("PETASOS_DEVICE");
+    if (!raw || !*raw) return cfg;
+    jsi::Value parsed;
+    try {
+      auto json = rt.global().getPropertyAsObject(rt, "JSON");
+      parsed = json.getPropertyAsFunction(rt, "parse").call(rt, jsi::String::createFromUtf8(rt, raw));
+    } catch (...) {
+      return cfg;
+    }
+    if (!parsed.isObject()) return cfg;
+    auto obj = parsed.asObject(rt);
+    auto readString = [&](const jsi::Object& o, const char* key, std::string& out) {
+      auto v = o.getProperty(rt, key);
+      if (v.isString()) { out = v.asString(rt).utf8(rt); return true; }
+      return false;
+    };
+    auto readNumber = [&](const jsi::Object& o, const char* key, double& out) {
+      auto v = o.getProperty(rt, key);
+      if (v.isNumber()) out = v.asNumber();
+    };
+    std::string platform;
+    if (readString(obj, "platform", platform) && platform == "ios") {
+      cfg.ios = true;
+      cfg.width = 402.0;
+      cfg.height = 874.0;
+      cfg.scale = 3.0;
+      cfg.insetTop = 62.0;
+      cfg.insetBottom = 34.0;
+    }
+    readNumber(obj, "width", cfg.width);
+    readNumber(obj, "height", cfg.height);
+    readNumber(obj, "scale", cfg.scale);
+    readNumber(obj, "fontScale", cfg.fontScale);
+    auto insetsVal = obj.getProperty(rt, "insets");
+    if (insetsVal.isObject()) {
+      auto insets = insetsVal.asObject(rt);
+      readNumber(insets, "top", cfg.insetTop);
+      readNumber(insets, "bottom", cfg.insetBottom);
+      readNumber(insets, "left", cfg.insetLeft);
+      readNumber(insets, "right", cfg.insetRight);
+    }
+    std::string scheme;
+    if (readString(obj, "colorScheme", scheme) && scheme == "dark") cfg.dark = true;
+    return cfg;
+  }
+};
+} // namespace
+
+// Configured from PETASOS_DEVICE (parsed via Hermes JSON.parse) before the app bundle runs.
+struct Platform final : HybridNativePlatformSpec {
+  DeviceConfig cfg_;
+
+  explicit Platform(DeviceConfig cfg) : HybridObject(TAG), cfg_(std::move(cfg)) {}
+
+  Insets getInsets() override { return Insets(cfg_.insetTop, cfg_.insetBottom, cfg_.insetLeft, cfg_.insetRight, 0); }
+  ColorScheme getColorScheme() override { return cfg_.dark ? ColorScheme::DARK : ColorScheme::LIGHT; }
+  double getFontScale() override { return cfg_.fontScale; }
+  double getPixelRatio() override { return cfg_.scale; }
+  Orientation getOrientation() override { return cfg_.width > cfg_.height ? Orientation::LANDSCAPE : Orientation::PORTRAIT; }
   std::string getContentSizeCategory() override { return "Default"; }
-  Dimensions getScreenDimensions() override { return Dimensions(411.43, 923.43); }
+  Dimensions getScreenDimensions() override { return Dimensions(cfg_.width, cfg_.height); }
   Dimensions getStatusBarDimensions() override { return Dimensions(getScreenDimensions().width, getInsets().top); }
   Dimensions getNavigationBarDimensions() override { return Dimensions(getScreenDimensions().width, getInsets().bottom); }
   bool getPrefersRtlDirection() override { return false; }
@@ -51,7 +118,7 @@ struct Ownership {
 void install(jsi::Runtime& rt, const std::shared_ptr<facebook::react::CallInvoker>& invoker) {
   auto owner = std::make_shared<Ownership<core::UnistylesRegistry>>(rt);
   rt.setRuntimeData({0x4e65c9b3, 0x9aef, 0x41ce, 0xbe0a, 0x78c4395a46de}, owner);
-  auto runtime = std::make_shared<HybridUnistylesRuntime>(std::make_shared<Platform>(),
+  auto runtime = std::make_shared<HybridUnistylesRuntime>(std::make_shared<Platform>(DeviceConfig::load(rt)),
       [invoker](std::function<void(jsi::Runtime&)>&& fn) { invoker->invokeAsync(std::move(fn)); },
       owner->generation);
   auto sheet = std::make_shared<HybridStyleSheet>(runtime);

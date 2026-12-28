@@ -84,6 +84,8 @@ try {
   assert.match(petasos(['doctor']).stdout, /There is no host for/);
 
   // A test with the real host.
+  rmSync(join(dir, 'node_modules/react-native-worklets'), {recursive: true});
+  write('package.json', '{"private": true, "type": "module", "dependencies": {"react-native": "*"}}');
   execFileSync(join(root, 'scripts/bundle.sh'), ['example/index.js', 'android', join(dir, 'app.js')], {cwd: root});
   const packed = petasos(['pack', 'android', 'app.js', 'app.hbc'], {PETASOS_RN: rn});
   assert.equal(packed.status, 0, packed.stderr);
@@ -97,8 +99,6 @@ try {
   assert.match(without.stdout + without.stderr, /npx petasos fetch/);
 
   // init, open and a test, with a copy in the place of Metro. init and open need no e2e.
-  rmSync(join(dir, 'node_modules/react-native-worklets'), {recursive: true});
-  write('package.json', '{"private": true, "dependencies": {"react-native": "*"}}');
   writeFileSync(manifest, JSON.stringify(pinned));
   write('petasos/bundle.sh', 'cp app.js "$2"\n');
   write('.petasos/unrelated', '');

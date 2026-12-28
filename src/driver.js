@@ -6,16 +6,69 @@
   const ios = config.platform === 'ios';
   const nativeModules = globalThis.nativeModuleProxy;
   const host = petasos.fantom = nativeModules.NativeFantomCxx;
+  // Keep globalThis.nativeFabricUIManager as the original C++ HostObject: UIManagerBinding::getBinding(rt) reads it directly.
   const fabric = globalThis.nativeFabricUIManager;
   const DISCRETE = 3; // NativeEventCategory in React Native's NativeFantom.js
 
-  // iPhone 17 and Pixel 9.
-  const device = petasos.device = ios ? {width: 402, height: 874, scale: 3, insets: {top: 62, bottom: 34}} : {width: 411.43, height: 923.43, scale: 2.625, insets: {top: 24, bottom: 24}};
+  // --- Package versions injected by src/pack.mjs (--app). Unknown versions never assume latest. ---
+  const versions = petasos.versions = config.versions ?? {};
+  const parseVersion = v => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(v ?? ''));
+    if (!m) return null;
+    return {core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : null};
+  };
+  petasos.version = pkg => versions[pkg] ?? null;
+  petasos.compareVersion = (a, b) => {
+    const pa = parseVersion(a), pb = parseVersion(b);
+    if (!pa || !pb) return null;
+    for (let i = 0; i < 3; i++) if (pa.core[i] !== pb.core[i]) return pa.core[i] < pb.core[i] ? -1 : 1;
+    if (!pa.pre && !pb.pre) return 0;
+    if (!pa.pre) return 1;
+    if (!pb.pre) return -1;
+    for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
+      if (i >= pa.pre.length) return -1;
+      if (i >= pb.pre.length) return 1;
+      const sa = pa.pre[i], sb = pb.pre[i];
+      if (sa === sb) continue;
+      const na = /^\d+$/.test(sa), nb = /^\d+$/.test(sb);
+      if (na && nb) return Number(sa) < Number(sb) ? -1 : 1;
+      if (na !== nb) return na ? -1 : 1;
+      return sa < sb ? -1 : 1;
+    }
+    return 0;
+  };
+  petasos.versionGte = (pkg, min) => { const c = petasos.compareVersion(versions[pkg], min); return c !== null && c >= 0; };
+  petasos.versionLt = (pkg, max) => { const c = petasos.compareVersion(versions[pkg], max); return c !== null && c < 0; };
+
+  // --- Unified DeviceProfile resolved before app JS runs. Defaults: iPhone 17 (iOS 27.2) and Pixel 9 (Android 15). ---
+  const defaultDevice = ios ? {
+    platform: 'ios', width: 402, height: 874, scale: 3, fontScale: 1,
+    insets: {top: 62, bottom: 34, left: 0, right: 0}, colorScheme: 'light',
+    brand: 'Apple', manufacturer: 'Apple', model: 'iPhone 17', modelId: 'iPhone18,3',
+    deviceName: 'iPhone', designName: null, productName: null,
+    osName: 'iOS', osVersion: '27.2', apiLevel: null, keyboardHeight: 328,
+  } : {
+    platform: 'android', width: 411.43, height: 923.43, scale: 2.625, fontScale: 1,
+    insets: {top: 24, bottom: 24, left: 0, right: 0}, colorScheme: 'light',
+    brand: 'google', manufacturer: 'Google', model: 'Pixel 9', modelId: null,
+    deviceName: 'Pixel 9', designName: 'tokay', productName: 'tokay',
+    osName: 'Android', osVersion: '15', apiLevel: 35, keyboardHeight: 328,
+  };
+  const envDeviceRaw = nativeModules.PetasosState?.getEnv?.('PETASOS_DEVICE');
+  const envDevice = envDeviceRaw ? JSON.parse(envDeviceRaw) : null;
+  const deviceOverride = {...config.device, ...envDevice};
+  const device = petasos.device = {
+    ...defaultDevice, ...deviceOverride,
+    insets: {...defaultDevice.insets, ...deviceOverride.insets},
+  };
   let surface = null, fiberRoot = null, initialUrl = null, crash = null, exploring = false;
 
   // --- Clock. Timers, animation frames, Date and performance.now() share it. ---
   const FRAME = 16;
-  const RealDate = Date, epoch = Date.now(), perfStart = 100_000; // as if the device had been on for a while
+  const RealDate = Date, perfStart = 100_000; // as if the device had been on for a while
+  const envClock = config.clock ?? nativeModules.PetasosState?.getEnv?.('PETASOS_CLOCK');
+  const parsedClock = envClock == null ? NaN : /^\d+$/.test(String(envClock)) ? Number(envClock) : RealDate.parse(String(envClock));
+  const epoch = Number.isFinite(parsedClock) ? parsedClock : RealDate.now();
   let now = 0;
   config.timestamp = () => perfStart + now;
   let later = []; // native work due at a point in virtual time
@@ -50,6 +103,19 @@
     if (windows.length) drawing[0] = windows.flatMap(w => w.render().draw);
     host.takeScreenshot(surface).saveToFile(path);
   }
+  function parseCommandLog(line) {
+    if (!line.startsWith('Command {')) return null;
+    const m = /^Command \{.*? tag: (\d+), .*?name: "(\w+)(?:, args: (.*))?"\}$/s.exec(line);
+    if (!m) fail('INCOMPATIBLE_REACT_INTERNALS', 'Could not parse Fabric view command log: ' + line.slice(0, 200));
+    return {tag: Number(m[1]), name: m[2], args: m[3] ? JSON.parse(m[3]) : []};
+  }
+  petasos.parseCommandLog = parseCommandLog;
+  function takeCommands() {
+    if (surface == null) return [];
+    // Forward-compatible structured hook when the host exposes NativeFantom::takeCommands directly.
+    if (typeof host.takeCommands === 'function') return host.takeCommands(surface);
+    return host.takeMountingManagerLogs(surface).map(parseCommandLog).filter(Boolean);
+  }
   function flush() {
     // Handling a command can make the app issue another one.
     for (let i = 0; i < 20; i++) {
@@ -62,10 +128,9 @@
         else node.states.hidden = opacity === 0;
       }
       const answered = nativeViews();
-      const logs = surface == null ? [] : host.takeMountingManagerLogs(surface);
-      const commands = logs.map(l => /^Command \{.*? tag: (\d+), .*?name: "(\w+)(?:, args: (.*))?"\}$/s.exec(l)).filter(Boolean);
+      const commands = takeCommands();
       if (!petasos.flushGestures?.() && !pending && !answered && !commands.length) return;
-      for (const [, tag, name, args] of commands) onCommand(find(tag), name, args ? JSON.parse(args) : []);
+      for (const {tag, name, args} of commands) onCommand(find(tag), name, args);
     }
   }
 
@@ -73,7 +138,7 @@
   // The emitter is missing while no code of the app has asked for it, so nobody listens.
   const emit = (name, body) => globalThis.__rctDeviceEventEmitter?.emit(name, body);
   const emitterMethods = {addListener() {}, removeListeners() {}};
-  const metrics = () => ({width: device.width, height: device.height, scale: device.scale, fontScale: 1});
+  const metrics = () => ({width: device.width, height: device.height, scale: device.scale, fontScale: device.fontScale});
   const linking = {...emitterMethods, getInitialURL: () => Promise.resolve(initialUrl)};
   const modules = (petasos.modules ??= Object.create(null));
 
@@ -90,7 +155,7 @@
   if (ios) {
     modules.NativeAnimatedTurboModule = nativeModules.NativeAnimatedModule; // the name on iOS
     const {reactNativeVersion} = nativeModules.PlatformConstants.getConstants();
-    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: '27.2', systemName: 'iOS', interfaceIdiom: 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
+    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
     modules.KeyboardObserver = emitterMethods;
     modules.LinkingManager = linking;
   } else {
@@ -99,7 +164,7 @@
   // What the app used and petasos does not have. From then on every command fails, also when the app caught the error:
   // on a phone it would have gone on in another way, so nothing that a test sees afterwards counts.
   const lacking = new Set();
-  petasos.unsupported = id => { lacking.add(id); throw new Error('petasos has no ' + id); };
+  petasos.unsupported = id => { lacking.add(id); throw Object.assign(new Error('petasos has no ' + id), {code: 'UNSUPPORTED_NATIVE'}); };
   // TurboModuleRegistry asks this function first, and `NativeModules.X` reads the proxy.
   const missing = new Set();
   // Modules that the app does not have on a phone either. ExpoGo is only in the Expo Go app.
@@ -119,56 +184,137 @@
     const send = key => [key, () => { petasos.ignored.add(`${name}.${key}`); return Promise.resolve(null); }];
     modules[name] = {...emitterMethods, getConstants: () => ({}), ...Object.fromEntries(sends.map(send)), ...entries};
   };
-  // A mock may lack a function that the native module has. The app would see `undefined`, as if this version of the library
-  // did not have it, so every name that a mock does not mention answers with a function that fails. A mock says
-  // `name: undefined` for what the native module lacks.
+  // Four-state module proxy shared by RN and Expo mocks:
+  // 1. Implemented (key in target, value !== undefined && !== ABSENT && !== UNIMPLEMENTED) -> value, `in` is true
+  // 2. Confirmed absent (`undefined` or `petasos.ABSENT`) -> undefined, `in` is false, hidden from ownKeys
+  // 3. Confirmed present but unimplemented (`petasos.UNIMPLEMENTED`) -> stable cached stub that fails with unsupported
+  // 4. Unknown (not in target) -> conservative fail-closed stable cached stub that fails with unsupported
+  const ABSENT = petasos.ABSENT = Symbol('petasos.absent');
+  const UNIMPLEMENTED = petasos.UNIMPLEMENTED = Symbol('petasos.unimplemented');
+  petasos.viewConfigs = Object.create(null);
+  petasos.wrapModule = (name, target, skipKeys = []) => {
+    const stubs = new Map();
+    const stub = key => {
+      if (!stubs.has(key)) stubs.set(key, () => petasos.unsupported(`${name}.${key}`));
+      return stubs.get(key);
+    };
+    const isAbsent = key => typeof key === 'string' && key in target && (target[key] === undefined || target[key] === ABSENT);
+    // Use an extensible virtual target so frozen supplied mocks still permit sentinel substitution without proxy-invariant TypeError.
+    const virtual = Object.create(Object.getPrototypeOf(target));
+    return new Proxy(virtual, {
+      get(_, key, receiver) {
+        if (typeof key !== 'string' || skipKeys.includes(key)) return Reflect.get(target, key, target);
+        if (key in target) {
+          const value = Reflect.get(target, key, target);
+          if (value === undefined || value === ABSENT) return undefined;
+          if (value === UNIMPLEMENTED) return stub(key);
+          return value;
+        }
+        return stub(key);
+      },
+      set(_, key, value) {
+        return Reflect.set(target, key, value, target);
+      },
+      defineProperty(_, key, descriptor) {
+        return Reflect.defineProperty(target, key, descriptor);
+      },
+      deleteProperty(_, key) {
+        return Reflect.deleteProperty(target, key);
+      },
+      has(_, key) {
+        if (typeof key !== 'string') return key in target;
+        return key in target && !isAbsent(key);
+      },
+      ownKeys() {
+        return Reflect.ownKeys(target).filter(key => !isAbsent(key));
+      },
+      getOwnPropertyDescriptor(_, key) {
+        if (isAbsent(key)) return undefined;
+        const desc = Reflect.getOwnPropertyDescriptor(target, key);
+        if (!desc) return undefined;
+        return {...desc, configurable: true};
+      },
+    });
+  };
   const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx']); // these answer for themselves
   const guarded = name => {
     const module = modules[name];
     if (!module || complete.has(name)) return module;
-    if (!whole.has(module)) whole.set(module, new Proxy(module, {get: (target, key) =>
-      (key in target || typeof key !== 'string' || ['then', 'toJSON', '__esModule', 'getConstants'].includes(key) ? target[key] : () => petasos.unsupported(`${name}.${key}`))}));
+    if (!whole.has(module)) whole.set(module, petasos.wrapModule(name, module, ['then', 'toJSON', '__esModule', 'getConstants']));
     return whole.get(module);
   };
-  globalThis.__turboModuleProxy = name => guarded(name) ?? nativeModules[name] ?? petasos.missing(name);
+  // Partial merge helper for RN TurboModule/NativeModules JS mocks, mirroring `expoModule`.
+  petasos.nativeModule = (name, entries) => {
+    if (modules[name]) Object.assign(modules[name], entries);
+    else modules[name] = {...entries};
+    return guarded(name);
+  };
+  globalThis.__turboModuleProxy = name => {
+    if (petasos.absent.has(name)) return null;
+    return guarded(name) ?? nativeModules[name] ?? petasos.missing(name);
+  };
   petasos.native = nativeModules;
-  globalThis.nativeModuleProxy = new Proxy({}, {get: (_, name) => (typeof name === 'string' ? globalThis.__turboModuleProxy(name) : undefined)});
+  globalThis.nativeModuleProxy = new Proxy({}, {
+    get: (_, name) => (typeof name === 'string' ? globalThis.__turboModuleProxy(name) : undefined),
+    has: (_, name) => typeof name === 'string' && !petasos.absent.has(name) && (name in modules || name in nativeModules),
+  });
 
-  // --- View tree. React reports every commit to this hook, also in production builds. ---
+  // --- View tree & React/Fabric fiber adapter. Isolated here so RN internal changes fail loudly. ---
+  const fiberAdapter = petasos.fiberAdapter = {
+    HOST: 5, HOST_TEXT: 6, OFFSCREEN: 22,
+    containerTag: root => root?.containerInfo?.containerTag ?? root?.containerInfo,
+    isHost: f => f?.tag === fiberAdapter.HOST,
+    isHostText: f => f?.tag === fiberAdapter.HOST_TEXT,
+    isHiddenOffscreen: f => f?.tag === fiberAdapter.OFFSCREEN && f.memoizedState !== null,
+    assertHostShape(f) {
+      const sn = f.stateNode;
+      if (!sn) return;
+      const canonical = sn.canonical;
+      if (!canonical || typeof canonical.nativeTag !== 'number' || canonical.currentProps == null) {
+        fail('INCOMPATIBLE_REACT_INTERNALS', `Unexpected React Fabric host fiber shape for <${String(f.type)}>. React Native internals may have changed.`);
+      }
+    },
+    tagOf: f => f.stateNode.canonical.nativeTag,
+    propsOf: f => f.stateNode.canonical.currentProps,
+    nodeOf: f => f.stateNode.node,
+  };
   const exiting = new Map();
   globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
     renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {}, inject() { return this.renderers.size; },
     onCommitFiberRoot(_, root) {
-      const tag = root.containerInfo?.containerTag ?? root.containerInfo;
+      const tag = fiberAdapter.containerTag(root);
       if (tag === surface) { fiberRoot = root; byTag = null; committed = true; }
     },
     onCommitFiberUnmount(_, f) {
-      if (!globalThis.__petasosUI || f.tag !== HOST || !f.stateNode) return;
+      if (!globalThis.__petasosUI || !fiberAdapter.isHost(f) || !f.stateNode) return;
+      fiberAdapter.assertHostShape(f);
       const p = propsOf(f);
       if (!p.testID && !p.accessible && !isText(f)) return;
       const node = {id: String(tagOf(f)), testId: p.testID, role: roleOf(f, p), rect: rectOf(f),
         states: {hidden: false}, children: []};
       if (isText(f)) node.text = textIn(f);
       else if (p.accessible) node.name = spoken(f);
-      exiting.set(f.stateNode.node, node);
+      exiting.set(fiberAdapter.nodeOf(f), node);
     },
     onPostCommitFiberRoot() {}, onScheduleFiberRoot() {},
   };
-  const HOST = 5, HOST_TEXT = 6, OFFSCREEN = 22; // React's WorkTag
   function children(fiber, out = []) {
     for (let f = fiber?.child; f; f = f.sibling) {
-      if (f.tag === HOST) out.push(f);
-      else if (f.tag !== OFFSCREEN || f.memoizedState === null) children(f, out);
+      if (fiberAdapter.isHost(f)) out.push(f);
+      else if (!fiberAdapter.isHiddenOffscreen(f)) children(f, out);
     }
     return out;
   }
-  const tagOf = f => f.stateNode.canonical.nativeTag;
-  const propsOf = f => f.stateNode.canonical.currentProps;
+  const tagOf = fiberAdapter.tagOf;
+  const propsOf = fiberAdapter.propsOf;
   let byTag = null; // built once per commit
   function index(fiber) {
     for (let f = fiber?.child; f; f = f.sibling) {
-      if (f.tag === HOST) byTag.set(tagOf(f), f);
-      if (f.tag !== OFFSCREEN || f.memoizedState === null) index(f);
+      if (fiberAdapter.isHost(f)) {
+        fiberAdapter.assertHostShape(f);
+        byTag.set(tagOf(f), f);
+      }
+      if (!fiberAdapter.isHiddenOffscreen(f)) index(f);
     }
   }
   const find = tag => { if (!byTag) { byTag = new Map(); index(fiberRoot?.current); } return byTag.get(Number(tag)) ?? null; };
@@ -235,7 +381,7 @@
     if (ios && keyboard !== wantsKeyboard()) after(0, () => { if (keyboard !== wantsKeyboard()) showKeyboard(!keyboard); });
     return answered;
   }
-  const parentView = f => { do f = f.return; while (f && f.tag !== HOST); return f; };
+  const parentView = f => { do f = f.return; while (f && !fiberAdapter.isHost(f)); return f; };
   const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
   function rectOf(f, updates) {
     const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0];
@@ -287,9 +433,9 @@
     },
   };
   function textIn(fiber, transform) {
-    if (fiber.tag === HOST) transform = styleOf(propsOf(fiber)).textTransform ?? propsOf(fiber).textTransform ?? transform;
+    if (fiberAdapter.isHost(fiber)) transform = styleOf(propsOf(fiber)).textTransform ?? propsOf(fiber).textTransform ?? transform;
     let s = '';
-    for (let f = fiber.child; f; f = f.sibling) if (f.tag !== OFFSCREEN || f.memoizedState === null) s += f.tag === HOST_TEXT ? transforms[transform]?.(f.memoizedProps) ?? f.memoizedProps : textIn(f, transform);
+    for (let f = fiber.child; f; f = f.sibling) if (!fiberAdapter.isHiddenOffscreen(f)) s += fiberAdapter.isHostText(f) ? transforms[transform]?.(f.memoizedProps) ?? f.memoizedProps : textIn(f, transform);
     return s;
   }
   const silent = p => p['aria-hidden'] || (ios ? p.accessibilityElementsHidden : p.importantForAccessibility === 'no-hide-descendants');
@@ -301,10 +447,11 @@
     if (isText(f)) return textIn(f);
     return [...children(f)].filter(c => !silent(propsOf(c)) && (ios || propsOf(c).accessible !== true)).map(spoken).filter(Boolean).join(ios ? ' ' : ', ');
   };
+  const skipDescribe = petasos.skipDescribe = Object.create(null);
+  const roleOverrides = petasos.roleOverrides = Object.create(null);
   // iOS tells test tools neither that a view is a heading nor that it can be adjusted, measured with adapters/e2e/compare.mjs.
   const ROLES = {header: ios ? undefined : 'heading', search: 'searchbox', adjustable: ios ? undefined : 'slider', imagebutton: 'button', togglebutton: 'button', none: undefined};
-  // Expo Router hands the role of a tab on to its screen, where the platforms ignore it.
-  const givenRole = (f, p) => (/^RNSTabsScreen/.test(f.type) ? undefined : p.role ?? p.accessibilityRole);
+  const givenRole = (f, p) => (f.type in roleOverrides ? roleOverrides[f.type](f, p) : p.role ?? p.accessibilityRole);
   function roleOf(f, p) {
     const role = givenRole(f, p);
     if (role != null && role in ROLES ? ROLES[role] : role) return ROLES[role] ?? role;
@@ -315,12 +462,12 @@
   }
   // As in e2e's mobile engine: what has its centre behind the keyboard cannot be seen. On Android that engine types
   // through an input method without a window, so there the keyboard covers nothing.
-  const underKeyboard = r => ios && keyboard && r.y + r.height / 2 >= device.height - KEYBOARD_HEIGHT;
+  const underKeyboard = r => ios && keyboard && r.y + r.height / 2 >= device.height - device.keyboardHeight;
   // Views without meaning for a user or a test are left out, and their children move up. An accessible view
   // speaks for the plain text inside it, as VoiceOver and TalkBack treat it. Test tools on Android still list that text, and
   // give the part of a view that its parents do not cut off. What is off screen or transparent is in no tree of a device.
   function describe(fiber, clip, insideAccessible, out) {
-    if (fiber?.type === 'RNSScreenStackHeaderConfig' && propsOf(fiber).hidden) return out;
+    if (fiber && skipDescribe[fiber.type]?.(fiber)) return out;
     for (const {config, node} of headerItems.values()) if (config === fiber) {
       const seen = intersect(node.rect, clip);
       for (const n of [node, ...node.children]) n.states.hidden = !(seen.width && seen.height) || underKeyboard(intersect(n.rect, clip));
@@ -474,7 +621,7 @@
   // --- Text input. Events and their order were recorded on an iOS 27.2 simulator, see oracle/ios-keyboard.md. ---
   const inputs = new Map();
   let focused = null, keyboard = false;
-  const KEYBOARD_HEIGHT = 328, KEYBOARD_MS = 383.3;
+  const KEYBOARD_MS = 383.3;
   function inputState(f) {
     const input = controls.get(f)?.input;
     if (input) return input;
@@ -486,13 +633,13 @@
     s.given = given;
     return s;
   }
-  const keyboardFrame = shown => ({screenX: 0, screenY: device.height - (shown ? KEYBOARD_HEIGHT : 0), width: device.width, height: KEYBOARD_HEIGHT});
+  const keyboardFrame = shown => ({screenX: 0, screenY: device.height - (shown ? device.keyboardHeight : 0), width: device.width, height: device.keyboardHeight});
   function keyboardEvents(names, start, end, duration) {
     const body = {duration, easing: 'keyboard', isEventFromThisApp: true, startCoordinates: start, endCoordinates: end};
     for (const name of names) emit(name, body);
     flush();
   }
-  petasos.keyboard = () => (ios && keyboard && wantsKeyboard() ? KEYBOARD_HEIGHT : 0);
+  petasos.keyboard = () => (ios && keyboard && wantsKeyboard() ? device.keyboardHeight : 0);
   function showKeyboard(show) {
     const from = show ? {screenX: 0, screenY: 0, width: 0, height: 0} : keyboardFrame(true), to = keyboardFrame(show), what = show ? 'Show' : 'Hide';
     keyboard = show;
@@ -823,10 +970,17 @@
       for (const font of config.fonts) host.registerFont(font);
       for (const [uri, path] of Object.entries(assets)) host.registerAsset(uri, path);
       initialUrl = petasos.linkingUrl = url;
-      if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
+      if (width != null || height != null || scale != null) {
+        Object.assign(device, {
+          ...(width != null && {width}),
+          ...(height != null && {height}),
+          ...(scale != null && {scale}),
+        });
+        emit('didUpdateDimensions', {window: metrics(), screen: metrics()});
+      }
       const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);
       if (!keys.includes(key)) fail('APP_CRASHED', key ? `no app is registered as "${key}"` : 'the bundle failed before it registered an app, see the log');
-      surface = host.startSurface(device.width, device.height, device.scale, 1, 0, 0);
+      surface = host.startSurface(device.width, device.height, device.scale, device.fontScale ?? 1, 0, 0);
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => registry.runApplication(key, {rootTag: surface, initialProps, fabric: true}));
       flush();
       advance(FRAME);
@@ -894,13 +1048,17 @@
     },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo}; },
+    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(config.minified && {minified: true})}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
     record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },
   };
   globalThis.$$petasos = (name, arg) => {
-    const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'lc', ...o, virtualMs: now, inFlight: petasos.inFlight ?? 0}));
+    const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({
+      type: 'lc', ...o,
+      ...(!exploring && lacking.size && name !== 'report' && {unsupported: [...lacking]}),
+      virtualMs: now, inFlight: petasos.inFlight ?? 0,
+    }));
     try {
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
       if (dialogs.length && touches.includes(name)) fail('NOT_ACTIONABLE', `the permission dialog for ${dialogs[0].name} covers the app. Answer it with device.alert('accept') or device.alert('dismiss')`);
