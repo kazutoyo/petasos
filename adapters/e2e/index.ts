@@ -10,7 +10,9 @@ import {
 import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
 import { requireHost, testerIn } from '../../src/host.mjs'
+import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
 import { defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
+import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {
   bundle?: string
@@ -18,8 +20,12 @@ export interface PetasosOptions {
   platform?: 'ios' | 'android'
   tester?: string
   network?: Network
-  device?: { width: number, height: number, scale: number }
+  device?: string | Partial<DeviceProfile>
+  colorScheme?: 'light' | 'dark'
+  clock?: string | number
+  allowMismatch?: boolean
   appKey?: string
+  initialProps?: Record<string, unknown>
   env?: Record<string, string>
 }
 
@@ -59,7 +65,11 @@ const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../pac
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
-  const { platform = defaultPlatform as 'ios' | 'android', device, appKey } = options
+  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps } = options
+  const resolvedDeviceOption = (device !== undefined || colorScheme !== undefined)
+    ? resolveDeviceOption(device, { platform, colorScheme })
+    : undefined
+  const resolvedClock = resolveClockOption(clock)
   let tester = options.tester
   let appRoot: string | undefined
   let bundle = options.bundle && resolve(options.bundle)
@@ -92,13 +102,14 @@ export function petasos(options: PetasosOptions = {}) {
     const now = performance.now()
     // Six 500ms steps reach 3s in ~400ms at e2e's 100ms cadence, with
     // six chances to see a 3s toast. Keep up with slower real-time polls.
+    // Measure from the end of the previous read so slow frame rendering (e.g. with video on) does not snowball `advance`.
     const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
-    if (poll) lastRead = now
     const remaining = budget(context)
     if (advance) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }
+    if (poll) lastRead = performance.now()
     nodes.clear()
     snapshot = { root: convert(root), viewport, keyboardVisible }
     return snapshot
@@ -113,22 +124,17 @@ export function petasos(options: PetasosOptions = {}) {
     context.signal.throwIfAborted()
     snapshot = undefined
     nodes.clear()
-    const parseDevice = (raw?: string) => (raw ? JSON.parse(raw) as Record<string, unknown> : {})
-    const inherited = parseDevice(process.env.PETASOS_DEVICE)
-    const explicit = parseDevice(options.env?.PETASOS_DEVICE)
-    const mergedInsets = inherited.insets || explicit.insets
-      ? { ...(inherited.insets as object | undefined), ...(explicit.insets as object | undefined) }
-      : undefined
-    const effectiveDevice: Record<string, unknown> = {
-      platform,
-      ...device,
-      ...inherited,
-      ...explicit,
-      ...(mergedInsets && { insets: mergedInsets }),
+    const inherited = parseDeviceEnv(process.env.PETASOS_DEVICE)
+    const explicit = parseDeviceEnv(options.env?.PETASOS_DEVICE)
+    const effectiveDevice = mergeDeviceEnvs({ platform }, resolvedDeviceOption, inherited, explicit)
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...options.env,
+      PETASOS_DEVICE: JSON.stringify(effectiveDevice),
+      PETASOS_FILES_DIR: files,
+      ...(resolvedClock !== undefined && !options.env?.PETASOS_CLOCK && { PETASOS_CLOCK: resolvedClock }),
     }
-    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true })), bundle!, {
-      ...process.env, ...options.env, PETASOS_DEVICE: JSON.stringify(effectiveDevice), PETASOS_FILES_DIR: files,
-    }, attempt, network, error => { unsupported ??= error })
+    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true, allowMismatch })), bundle!, spawnEnv, attempt, network, error => { unsupported ??= error })
     try {
       if (video) await record(context)
       const launchDims = {
@@ -136,7 +142,7 @@ export function petasos(options: PetasosOptions = {}) {
         ...(typeof effectiveDevice.height === 'number' && { height: effectiveDevice.height }),
         ...(typeof effectiveDevice.scale === 'number' && { scale: effectiveDevice.scale }),
       }
-      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, permissions: states }, context)
+      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, ...(initialProps && { initialProps }), permissions: states }, context)
     } catch (error) {
       await host.stop()
       throw error
@@ -231,7 +237,7 @@ export function petasos(options: PetasosOptions = {}) {
     // Once per run, before the first test: Metro alone knows whether the app has changed.
     async prepare({ projectRoot, env, signal }) {
       if (options.bundle) return
-      const args = ['build', '--platform', platform, ...(options.optimize ? ['--optimize'] : [])]
+      const args = ['build', '--platform', platform, ...(options.optimize ? ['--optimize'] : []), ...(allowMismatch ? ['--allow-mismatch'] : [])]
       await promisify(execFile)(process.execPath, [cli, ...args], { cwd: projectRoot, env, signal, maxBuffer: 1 << 28 })
         .catch(error => { throw new EngineError('ENGINE_FAILURE', (error.stderr || error.message).trim(), { retryable: false }) })
     },
@@ -243,7 +249,7 @@ export function petasos(options: PetasosOptions = {}) {
         bundle = join(project, 'build', platform + '.hbc')
         network ??= await networkOf(project)
       }
-      if (!tester) tester = testerIn(requireHost(appRoot, { checkCompatibility: true }))
+      if (!tester) tester = testerIn(requireHost(appRoot, { checkCompatibility: true, allowMismatch }))
     },
     async startAttempt(context) {
       attempt = context
