@@ -215,6 +215,12 @@
       set(_, key, value) {
         return Reflect.set(target, key, value, target);
       },
+      defineProperty(_, key, descriptor) {
+        return Reflect.defineProperty(target, key, descriptor);
+      },
+      deleteProperty(_, key) {
+        return Reflect.deleteProperty(target, key);
+      },
       has(_, key) {
         if (typeof key !== 'string') return key in target;
         return key in target && !isAbsent(key);
@@ -964,7 +970,14 @@
       for (const font of config.fonts) host.registerFont(font);
       for (const [uri, path] of Object.entries(assets)) host.registerAsset(uri, path);
       initialUrl = petasos.linkingUrl = url;
-      if (width) { Object.assign(device, {width, height, scale: scale ?? device.scale}); emit('didUpdateDimensions', {window: metrics(), screen: metrics()}); }
+      if (width != null || height != null || scale != null) {
+        Object.assign(device, {
+          ...(width != null && {width}),
+          ...(height != null && {height}),
+          ...(scale != null && {scale}),
+        });
+        emit('didUpdateDimensions', {window: metrics(), screen: metrics()});
+      }
       const keys = registry.getAppKeys().filter(k => k !== 'LogBox'), key = appKey ?? (keys.includes('main') ? 'main' : keys[0]);
       if (!keys.includes(key)) fail('APP_CRASHED', key ? `no app is registered as "${key}"` : 'the bundle failed before it registered an app, see the log');
       surface = host.startSurface(device.width, device.height, device.scale, device.fontScale ?? 1, 0, 0);

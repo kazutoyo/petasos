@@ -303,8 +303,11 @@ cp icon.xml "$3/drawable-mdpi/ic_test.xml"
     const forced = runCli(['build', '--platform', 'android', '--allow-mismatch']);
     assert.equal(forced.status, 0, forced.stdout + forced.stderr);
     assert.match(forced.stderr, /react-native-worklets: the app has 0\.0\.1/);
+    rmSync(join(appDir, 'petasos/build/android.hbc'), {force: true});
+    rmSync(join(appDir, 'petasos/build/android.key'), {force: true});
     const forcedEnv = runCli(['build', '--platform', 'android'], {PETASOS_ALLOW_MISMATCH: '1'});
     assert.equal(forcedEnv.status, 0, forcedEnv.stdout + forcedEnv.stderr);
+    assert.match(forcedEnv.stdout, /packed in/);
     assert.match(forcedEnv.stderr, /react-native-worklets: the app has 0\.0\.1/);
     console.log('ok    embedded Android XML cache invalidation + build mismatch refusal/--allow-mismatch');
   } else {

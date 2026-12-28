@@ -32,7 +32,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   let failure: EngineError | undefined
   let failureObserved = false
   let stopping = false
-  let pending: PromiseWithResolvers<unknown> | undefined
+  let pending: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
   let reply: Reply | undefined
 
   const transfers = new Map<number, AbortController>()
@@ -59,7 +59,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   function fail(message: string, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
     failure ??= new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
     if (pending) {
-      failureObserved = true
+      if (pending.external && !pending.settled) failureObserved = true
       pending.reject(failure)
     }
   }
@@ -81,7 +81,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
-        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 })
+        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, false)
       }).catch(error => fail(error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
@@ -124,9 +124,13 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }))
 
   let queue = Promise.resolve()
-  function request(command: string, arg: unknown, context: EngineCleanupContext) {
+  function request(command: string, arg: unknown, context: EngineCleanupContext, external = true) {
     const result = Promise.withResolvers<unknown>()
+    let callerSettled = false
+    let current: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
     const cancel = () => {
+      callerSettled = true
+      if (current) current.settled = true
       abort()
       result.reject(failure)
     }
@@ -136,7 +140,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     // assertion was about. The host goes on, and the queue waits for its answer.
     const short = command === 'observe' && context.timeoutMs < 1000
     const timer = setTimeout(() => {
+      callerSettled = true
+      if (current) current.settled = true
       if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
+      if (external) failureObserved = true
       fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
       kill()
       result.reject(failure)
@@ -145,16 +152,18 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
       if (failure) {
-        failureObserved = true
+        if (external && !callerSettled) failureObserved = true
         return result.reject(failure)
       }
-      const answered = pending = Promise.withResolvers<unknown>()
+      const answered = current = pending = Object.assign(Promise.withResolvers<unknown>(), { external, settled: callerSettled })
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
       child.stdin.write(Buffer.byteLength(source) + '\n' + source)
       await answered.promise
     }).catch(result.reject)
     return result.promise.finally(() => {
+      callerSettled = true
+      if (current) current.settled = true
       clearTimeout(timer)
       context.signal.removeEventListener('abort', cancel)
     })
