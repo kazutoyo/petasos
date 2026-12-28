@@ -270,7 +270,7 @@ void metrics(TextLine& line, const TextAttributes& style, bool cjk, bool first,
     a /= density;
     d /= density;
   }
-  if (custom && !std::isfinite(specified) && line.height > 0) {
+  if (custom && !std::isfinite(specified) && line.ascent > 0) {
     const Float prevDescent = line.height - line.ascent;
     line.ascent = std::max(line.ascent, a);
     line.height = std::max(line.height, line.ascent + std::max(prevDescent, d));
