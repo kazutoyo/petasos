@@ -278,8 +278,10 @@ void metrics(TextLine& line, const TextAttributes& style, bool cjk, bool first,
     a /= density;
     d /= density;
   }
+  const Float prevDescent =
+      line.height > line.ascent ? line.height - line.ascent : 0.f;
   line.ascent = std::max(line.ascent, a);
-  line.height = std::max(line.height, a + d);
+  line.height = std::max(line.height, line.ascent + std::max(prevDescent, d));
   line.capHeight = std::max(line.capHeight, m.fCapHeight);
   line.xHeight = std::max(line.xHeight, m.fXHeight);
 }
