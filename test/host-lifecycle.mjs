@@ -50,7 +50,13 @@ process.stdin.on('data', chunk => {
       continue;
     }
     if (cmd === 'perform' && arg?.id === 'fast-log') {
-      setTimeout(() => { console.log('fast-log finishing'); reply({}); }, 10);
+      setTimeout(() => {
+        process.stdout.write(
+          'fast-log finishing\\n' +
+          JSON.stringify({type: 'lc', ok: true, value: {}, virtualMs: 0, inFlight: 0}) + '\\n' +
+          JSON.stringify({type: 'repl-eval-complete'}) + '\\n'
+        );
+      }, 10);
       continue;
     }
     if (cmd === 'perform' && arg?.id === 'late-crash') {
@@ -418,10 +424,9 @@ try {
       assert.rejects(queuedTap, err => err.code === 'OPERATION_TIMEOUT'),
     ]);
 
+    await engine.settleAttempt(opCtx(2000));
     const cmds = JSON.parse(readFileSync(cmdLog, 'utf8'));
     assert.equal(cmds.some(c => c.cmd === 'tapAt'), false, 'monotonically expired queued command must not be dispatched');
-
-    await engine.settleAttempt(opCtx(2000));
     await engine.endAttempt(ctx);
   }
 
