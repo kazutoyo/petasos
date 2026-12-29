@@ -1,0 +1,62 @@
+---
+title: Native Mocks & Contracts
+description: How petasos handles native modules, fail-closed proxies, multi-file mocks, and contract verification.
+---
+
+# Native Mocks & Contracts
+
+petasos executes JavaScript and C++ (Hermes, Fabric, Yoga, Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV, Unistyles). Swift, Objective-C, Kotlin, and Java native modules are supplied as lightweight JavaScript mocks.
+
+## Fail-Closed Module Proxies
+
+Every native module mock in petasos is wrapped in a 4-state proxy:
+
+1. **Implemented:** Returns your value/function (`key in mod` is `true`).
+2. **Confirmed absent (`undefined` or `__petasos.ABSENT`):** Returns `undefined` and hides the key from `in` / `Object.keys`, matching platforms where a method does not exist.
+3. **Confirmed unimplemented (`__petasos.UNIMPLEMENTED`):** Throws `UNSUPPORTED_NATIVE` when called and records the missing method in the attempt report.
+4. **Unknown property:** Fails closed with `UNSUPPORTED_NATIVE` instead of silently returning `undefined`.
+
+Even if your app catches the error inside a `try / catch`, petasos records it and fails the test at attempt settlement so missing native behavior never silently passes.
+
+## Organizing App Mocks
+
+petasos loads mocks in deterministic order before your app bundle runs:
+
+1. `petasos/mocks.js` (if present)
+2. All `*.js` files inside `petasos/mocks/` in sorted path order
+
+### Writing a Mock
+
+Always verify return values against the library's actual native source code rather than guessing:
+
+```js
+// Expo native module (requireNativeModule)
+__petasos.expoModule('MyScanner', {
+  isAvailable: () => false, // ios/MyScanner.swift:42
+})
+
+// React Native TurboModule / NativeModules (partial merge with built-ins)
+__petasos.nativeModule('MySettings', {
+  getConstants: () => ({ theme: 'light' }), // MySettings.kt:18
+  advancedFeature: __petasos.UNIMPLEMENTED,
+  iosOnlyMethod: __petasos.device.platform === 'ios' ? () => true : __petasos.ABSENT,
+})
+```
+
+### Runtime Helpers Available to Mocks
+
+- `__petasos.device` — unified `DeviceProfile` (`platform`, `width`, `height`, `scale`, `fontScale`, `insets`, `colorScheme`, `model`, `osName`, `osVersion`, `apiLevel`).
+- `__petasos.version(pkg)`, `__petasos.versionGte(pkg, min)`, `__petasos.versionLt(pkg, max)` — inspect installed app package versions injected by `pack`.
+- `__petasos.absent.add('ModuleName')` — hide a built-in mock when testing an app without that module.
+- `__petasos.viewConfigs` — register custom native view configs.
+
+## Contract Verification
+
+To catch drift between your mocks and real devices, petasos includes a contract verifier (`src/contract.mjs` and `petasos verify-contracts`):
+
+- By default, `shapeOf()` and `createRecorder()` strip scalar values (strings, numbers, booleans) unless a `Module.method` is explicitly listed in `allowValues`, while retaining **object keys** and **`Error.name` / `Error.code`** verbatim. Use synthetic test data or sanitize recorded files before storing device contracts in CI.
+- Compare device-recorded contracts against petasos mock outputs in CI:
+
+```bash
+npx petasos verify-contracts device-contracts.json petasos-contracts.json
+```

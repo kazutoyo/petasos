@@ -1,0 +1,45 @@
+---
+title: Compatibility & Custom Hosts
+description: Prebuilt C++ host sets, version compatibility checks, feature flags, and building your own host.
+---
+
+# Compatibility & Custom Hosts
+
+## Prebuilt Hosts
+
+The compiled headless host bundles the C++ code of:
+
+- `react-native-reanimated`
+- `react-native-worklets`
+- `react-native-gesture-handler`
+- `react-native-nitro-modules`
+- `react-native-mmkv`
+- `react-native-unistyles`
+
+petasos ships prebuilt host sets in `host.json` (for **Expo SDK 58** and **Expo SDK 59**) across `darwin-arm64`, `linux-x64`, and `linux-arm64`, and automatically selects the set that matches your app's `node_modules`.
+
+## Version & Feature-Flag Checks
+
+`doctor`, `build`, `open`, `pack --app`, and `e2e` validate compatibility before running (use `npx petasos doctor` to check without downloading):
+
+1. **C++ library versions** against the host manifest and tested patch pairs in `compat.json`.
+2. **Static feature flags** (`staticFlags.json` for `react-native-worklets` and `react-native-reanimated`), ensuring compile-time flags match your app's JS.
+3. **Linux glibc version** (`>= 2.39`).
+
+If a version or feature flag differs, petasos refuses to run with a clear diff rather than crashing with a cryptic C++ ABI error.
+
+> For quick debugging only, pass `--allow-mismatch` or set `PETASOS_ALLOW_MISMATCH=1`.
+
+## Building a Host for Your App
+
+Do not downgrade your app's dependencies to match a prebuilt host. Instead, build a host directly against your app's `node_modules` (requires ~6 GB disk space plus JDK and Android SDK/NDK/CMake — see [CONTRIBUTING.md](https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself)):
+
+```bash
+git clone https://github.com/kazutoyo/petasos.git
+cd petasos
+scripts/setup.sh --build
+scripts/build-native.sh /path/to/your-app
+export PETASOS_RN="$PWD/.rn"
+```
+
+After building, `scripts/build-native.sh` writes `.rn/host-manifest.json` with your exact package versions and feature flags so `petasos doctor` and `petasos open` validate against your local host automatically.

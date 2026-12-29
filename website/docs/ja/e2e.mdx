@@ -1,0 +1,92 @@
+---
+title: E2E テスト
+description: e2e テストスイートを petasos 上で数秒で実行し、ネットワーク・権限・録画を扱う方法。
+---
+
+# `e2e` による E2E テスト
+
+petasos は [e2e](https://github.com/e2e-inc/e2e) のエンジンとして組み込めます。同じテストコードを普段は petasos で数秒で回し、必要に応じてシミュレータや実機でもそのまま実行できます。
+
+## セットアップ
+
+```bash
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1
+```
+
+`e2e.config.ts` にターゲットを追加します：
+
+```ts
+import { petasos } from 'petasos/e2e'
+
+export default {
+  tests: 'e2e/*.e2e.ts',
+  targets: [
+    {
+      name: 'petasos',
+      engine: petasos({
+        platform: 'ios',
+        device: 'iphone-17',
+        colorScheme: 'light',
+      }),
+      app: { linkBase: 'myapp://' },
+    },
+  ],
+}
+```
+
+実行：
+
+```bash
+npx e2e run --target petasos
+```
+
+## アダプタオプション
+
+`petasos(options)` のオプションはすべて省略可能です：
+
+| オプション | 型 | 説明 |
+|---|---|---|
+| `platform` | `'ios' \| 'android'` | 対象プラットフォーム（macOS は既定 `ios`、それ以外は `android`）。 |
+| `device` | `string \| Partial<DeviceProfile>` | プリセット名（`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`）またはカスタムプロファイル。 |
+| `colorScheme` | `'light' \| 'dark'` | テーマ設定の上書き。 |
+| `clock` | `string \| number` | 仮想時計の固定（ISO-8601 またはエポック ms）。 |
+| `initialProps` | `Record<string, unknown>` | ルートコンポーネントへ渡す初期 props。 |
+| `network` | `Network` | 応答関数、`'none'`、または `'device'`（既定は `petasos/network.mts`。ただし `bundle` 指定時は明示しない限り `'none'`）。 |
+| `optimize` | `boolean` | `prepare` 時に Hermes 最適化を有効化。 |
+| `allowMismatch` | `boolean` | 調査用途でホスト不一致を許可。 |
+| `bundle` | `string` | パック済み `.hbc` バンドルのパス。 |
+| `appKey` | `string` | 複数登録時の AppRegistry キー。 |
+| `env` | `Record<string, string>` | ホストプロセスへ渡す追加環境変数。 |
+
+## ネットワークと仮想遅延
+
+既定では `petasos/network.mts` がすべての通信に応答します（パック済み `bundle` を指定する場合は自動読み込みされないため、必要に応じて `network` を明示してください）。`x-petasos-delay` ヘッダを付けると仮想時間で応答を遅延できます：
+
+```ts
+export function network(request: Request) {
+  if (new URL(request.url).pathname === '/items') {
+    return Response.json(['Apple', 'Pear'], {
+      headers: { 'x-petasos-delay': '1500' },
+    })
+  }
+}
+```
+
+## 権限ダイアログと動画録画
+
+- **権限:** ターゲットの `app.permissions`（`grant`, `deny`, `reset`, `'all'`）で指定するか、テスト内で `device.openApp(bundleId, { relaunch: true, permissions })` と `device.alert('accept' | 'dismiss')` を使用します。
+- **録画:** `npx e2e run --target petasos --video on`（`ffmpeg` が必要）。動画はアプリの仮想時間に合わせて再生されます。
+
+## CI での実行
+
+```yaml
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx e2e run --target petasos
+```

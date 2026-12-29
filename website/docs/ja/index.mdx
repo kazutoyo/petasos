@@ -1,0 +1,60 @@
+---
+title: はじめに
+description: シミュレータ・エミュレータ・実機なしで React Native アプリを数秒で検証できます。
+---
+
+# petasos
+
+**シミュレータもエミュレータも実機も使わず、React Native アプリの動作を数秒で確認できます。**
+
+petasos は、React Native 本来の C++ エンジン（Hermes・Fabric・Yoga）上でアプリの実際の JavaScript バンドルをコマンドラインから実行します。画面の要素ツリーをテキストで出力し、スクリーンショットを保存し、そのまま E2E テストも実行できます。ローカル開発・CI・クラウド上のコーディングエージェントのいずれでも動作します。
+
+> **実験的（Beta）:** コマンドやオプションは引き続き改善中です。実機・シミュレータでのテストの完全な置き換えではなく、高速なフィードバックループとして併用してください。
+
+## petasos の特徴
+
+- **高速:** シミュレータの起動待ちがなく、時計も仮想時間のため、タイマーやアニメーションを実時間で待つ必要がありません。
+- **どこでも動く:** 1 CPU / 2 GB メモリの素の Ubuntu コンテナでも動作します。Xcode・Android SDK・GPU は不要です。
+- **実機に近いレイアウトとエンジン:** Hermes・Fabric・Yoga の本物の C++ コードが動きます。他のビューに隠れたボタンは実機同様にタップできません。
+- **Fail-Closed（欠落を隠さない）:** モックが存在しないネイティブモジュールや関数が呼ばれると、黙って `undefined` を返さず、名前を明示して失敗します。
+
+## 動作要件
+
+- **アプリ:** `node_modules` がインストール済みの Expo または React Native アプリ（React Native 0.88〜0.89、Expo SDK 58〜59 で検証済み）。
+- **Node.js:** `22.23` 以上、または `24.8` 以上。
+- **OS:** Apple Silicon 搭載 macOS 14 以上、または Linux（glibc 2.39 以上、例: Ubuntu 24.04）。Linux では Android のレイアウトとフォントが正確です（iOS フォントは macOS が必要）。
+
+## クイックスタート
+
+まず環境と依存ライブラリの適合を確認します（何もダウンロードしません）：
+
+```bash
+npm install -D petasos
+npx petasos doctor
+```
+
+初期化して画面を開きます：
+
+```bash
+npx petasos init   # プリビルドホスト（約 60 MB）を取得し、petasos/ を作成して不足モックの雛形を生成
+npx petasos open   # バンドルして起動し、画面ツリーを表示してスクリーンショットを保存
+```
+
+ディープリンクやプラットフォーム、ダークモードを指定して開くこともできます：
+
+```bash
+npx petasos open myapp://settings --platform android --color-scheme dark
+```
+
+## ネットワーク応答の定義
+
+アプリからの通信は外部サーバーには届きません。`petasos/network.mts` で応答を定義します：
+
+```ts
+export function network(request: Request) {
+  const { pathname } = new URL(request.url)
+  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
+}
+```
+
+応答が定義されていないリクエストは失敗し、`petasos open` の結果に一覧表示されます。

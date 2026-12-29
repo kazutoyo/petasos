@@ -1,0 +1,92 @@
+---
+title: End-to-End Testing
+description: Run your e2e test suite on petasos in seconds with networking, permissions, and video recording.
+---
+
+# End-to-End Testing with `e2e`
+
+petasos plugs into [e2e](https://github.com/e2e-inc/e2e) as an engine, so the same tests run on petasos in seconds and on simulators or phones when you want full native coverage.
+
+## Setup
+
+```bash
+npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1
+```
+
+Add a target in `e2e.config.ts`:
+
+```ts
+import { petasos } from 'petasos/e2e'
+
+export default {
+  tests: 'e2e/*.e2e.ts',
+  targets: [
+    {
+      name: 'petasos',
+      engine: petasos({
+        platform: 'ios',
+        device: 'iphone-17',
+        colorScheme: 'light',
+      }),
+      app: { linkBase: 'myapp://' },
+    },
+  ],
+}
+```
+
+Run your suite:
+
+```bash
+npx e2e run --target petasos
+```
+
+## Adapter Options
+
+All options in `petasos(options)` are optional:
+
+| Option | Type | Description |
+|---|---|---|
+| `platform` | `'ios' \| 'android'` | Target platform (`ios` on macOS, `android` elsewhere). |
+| `device` | `string \| Partial<DeviceProfile>` | Preset name (`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`) or custom profile object. |
+| `colorScheme` | `'light' \| 'dark'` | System appearance override. |
+| `clock` | `string \| number` | Fixed virtual clock (ISO-8601 string or epoch ms). |
+| `initialProps` | `Record<string, unknown>` | Initial props passed to the root component on launch. |
+| `network` | `Network` | Custom handler function, `'none'`, or `'device'` (defaults to `petasos/network.mts`, or `'none'` when `bundle` is set). |
+| `optimize` | `boolean` | Optimize Hermes bytecode during `prepare`. |
+| `allowMismatch` | `boolean` | Allow mismatched C++ host versions for investigation. |
+| `bundle` | `string` | Path to a pre-packed `.hbc` bundle. |
+| `appKey` | `string` | AppRegistry key when multiple apps are registered. |
+| `env` | `Record<string, string>` | Extra environment variables for the host process. |
+
+## Networking
+
+By default `petasos/network.mts` answers all requests (when using a prepacked `bundle`, `network` defaults to `'none'` unless you pass an explicit handler). Add virtual latency with the `x-petasos-delay` response header:
+
+```ts
+export function network(request: Request) {
+  if (new URL(request.url).pathname === '/items') {
+    return Response.json(['Apple', 'Pear'], {
+      headers: { 'x-petasos-delay': '1500' },
+    })
+  }
+}
+```
+
+## Permissions & Video
+
+- **Permissions:** Configure `app.permissions` (`grant`, `deny`, `reset`, or `'all'`), or change permissions per test with `device.openApp(bundleId, { relaunch: true, permissions })` and answer permission dialogs with `device.alert('accept' | 'dismiss')`.
+- **Video recording:** Run `npx e2e run --target petasos --video on` (requires `ffmpeg` on `PATH`). Videos play back in virtual app time.
+
+## Running in CI
+
+```yaml
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx e2e run --target petasos
+```

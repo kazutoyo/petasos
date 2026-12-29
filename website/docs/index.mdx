@@ -1,0 +1,72 @@
+---
+title: Introduction
+description: Run React Native apps in seconds without a simulator, an emulator, or a phone.
+---
+
+# petasos
+
+**Check how your React Native app behaves in seconds, without a simulator, an emulator, or a phone.**
+
+petasos runs your app's real JavaScript inside React Native's own C++ engine (Hermes, Fabric, and Yoga) from the command line. It opens your app, prints what is on screen, saves a screenshot, and can run your end-to-end tests on a laptop, in CI, or inside a cloud coding agent.
+
+> **Experimental (beta):** Commands and options are actively evolving. Use petasos alongside simulator and device tests, not as a complete replacement.
+
+## Why petasos
+
+- **Fast:** Nothing has to boot, and time is virtual — timers and animations finish without waiting in real time.
+- **Runs anywhere:** A plain Linux container with 1 CPU and 2 GB of memory is enough. No Xcode, Android SDK, or GPU required.
+- **Real layout & engine:** Hermes, Fabric, and Yoga run your app's real bundle. A button covered by another view cannot be tapped, just like on a phone.
+- **Fail-closed:** When your app calls a native module or function that petasos lacks, it fails loudly and names it instead of silently returning `undefined`.
+
+## Requirements
+
+- **App:** Expo or bare React Native app with dependencies installed in `node_modules` (tested with React Native 0.88–0.89 and Expo SDK 58–59).
+- **Node.js:** `22.23+` or `24.8+`.
+- **OS:** macOS 14+ (Apple Silicon) or Linux (glibc 2.39+, e.g. Ubuntu 24.04). On Linux, Android layout and fonts are accurate; iOS fonts require macOS.
+
+## Quickstart
+
+Check compatibility first (downloads nothing):
+
+```bash
+npm install -D petasos
+npx petasos doctor
+```
+
+Initialize petasos in your app and open the first screen:
+
+```bash
+npx petasos init   # downloads the prebuilt host (~60 MB), creates petasos/, and drafts missing mocks
+npx petasos open   # bundles the app, opens it, prints the accessibility tree, and saves a screenshot
+```
+
+Example output:
+
+```text
+What is on the ios screen:
+
+  generic 0,0,402,874
+    text 65,230,271,29 "Welcome to React Native"
+    ...
+
+Screenshot: petasos/build/ios.png
+```
+
+Open a specific deep link or platform:
+
+```bash
+npx petasos open myapp://settings --platform android --color-scheme dark
+```
+
+## Answering network requests
+
+App network requests never reach the internet. Handle them in `petasos/network.mts`:
+
+```ts
+export function network(request: Request) {
+  const { pathname } = new URL(request.url)
+  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
+}
+```
+
+Any unanswered request fails and is listed in the output of `petasos open`.
