@@ -9,9 +9,19 @@
     const {uri, headers} = source, known = loaded.get(uri);
     if (known?.waiting) return known.waiting.push(done);
     if (known) return done(known.size);
+    if (typeof uri !== 'string' || !uri) return done(null);
     if (uri.startsWith('sf:')) return done({width: 1, height: 1});
-    if (uri.startsWith('data:')) return done(p.addImage(uri, uri.slice(uri.indexOf(',') + 1)));
-    if (!/^https?:/.test(uri)) return done(p.imageSize(uri));
+    if (uri.startsWith('data:')) {
+      const comma = uri.indexOf(',');
+      const found = comma >= 0 ? p.addImage(uri, uri.slice(comma + 1)) : null;
+      if (found) loaded.set(uri, {size: found});
+      return done(found);
+    }
+    if (!/^https?:/.test(uri)) {
+      const found = p.imageSize(uri);
+      if (found) loaded.set(uri, {size: found});
+      return done(found);
+    }
     const entry = {waiting: [done]};
     loaded.set(uri, entry);
     p.fetchImage(uri, headers, ({error, status, body, file}) => {
@@ -21,6 +31,22 @@
       entry.waiting.forEach(run => run(found));
     });
   }
+  const loadPromise = (uri, headers) => new Promise((resolve, reject) => {
+    load({uri, headers}, found => {
+      if (found) resolve(found);
+      else reject(new Error(`Could not load image: ${String(uri)}`));
+    });
+  });
+  p.modules.ImageLoader = {
+    getConstants: () => ({}),
+    getSize: uri => loadPromise(uri).then(found => (ios ? [found.width, found.height] : {width: found.width, height: found.height})),
+    getSizeWithHeaders: (uri, headers) => loadPromise(uri, headers).then(found => ({width: found.width, height: found.height})),
+    prefetchImage: (uri, _requestId) => loadPromise(uri).then(() => true),
+    ...(ios ? {prefetchImageWithMetadata: uri => loadPromise(uri).then(() => true)} : {abortRequest() {}}),
+    queryCache: uris => Promise.resolve(Object.fromEntries(
+      (Array.isArray(uris) ? uris : []).filter(uri => loaded.get(uri)?.size).map(uri => [uri, 'memory']),
+    )),
+  };
   const sourceOf = value => { const s = Array.isArray(value) ? value[0] : value; return typeof s === 'string' ? {uri: s} : s?.uri ? s : null; };
   const shown = new Map(); // view tag -> address it shows
   function image(f, source, tell) {

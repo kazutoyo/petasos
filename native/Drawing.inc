@@ -165,7 +165,8 @@ sk_sp<SkImage> cached(const std::string& uri, const AssetPathMap& assets, float 
     const auto& path = asset == assets.end() ? uri : asset->second;
     if (!path.starts_with("http")) image = decode(path);
   }
-  return images[key] = image;
+  if (image || (!uri.starts_with("http") && !uri.starts_with("data:")) || assets.contains(uri)) images[key] = image;
+  return image;
 }
 
 float number(const folly::dynamic& op, const char* name, float other = 0) {
