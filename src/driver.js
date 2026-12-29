@@ -151,15 +151,27 @@
   modules.ExceptionsManager = {reportException: exception, dismissRedbox() {}};
   // Surface unhandled promise rejections as warnings without making release-mode apps crash.
   const unhandledRejections = new Map();
+  const formatRejection = error => {
+    try {
+      if (error instanceof Error) return error.stack || `${error.name}: ${error.message}`;
+      if (typeof error === 'string') return error;
+      if (typeof error === 'symbol') return error.toString();
+      return String(error);
+    } catch {
+      try { return Object.prototype.toString.call(error); } catch { return '[unprintable rejection]'; }
+    }
+  };
   if (typeof globalThis.HermesInternal?.enablePromiseRejectionTracker === 'function') {
     globalThis.HermesInternal.enablePromiseRejectionTracker({
       allRejections: true,
       onUnhandled(id, error) {
-        const detail = error instanceof Error ? (error.stack || `${error.name}: ${error.message}`) : String(error);
-        unhandledRejections.set(id, detail);
-        if (typeof globalThis.nativeLoggingHook === 'function') {
-          globalThis.nativeLoggingHook(`Possible Unhandled Promise Rejection (id: ${id}):\n${detail}`, 2);
-        }
+        try {
+          const detail = formatRejection(error);
+          unhandledRejections.set(id, detail);
+          if (typeof globalThis.nativeLoggingHook === 'function') {
+            globalThis.nativeLoggingHook(`Possible Unhandled Promise Rejection (id: ${id}): ${detail}`, 2);
+          }
+        } catch {}
       },
       onHandled(id) {
         unhandledRejections.delete(id);

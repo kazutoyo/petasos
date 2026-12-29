@@ -14,7 +14,8 @@ const {default: flow, network = 'none'} = await import(pathToFileURL(resolve(flo
 const t0 = performance.now();
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
-let virtualMs = 0;
+let virtualMs = 0, logsDropped = 0;
+const MAX_LOGS = 200;
 const pending = new Map(), unanswered = new Set(), logs = [];
 async function call(name, arg) {
   const value = await command(name, arg);
@@ -44,7 +45,11 @@ async function command(name, arg) {
     else if (message.type === 'console-log') {
       const level = String(message.level ?? 'info').toLowerCase();
       if (['warn', 'warning', 'error', 'fatal'].includes(level)) {
-        logs.push({level: level === 'warning' ? 'warn' : level, message: String(message.message ?? '')});
+        if (logs.length < MAX_LOGS) {
+          logs.push({level: level === 'warning' ? 'warn' : level, message: String(message.message ?? '').slice(0, 4000)});
+        } else {
+          logsDropped++;
+        }
       }
       if (!quiet) console.log('  ', line.slice(0, 400));
     }
@@ -91,7 +96,7 @@ for (const [name, arg] of flow) {
   let error;
   try {
     const value = await (steps[name] ? steps[name](arg) : call(name, arg));
-    if (name === 'report') console.log(JSON.stringify({__petasosReport: true, ...value, unanswered: [...unanswered], logs}));
+    if (name === 'report') console.log(JSON.stringify({__petasosReport: true, ...value, unanswered: [...unanswered], logs, ...(logsDropped && {logsDropped})}));
     if (name === 'observe') print(value.root);
   } catch (e) { error = e; failed++; }
   first ??= performance.now() - t0;

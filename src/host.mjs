@@ -13,9 +13,9 @@ const root = resolve(import.meta.dirname, '..');
 export const pinned = JSON.parse(readFileSync(join(root, 'host.json'), 'utf8')); // {tag, sets: {name: {packages, sha256: {system-cpu: digest}}}}
 export const compat = JSON.parse(readFileSync(join(root, 'compat.json'), 'utf8')); // {version, reactNative, packages, combinations}
 export const testedReactNativeVersions = Array.isArray(compat.reactNative) ? compat.reactNative : [];
-/** Whether a React Native semver string belongs to a tested minor line in compat.json. */
+/** Whether a React Native semver string (including prereleases) belongs to a tested minor line in compat.json. */
 export function isTestedReactNative(version) {
-  const m = /^(\d+\.\d+)\./.exec(String(version ?? ''));
+  const m = /^(\d+\.\d+)\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(version ?? ''));
   return !!m && testedReactNativeVersions.includes(m[1]);
 }
 export const TRACKED_PACKAGES = [
