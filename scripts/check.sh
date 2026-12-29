@@ -14,6 +14,13 @@ run typecheck npm run typecheck & run compat node scripts/check-compat.mjs & run
 if has NITRO MMKV; then native=nitro; run nitro node test/nitro.mjs & else echo "skip  nitro (needs scripts/build-native.sh with an app that has MMKV)"; fi
 if has NITRO UNISTYLES GESTURES; then native="$native modules"; run modules node test/modules.mjs & else echo "skip  modules (needs scripts/build-native.sh with an app that has Unistyles and Gesture Handler)"; fi
 run assets node test/assets.mjs & run image-loader node test/image-loader.mjs & run intl node test/intl.mjs & run engine npm test & run e2e sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run' &
-run network node test/network.mjs & run text node test/text.mjs $texts & run e2e-network sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & run e2e-canary sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config canary.config.ts --output .e2e-canary' & wait
-report typecheck compat cli-ux contracts host-lifecycle rn-contracts assets image-loader intl keyboard expo expo-go expo-ui permissions dialogs unsupported stage1 stage2 stage3 draft package $native network text engine e2e e2e-network e2e-canary
+canary=
+if [ ! -e "${PETASOS_RN:-.rn}/prebuilt.json" ] || grep -qE "registerComponent\\(['\"]canary['\"]" "${PETASOS_RN:-.rn}/bundles/index-ios.js"; then
+  canary=e2e-canary
+  run e2e-canary sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config canary.config.ts --output .e2e-canary' &
+else
+  echo "skip  e2e-canary (needs a host built with example/Canary.js)"
+fi
+run network node test/network.mjs & run text node test/text.mjs $texts & run e2e-network sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & wait
+report typecheck compat cli-ux contracts host-lifecycle rn-contracts assets image-loader intl keyboard expo expo-go expo-ui permissions dialogs unsupported stage1 stage2 stage3 draft package $native network text engine e2e e2e-network $canary
 exit $failed
