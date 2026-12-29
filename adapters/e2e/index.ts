@@ -81,7 +81,9 @@ export function petasos(options: PetasosOptions = {}) {
   let lastRead: number | undefined
   let video: { frames: string, startedAt: string } | undefined
   let snapshot: EngineSnapshot | undefined
-  let stalledSwipe: { key: string, fingerprint: string, count: number } | undefined
+  let observeSeq = 0
+  let hostGen = 0
+  let stalledSwipe: { key: string, fingerprint: string, observedSeq: number, count: number } | undefined
   let unsupported: EngineError | undefined
   let unsupportedNames: string[] = []
   const deliveredFailures = new Set<string>()
@@ -131,16 +133,20 @@ export function petasos(options: PetasosOptions = {}) {
     if (poll) lastRead = performance.now()
     nodes.clear()
     snapshot = { root: convert(root), viewport, keyboardVisible }
+    observeSeq++
     return snapshot
   }
 
   async function act(command: string, arg: unknown, context: Context) {
     lastRead = undefined
+    if (command !== 'swipe') stalledSwipe = undefined
     await host.request(command, arg, context)
   }
 
   async function launch(context: Context, states = permissions) {
     context.signal.throwIfAborted()
+    hostGen++
+    stalledSwipe = undefined
     snapshot = undefined
     nodes.clear()
     const inherited = parseDeviceEnv(process.env.PETASOS_DEVICE)
@@ -283,21 +289,33 @@ export function petasos(options: PetasosOptions = {}) {
     const key = `${direction}:${Math.round(from.x)},${Math.round(from.y)}`
     const fingerprint = treeFingerprint()
     const remaining = budget(context)
-    if (stalledSwipe && stalledSwipe.key === key && stalledSwipe.fingerprint === fingerprint && !host.hasTransfers()) {
+    let waitMs = 0
+    if (
+      stalledSwipe &&
+      stalledSwipe.key === key &&
+      stalledSwipe.observedSeq !== observeSeq &&
+      stalledSwipe.fingerprint === fingerprint &&
+      !host.hasTransfers()
+    ) {
       stalledSwipe.count++
+      stalledSwipe.observedSeq = observeSeq
       // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
       // without prematurely failing legitimate timer-based lazy loads.
       if (stalledSwipe.count >= 2) {
-        const waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
-        const left = remaining().timeoutMs
-        if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
+        waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
       }
     } else {
-      stalledSwipe = { key, fingerprint, count: 0 }
+      stalledSwipe = { key, fingerprint, observedSeq: observeSeq, count: 0 }
     }
+    const gen = hostGen
+    // Dispatch immediately so command ordering is preserved and swipes can never cross host generations.
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
-    return act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, remaining())
+    await act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, remaining())
+    if (waitMs > 0 && gen === hostGen && !host.failed() && !context.signal.aborted) {
+      const left = remaining().timeoutMs
+      if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
+    }
   }
 
   // The part of @e2e-dev/mobile's `device` that works here, with the same names.
