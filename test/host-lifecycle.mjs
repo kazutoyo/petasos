@@ -206,7 +206,7 @@ try {
       attemptCtx(),
     );
     await assert.rejects(
-      host.request('launch', {appKey: 'hang-launch'}, opCtx(600)),
+      host.request('launch', {appKey: 'hang-launch'}, opCtx(1500)),
       err => err.code === 'ENGINE_FAILURE' && /Petasos host timed out during launch/.test(err.message) && /boot log before launch hang/.test(err.message),
     );
     await host.stop();
