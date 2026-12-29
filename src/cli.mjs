@@ -2,7 +2,7 @@
 // The petasos command.
 import {existsSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {fetchHost, installed, pinned, resolveHost, system, systemProblem} from './host.mjs';
+import {fetchHost, installed, isTestedReactNative, pinned, resolveHost, system, systemProblem, testedReactNativeVersions} from './host.mjs';
 
 const usage = `usage: petasos <command>
 
@@ -40,7 +40,11 @@ const commands = {
     say(nodeOk, `Node ${process.versions.node}`, 'Use Node 22.23 or later, or 24.8 or later.');
     say(!wrong, system, wrong);
     const reactNative = installed('react-native', app);
+    const reactNativeTested = reactNative ? isTestedReactNative(reactNative.version) : false;
     say(reactNative, `React Native ${reactNative?.version ?? ''}`, `react-native is not installed for ${file}. Install the packages of the app first. In a monorepo, give the directory of the app.`);
+    if (reactNative && !reactNativeTested && !json && testedReactNativeVersions.length) {
+      console.log(`note  React Native ${reactNative.version} is outside the tested versions (${testedReactNativeVersions.join(', ')}). It may still work, or you may hit version differences.`);
+    }
     const info = resolveHost(app);
     if (process.env.PETASOS_RN && info.problem) say(false, 'the host in PETASOS_RN', info.problem);
     else if (!info.problem && !info.manifestKnown) {
@@ -63,7 +67,7 @@ const commands = {
         ok: problems.length === 0,
         node: {version: process.versions.node, ok: nodeOk},
         system: {name: system, ok: !wrong, problem: wrong ?? null},
-        reactNative: reactNative ? {version: reactNative.version, dir: reactNative.dir} : null,
+        reactNative: reactNative ? {version: reactNative.version, dir: reactNative.dir, tested: reactNativeTested, testedVersions: testedReactNativeVersions} : null,
         host: {
           set: info.set,
           dir: info.dir,

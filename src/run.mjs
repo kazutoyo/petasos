@@ -15,7 +15,7 @@ const t0 = performance.now();
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0;
-const pending = new Map(), unanswered = new Set();
+const pending = new Map(), unanswered = new Set(), logs = [];
 async function call(name, arg) {
   const value = await command(name, arg);
   while (pending.size) {
@@ -41,6 +41,13 @@ async function command(name, arg) {
       pending.get(message.id)?.controller.abort();
       pending.delete(message.id);
     } else if (message.type === 'lc') { result = message; virtualMs = message.virtualMs; }
+    else if (message.type === 'console-log') {
+      const level = String(message.level ?? 'info').toLowerCase();
+      if (['warn', 'warning', 'error', 'fatal'].includes(level)) {
+        logs.push({level: level === 'warning' ? 'warn' : level, message: String(message.message ?? '')});
+      }
+      if (!quiet) console.log('  ', line.slice(0, 400));
+    }
     else if (message.type !== 'repl-eval-complete') { if (!quiet) console.log('  ', line.slice(0, 400)); }
     else if (result?.ok) return result.value;
     else throw new Error(`${result?.code}: ${result?.error}\n${result?.stack}`);
@@ -84,7 +91,7 @@ for (const [name, arg] of flow) {
   let error;
   try {
     const value = await (steps[name] ? steps[name](arg) : call(name, arg));
-    if (name === 'report') console.log(JSON.stringify({...value, unanswered: [...unanswered]}));
+    if (name === 'report') console.log(JSON.stringify({__petasosReport: true, ...value, unanswered: [...unanswered], logs}));
     if (name === 'observe') print(value.root);
   } catch (e) { error = e; failed++; }
   first ??= performance.now() - t0;

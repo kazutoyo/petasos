@@ -142,12 +142,16 @@ async function explore(project, platform, tester, link = '', {deviceEnv, clock, 
   if (clock !== undefined) env.PETASOS_CLOCK = clock;
   if (initialProps !== undefined) env.PETASOS_INITIAL_PROPS = JSON.stringify(initialProps);
   const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
-  const line = out.split('\n').find(l => l.startsWith('{"unsupported"')), last = existsSync(shots) && readdirSync(shots).find(f => f.endsWith('-observe.png'));
+  const lines = out.split('\n');
+  const line = lines.findLast(l => l.startsWith('{"__petasosReport":true,')) ?? lines.findLast(l => l.startsWith('{"unsupported"'));
+  const last = existsSync(shots) && readdirSync(shots).find(f => f.endsWith('-observe.png'));
   if (last) renameSync(join(shots, last), picture);
   rmSync(shots, {recursive: true, force: true});
-  return {out, picture, ...(line && JSON.parse(line)), failed: !!code || !line};
+  const parsed = line ? JSON.parse(line) : undefined;
+  if (parsed) delete parsed.__petasosReport;
+  return {out, picture, ...parsed, failed: !!code || !line};
 }
-function tell(project, platform, {out, picture, unsupported = [], empty = [], unanswered = [], failed}, {json = false} = {}) {
+function tell(project, platform, {out, picture, unsupported = [], empty = [], unanswered = [], logs = [], failed}, {json = false} = {}) {
   const app = dirname(project);
   const screenLines = out.split('\n').filter(l => l && !l.startsWith('{'));
   if (json) {
@@ -159,6 +163,7 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
       unsupported,
       empty,
       unanswered,
+      logs,
       screen: screenLines,
     }, null, 2));
     return !failed && !unsupported.length;
@@ -167,6 +172,10 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   console.log(screenLines.slice(0, 60).map(l => '  ' + l).join('\n'));
   if (failed) console.log('\nThe app did not open. The reason is above.');
   if (existsSync(picture)) console.log(`\nScreenshot: ${relative(app, picture)}`);
+  if (logs.length) {
+    console.log(`\nConsole warnings/errors (${logs.length}):\n${logs.slice(0, 20).map(l => `  [${l.level}] ${String(l.message).split('\n')[0].slice(0, 300)}`).join('\n')}`);
+    if (logs.length > 20) console.log(`  ... and ${logs.length - 20} more`);
+  }
   if (unanswered.length) console.log(`\nThese requests failed, because ${relative(app, join(project, 'network.mts'))} has no answer for them:\n${unanswered.map(u => '  ' + u.replace('Network request failed: ', '').slice(0, 300)).join('\n')}`);
   if (empty.length) console.log(`\nAccepted as empty boxes: ${empty.join(', ')}`);
   if (unsupported.length) console.log(`\nThe app used this, and petasos has no mock for it. The screen may differ from a phone, and tests fail, until ${relative(app, join(project, 'mocks.js'))} has one:\n${unsupported.map(u => '  ' + u).join('\n')}`);

@@ -11,7 +11,13 @@ import {promisify} from 'node:util';
 
 const root = resolve(import.meta.dirname, '..');
 export const pinned = JSON.parse(readFileSync(join(root, 'host.json'), 'utf8')); // {tag, sets: {name: {packages, sha256: {system-cpu: digest}}}}
-export const compat = JSON.parse(readFileSync(join(root, 'compat.json'), 'utf8')); // {version, packages, combinations}
+export const compat = JSON.parse(readFileSync(join(root, 'compat.json'), 'utf8')); // {version, reactNative, packages, combinations}
+export const testedReactNativeVersions = Array.isArray(compat.reactNative) ? compat.reactNative : [];
+/** Whether a React Native semver string belongs to a tested minor line in compat.json. */
+export function isTestedReactNative(version) {
+  const m = /^(\d+\.\d+)\./.exec(String(version ?? ''));
+  return !!m && testedReactNativeVersions.includes(m[1]);
+}
 export const TRACKED_PACKAGES = [
   'react-native', 'expo', 'expo-modules-core', 'expo-router', 'expo-constants', 'expo-device', 'expo-application',
   'expo-file-system', 'expo-secure-store', 'expo-location', 'expo-notifications', 'expo-clipboard', 'expo-crypto',
