@@ -7,6 +7,7 @@ test('exercises runtime contracts, native animation, ImageLoader, boundary swipe
 
   await screen.getByTestId('short-list').swipe({ direction: 'down' })
   await screen.getByTestId('short-list').swipe({ direction: 'down' })
+  await screen.getByTestId('short-list').swipe({ direction: 'down' })
 
   await screen.getByTestId('touch-pad').tap()
   await expect(screen.getByText('Touch: ok')).toBeVisible()

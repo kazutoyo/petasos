@@ -7,9 +7,8 @@ const PNG = Buffer.from(
   'base64',
 )
 
-const rn = process.env.PETASOS_RN
-  ? resolve(process.env.PETASOS_RN)
-  : new URL('../../../.rn', import.meta.url).pathname
+const root = new URL('../../../', import.meta.url).pathname
+const rn = process.env.PETASOS_RN ? resolve(root, process.env.PETASOS_RN) : join(root, '.rn')
 
 export default {
   tests: 'canary.test.ts',

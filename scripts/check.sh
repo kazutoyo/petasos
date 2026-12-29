@@ -15,7 +15,8 @@ if has NITRO MMKV; then native=nitro; run nitro node test/nitro.mjs & else echo 
 if has NITRO UNISTYLES GESTURES; then native="$native modules"; run modules node test/modules.mjs & else echo "skip  modules (needs scripts/build-native.sh with an app that has Unistyles and Gesture Handler)"; fi
 run assets node test/assets.mjs & run image-loader node test/image-loader.mjs & run intl node test/intl.mjs & run engine npm test & run e2e sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run' &
 canary=
-if [ ! -e "${PETASOS_RN:-.rn}/prebuilt.json" ] || grep -qE "registerComponent\\(['\"]canary['\"]" "${PETASOS_RN:-.rn}/bundles/index-ios.js"; then
+host_tag=$(scripts/host-name.sh)
+if [ ! -e "${PETASOS_RN:-.rn}/prebuilt.json" ] || grep -q "\"name\": \"$host_tag-" "${PETASOS_RN:-.rn}/prebuilt.json" || grep -qE "registerComponent\\(['\"]canary['\"]" "${PETASOS_RN:-.rn}/bundles/index-ios.js"; then
   canary=e2e-canary
   run e2e-canary sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config canary.config.ts --output .e2e-canary' &
 else
