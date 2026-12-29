@@ -156,14 +156,40 @@
   const featureFlags = nativeModules.NativeReactNativeFeatureFlagsCxx;
   if (featureFlags) {
     const cxxNativeAnimatedEnabled = () => true;
-    modules.NativeReactNativeFeatureFlagsCxx = new Proxy({}, {
-      get: (_, name) => {
-        const value = featureFlags[name];
-        if (value !== undefined) return value;
-        if (name === 'cxxNativeAnimatedEnabled') return cxxNativeAnimatedEnabled;
-        return undefined;
+    const overrides = Object.create(null);
+    const resolveFlag = name => {
+      if (Object.hasOwn(overrides, name)) {
+        const override = overrides[name];
+        return override === petasos.ABSENT ? undefined : override;
+      }
+      const value = featureFlags[name];
+      if (value !== undefined) return value;
+      if (name === 'cxxNativeAnimatedEnabled') return cxxNativeAnimatedEnabled;
+      return undefined;
+    };
+    modules.NativeReactNativeFeatureFlagsCxx = new Proxy(Object.create(null), {
+      get: (_, name) => resolveFlag(name),
+      set: (_, name, value) => { overrides[name] = value; return true; },
+      defineProperty: (_, name, desc) => { Object.defineProperty(overrides, name, desc); return true; },
+      deleteProperty: (_, name) => { delete overrides[name]; return true; },
+      has: (_, name) => typeof name === 'string' && resolveFlag(name) !== undefined,
+      ownKeys: () => {
+        const keys = new Set();
+        for (const k of Reflect.ownKeys(featureFlags)) {
+          if (typeof k === 'string' && resolveFlag(k) !== undefined) keys.add(k);
+        }
+        if (resolveFlag('cxxNativeAnimatedEnabled') !== undefined) keys.add('cxxNativeAnimatedEnabled');
+        for (const k of Reflect.ownKeys(overrides)) {
+          if (typeof k === 'string' && resolveFlag(k) !== undefined) keys.add(k);
+        }
+        return [...keys];
       },
-      has: (_, name) => name === 'cxxNativeAnimatedEnabled' || name in featureFlags,
+      getOwnPropertyDescriptor: (_, name) => {
+        if (typeof name !== 'string') return undefined;
+        const value = resolveFlag(name);
+        if (value === undefined) return undefined;
+        return {configurable: true, enumerable: true, writable: true, value};
+      },
     });
   }
   modules.DeviceInfo = {...emitterMethods, getConstants: () => ({Dimensions: {window: metrics(), screen: metrics()}, isEdgeToEdge: !ios})};
@@ -178,7 +204,7 @@
     : (nativeModules.PlatformConstants?.getConstants?.()?.reactNativeVersion ?? {major: 0, minor: 0, patch: 0, prerelease: null});
   if (ios) {
     modules.NativeAnimatedTurboModule = nativeModules.NativeAnimatedModule; // the name on iOS
-    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
+    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: /ipad/i.test(device.model ?? '') ? 'pad' : 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
     modules.KeyboardObserver = emitterMethods;
     modules.LinkingManager = linking;
   } else {

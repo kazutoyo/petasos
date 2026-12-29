@@ -138,13 +138,38 @@ try {
         expoDeviceModel: expo.modules.ExpoDevice.modelName,
         expoDeviceOsVer: expo.modules.ExpoDevice.osVersion,
       },
-      rnContracts: {
-        cxxAnim: nativeModuleProxy.NativeReactNativeFeatureFlagsCxx.cxxNativeAnimatedEnabled(),
-        commonTest: nativeModuleProxy.NativeReactNativeFeatureFlagsCxx.commonTestFlag(),
-        unknownFlagIsUndef: nativeModuleProxy.NativeReactNativeFeatureFlagsCxx.definitelyNonExistentFlag === undefined,
-        rnVer: nativeModuleProxy.PlatformConstants.getConstants().reactNativeVersion,
-        appState: nativeModuleProxy.AppState.getConstants().initialAppState,
-      },
+      rnContracts: (() => {
+        const ff = nativeModuleProxy.NativeReactNativeFeatureFlagsCxx;
+        const beforeCxxAnim = ff.cxxNativeAnimatedEnabled();
+        const hasCxxAnim = 'cxxNativeAnimatedEnabled' in ff;
+        const hasCommonTest = 'commonTestFlag' in ff;
+        const hasUnknown = 'definitelyNonExistentFlag' in ff;
+        const unknownFlagIsUndef = ff.definitelyNonExistentFlag === undefined;
+        const keys = Object.keys(ff);
+        __petasos.nativeModule('NativeReactNativeFeatureFlagsCxx', {
+          cxxNativeAnimatedEnabled: () => false,
+          customTestFlag: () => true,
+        });
+        const afterOverrideCxxAnim = ff.cxxNativeAnimatedEnabled();
+        const afterOverrideCustom = ff.customTestFlag();
+        const hasCustom = 'customTestFlag' in ff;
+        const keysAfterOverride = Object.keys(ff);
+        return {
+          cxxAnim: beforeCxxAnim,
+          hasCxxAnim,
+          commonTest: ff.commonTestFlag(),
+          hasCommonTest,
+          hasUnknown,
+          unknownFlagIsUndef,
+          keysHasCxxAnim: keys.includes('cxxNativeAnimatedEnabled'),
+          afterOverrideCxxAnim,
+          afterOverrideCustom,
+          hasCustom,
+          keysHasCustom: keysAfterOverride.includes('customTestFlag'),
+          rnVer: nativeModuleProxy.PlatformConstants.getConstants().reactNativeVersion,
+          appState: nativeModuleProxy.AppState.getConstants().initialAppState,
+        };
+      })(),
     }), 1);
   `, {app: fakeApp, mocks: mocksIos});
 
@@ -172,8 +197,16 @@ try {
     expoDeviceModel: 'iPhone 17', expoDeviceOsVer: '27.2',
   });
   assert.equal(iosRes.rnContracts.cxxAnim, true);
+  assert.equal(iosRes.rnContracts.hasCxxAnim, true);
   assert.equal(typeof iosRes.rnContracts.commonTest, 'boolean');
+  assert.equal(iosRes.rnContracts.hasCommonTest, true);
+  assert.equal(iosRes.rnContracts.hasUnknown, false);
   assert.equal(iosRes.rnContracts.unknownFlagIsUndef, true);
+  assert.equal(iosRes.rnContracts.keysHasCxxAnim, true);
+  assert.equal(iosRes.rnContracts.afterOverrideCxxAnim, false);
+  assert.equal(iosRes.rnContracts.afterOverrideCustom, true);
+  assert.equal(iosRes.rnContracts.hasCustom, true);
+  assert.equal(iosRes.rnContracts.keysHasCustom, true);
   assert.deepEqual(iosRes.rnContracts.rnVer, {major: 0, minor: 89, patch: 1, prerelease: null});
   assert.equal(iosRes.rnContracts.appState, 'active');
   console.log('ok    versions, 4-state proxy, nativeModule merge, absent hiding, viewConfigs, iOS DeviceProfile');
