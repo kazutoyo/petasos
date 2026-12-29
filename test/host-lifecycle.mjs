@@ -182,7 +182,7 @@ try {
       attemptCtx(),
     );
     await assert.rejects(
-      host.request('launch', {appKey: 'hang-launch'}, opCtx(120)),
+      host.request('launch', {appKey: 'hang-launch'}, opCtx(600)),
       err => err.code === 'ENGINE_FAILURE' && /Petasos host timed out during launch/.test(err.message) && /boot log before launch hang/.test(err.message),
     );
     await host.stop();
@@ -291,6 +291,34 @@ try {
     await assert.rejects(
       engine.settleAttempt(opCtx(2000)),
       err => err.code === 'ENGINE_FAILURE' && /late native error|LateModule\.foo/.test(err.message),
+    );
+    // Repeated settleAttempt must NOT re-throw the same respond failure
+    await engine.settleAttempt(opCtx(1000));
+    await engine.endAttempt(ctx);
+  }
+
+  // 9. Slow network transfer exceeding settlement budget fails closed instead of passing
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      network: async () => {
+        await new Promise(r => setTimeout(r, 1500));
+        return {status: 200, headers: {}, body: 'ok'};
+      },
+      env: {PETASOS_HOST_TIMEOUT_MS: '3000'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    await assert.rejects(
+      engine.perform({id: 'late-network'}, {kind: 'tap'}, opCtx(40)),
+      err => err.code === 'OPERATION_TIMEOUT',
+    );
+    await assert.rejects(
+      engine.settleAttempt(opCtx(400)),
+      err => err.code === 'ENGINE_FAILURE' && /network transfers did not finish|timed out/i.test(err.message),
     );
     await engine.endAttempt(ctx);
   }

@@ -58,8 +58,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     attempt.appLog({ source: 'console', level: 'info', text })
   }
 
-  function fail(message: string, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
-    failure ??= new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
+  function fail(message: string | EngineError, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
+    failure ??= message instanceof EngineError ? message : new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
     pending?.reject(failure)
   }
 
@@ -81,7 +81,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
         await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, { external: false, startTimerOnSend: true })
-      }).catch(error => fail(error.message)).finally(() => finish(id))
+      }).catch(error => fail(error instanceof EngineError ? error : error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
       finish(message.id)
