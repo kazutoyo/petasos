@@ -9,6 +9,10 @@ description: シミュレータ・エミュレータ・実機なしで React Nat
 
 petasos は、React Native 本来の C++ エンジン（Hermes・Fabric・Yoga）上でアプリの実際の JavaScript バンドルをコマンドラインから実行します。画面の要素ツリーをテキストで出力し、スクリーンショットを保存し、そのまま E2E テストも実行できます。ローカル開発・CI・クラウド上のコーディングエージェントのいずれでも動作します。
 
+![同じ 7 つのテストの比較: petasos は 2.14 秒、iOS シミュレータは 71 秒](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
+
+*M2 Max 上で同じアプリの 7 テストを実行した比較（ビルド済み、petasos は `--optimize` 指定：2.14 秒 vs iOS シミュレータ 71 秒）。*
+
 > **実験的（Beta）:** コマンドやオプションは引き続き改善中です。実機・シミュレータでのテストの完全な置き換えではなく、高速なフィードバックループとして併用してください。
 
 ## petasos の特徴
