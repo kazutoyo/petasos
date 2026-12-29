@@ -138,6 +138,13 @@ try {
         expoDeviceModel: expo.modules.ExpoDevice.modelName,
         expoDeviceOsVer: expo.modules.ExpoDevice.osVersion,
       },
+      rnContracts: {
+        cxxAnim: nativeModuleProxy.NativeReactNativeFeatureFlagsCxx.cxxNativeAnimatedEnabled(),
+        commonTest: nativeModuleProxy.NativeReactNativeFeatureFlagsCxx.commonTestFlag(),
+        unknownFlagIsUndef: nativeModuleProxy.NativeReactNativeFeatureFlagsCxx.definitelyNonExistentFlag === undefined,
+        rnVer: nativeModuleProxy.PlatformConstants.getConstants().reactNativeVersion,
+        appState: nativeModuleProxy.AppState.getConstants().initialAppState,
+      },
     }), 1);
   `, {app: fakeApp, mocks: mocksIos});
 
@@ -164,6 +171,11 @@ try {
     constDeviceName: 'iPhone', constSysVer: '27.2', constStatusBar: 62, constHasIosPlatform: true,
     expoDeviceModel: 'iPhone 17', expoDeviceOsVer: '27.2',
   });
+  assert.equal(iosRes.rnContracts.cxxAnim, true);
+  assert.equal(typeof iosRes.rnContracts.commonTest, 'boolean');
+  assert.equal(iosRes.rnContracts.unknownFlagIsUndef, true);
+  assert.deepEqual(iosRes.rnContracts.rnVer, {major: 0, minor: 89, patch: 1, prerelease: null});
+  assert.equal(iosRes.rnContracts.appState, 'active');
   console.log('ok    versions, 4-state proxy, nativeModule merge, absent hiding, viewConfigs, iOS DeviceProfile');
 
   // --- 3. Android DeviceProfile consistency + strict command log parser (fails loudly on format drift) ---
