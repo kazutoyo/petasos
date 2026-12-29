@@ -165,7 +165,7 @@ sk_sp<SkImage> cached(const std::string& uri, const AssetPathMap& assets, float 
     const auto& path = asset == assets.end() ? uri : asset->second;
     if (!path.starts_with("http")) image = decode(path);
   }
-  if (image || (!uri.starts_with("http") && !uri.starts_with("data:")) || assets.contains(uri)) images[key] = image;
+  if (image || (!uri.starts_with("http") && !uri.starts_with("data:"))) images[key] = image;
   return image;
 }
 

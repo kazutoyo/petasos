@@ -4,45 +4,80 @@
   const size = f => { const {width, height} = view.rect(f); return {width, height, rect: [0, 0, width, height]}; };
 
   // --- Images. React Native's own are drawn by the host once their address is registered. ---
-  const loaded = new Map(); // address -> {size} or {waiting: [callbacks]}
+  const loaded = new Map(); // address -> {size}
+  const inFlight = new Map(); // `${uri}\0${headersKey}` -> {waiting: Set<fn>, cancel?: fn}
+  const headersKey = headers => {
+    const entries = Object.entries(headers ?? {});
+    if (!entries.length) return '';
+    return JSON.stringify(entries.map(([k, v]) => [k.toLowerCase(), String(v)]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  };
   function load(source, done) {
     const {uri, headers} = source, known = loaded.get(uri);
-    if (known?.waiting) return known.waiting.push(done);
-    if (known) return done(known.size);
-    if (typeof uri !== 'string' || !uri) return done(null);
-    if (uri.startsWith('sf:')) return done({width: 1, height: 1});
+    if (known) { done(known.size); return () => {}; }
+    if (typeof uri !== 'string' || !uri) { done(null); return () => {}; }
+    if (uri.startsWith('sf:')) { done({width: 1, height: 1}); return () => {}; }
     if (uri.startsWith('data:')) {
       const comma = uri.indexOf(',');
       const found = comma >= 0 ? p.addImage(uri, uri.slice(comma + 1)) : null;
       if (found) loaded.set(uri, {size: found});
-      return done(found);
+      done(found);
+      return () => {};
     }
     if (!/^https?:/.test(uri)) {
       const found = p.imageSize(uri);
       if (found) loaded.set(uri, {size: found});
-      return done(found);
+      done(found);
+      return () => {};
     }
-    const entry = {waiting: [done]};
-    loaded.set(uri, entry);
-    p.fetchImage(uri, headers, ({error, status, body, file}) => {
-      const found = !error && status < 400 && (body || file) ? p.addImage(uri, body, file) : null;
-      // A failed address is asked for again next time.
-      if (found) loaded.set(uri, {size: found}); else loaded.delete(uri);
-      entry.waiting.forEach(run => run(found));
-    });
+    const key = `${uri}\0${headersKey(headers)}`;
+    let entry = inFlight.get(key);
+    if (!entry) {
+      entry = {waiting: new Set(), cancel: null};
+      inFlight.set(key, entry);
+      entry.cancel = p.fetchImage(uri, headers, ({error, status, body, file, canceled}) => {
+        if (inFlight.get(key) === entry) inFlight.delete(key);
+        const found = !error && status < 400 && (body || file) ? p.addImage(uri, body, file) : null;
+        // A failed address is asked for again next time.
+        if (found) loaded.set(uri, {size: found});
+        const waiters = [...entry.waiting];
+        entry.waiting.clear();
+        waiters.forEach(run => run(found, !!canceled));
+      });
+    }
+    entry.waiting.add(done);
+    return () => {
+      if (!entry.waiting.delete(done)) return;
+      done(null, true);
+      if (!entry.waiting.size) {
+        if (inFlight.get(key) === entry) inFlight.delete(key);
+        entry.cancel?.();
+      }
+    };
   }
-  const loadPromise = (uri, headers) => new Promise((resolve, reject) => {
-    load({uri, headers}, found => {
+  const pendingPrefetches = new Map(); // Android requestId -> cancelConsumer
+  const loadPromise = (uri, headers, requestId) => new Promise((resolve, reject) => {
+    let cancel, settled = false;
+    const done = (found, canceled) => {
+      settled = true;
+      if (requestId != null && pendingPrefetches.get(requestId) === cancel) pendingPrefetches.delete(requestId);
       if (found) resolve(found);
-      else reject(new Error(`Could not load image: ${String(uri)}`));
-    });
+      else reject(new Error(canceled ? `Image request aborted: ${String(uri)}` : `Could not load image: ${String(uri)}`));
+    };
+    cancel = load({uri, headers}, done);
+    if (requestId != null && !settled) pendingPrefetches.set(requestId, cancel);
   });
   p.modules.ImageLoader = {
     getConstants: () => ({}),
     getSize: uri => loadPromise(uri).then(found => (ios ? [found.width, found.height] : {width: found.width, height: found.height})),
     getSizeWithHeaders: (uri, headers) => loadPromise(uri, headers).then(found => ({width: found.width, height: found.height})),
-    prefetchImage: (uri, _requestId) => loadPromise(uri).then(() => true),
-    ...(ios ? {prefetchImageWithMetadata: uri => loadPromise(uri).then(() => true)} : {abortRequest() {}}),
+    prefetchImage: (uri, requestId) => loadPromise(uri, undefined, ios ? undefined : requestId).then(() => true),
+    ...(ios ? {prefetchImageWithMetadata: uri => loadPromise(uri).then(() => true)} : {
+      abortRequest(requestId) {
+        const cancel = pendingPrefetches.get(requestId);
+        pendingPrefetches.delete(requestId);
+        cancel?.();
+      },
+    }),
     queryCache: uris => Promise.resolve(Object.fromEntries(
       (Array.isArray(uris) ? uris : []).filter(uri => loaded.get(uri)?.size).map(uri => [uri, 'memory']),
     )),

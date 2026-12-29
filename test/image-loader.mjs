@@ -26,6 +26,31 @@ function appScript(b64) {
     .then(size => { results.missingSize = size; })
     .catch(err => { results.missingErr = err.message; });
 
+  // Concurrent unauthenticated + authenticated requests on the same URI must NOT coalesce
+  loader.getSize('https://example.test/protected.png')
+    .then(size => { results.unauthSize = size; })
+    .catch(err => { results.unauthErr = err.message; });
+  loader.getSizeWithHeaders('https://example.test/protected.png', {Authorization: 'Bearer secret'})
+    .then(size => { results.protectedSize = size; })
+    .catch(err => { results.protectedErr = err.message; });
+
+  if (!ios) {
+    // Standalone prefetch abort cancels the underlying network request and rejects
+    loader.prefetchImage('https://example.test/aborted.png', 99)
+      .then(ok => { results.abortedOk = ok; })
+      .catch(err => { results.abortedErr = err.message; });
+    loader.abortRequest(99);
+
+    // Shared in-flight abort cancels only the aborted prefetch, leaving getSize alive
+    loader.getSize('https://example.test/shared.png')
+      .then(size => { results.sharedGetSize = size; })
+      .catch(err => { results.sharedGetSizeErr = err.message; });
+    loader.prefetchImage('https://example.test/shared.png', 100)
+      .then(ok => { results.sharedPrefetchOk = ok; })
+      .catch(err => { results.sharedPrefetchErr = err.message; });
+    loader.abortRequest(100);
+  }
+
   const dataUri = 'data:image/png;base64,' + b64;
   loader.getSize(dataUri)
     .then(size => { results.dataSize = size; })
@@ -61,9 +86,12 @@ try {
     const respond = (id, status, body) => ['respond', {id, status, headers: [['content-type', 'image/png']], url: 'https://example.test/' + id, body}];
     const input = [
       ['report'],
-      respond(1, 200, redPngB64),
-      respond(2, 200, redPngB64),
-      respond(3, 404, null),
+      respond(1, 200, redPngB64), // red.png
+      respond(2, 200, redPngB64), // auth.png
+      respond(3, 404, null),      // missing.png
+      respond(4, 401, null),      // protected.png (unauth)
+      respond(5, 200, redPngB64), // protected.png (with Authorization)
+      ...(platform === 'android' ? [respond(7, 200, redPngB64)] : []), // shared.png (id 6 was aborted.png!)
       ['advance', {ms: 128}],
       ['report'],
     ].map(args => {
@@ -74,13 +102,22 @@ try {
     const out = execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {input, encoding: 'utf8'});
     const messages = out.trim().split('\n').map(line => JSON.parse(line));
     const requests = messages.filter(m => m.type === 'request');
-    // Only 3 network requests: red.png, auth.png, missing.png (prefetch reused cache, data URI stayed local)
-    assert.equal(requests.length, 3, `expected 3 requests on ${platform}, got ${requests.length}`);
+    const aborts = messages.filter(m => m.type === 'abort');
+    // iOS: 5 requests (red, auth, missing, protected unauth, protected auth)
+    // Android: 7 requests (+ aborted, shared) and 1 abort (id 6 = aborted.png, NOT shared.png!)
+    assert.equal(requests.length, platform === 'ios' ? 5 : 7, `unexpected request count on ${platform}: ${requests.length}`);
     assert.equal(requests[0].url, 'https://example.test/red.png');
     assert.equal(requests[0].image, true);
     assert.equal(requests[1].url, 'https://example.test/auth.png');
     assert.deepEqual(requests[1].headers, [['Authorization', 'Bearer tok']]);
     assert.equal(requests[2].url, 'https://example.test/missing.png');
+    assert.equal(requests[3].url, 'https://example.test/protected.png');
+    assert.deepEqual(requests[3].headers, []);
+    assert.equal(requests[4].url, 'https://example.test/protected.png');
+    assert.deepEqual(requests[4].headers, [['Authorization', 'Bearer secret']]);
+    if (platform === 'android') {
+      assert.deepEqual(aborts.map(a => a.id), [6], `expected only aborted.png (id 6) to abort, got ${JSON.stringify(aborts)}`);
+    }
 
     const replies = messages.filter(m => m.type === 'lc');
     const results = replies.at(-1).value.expo;
@@ -89,9 +126,18 @@ try {
     assert.deepEqual(results.getSizeWithHeaders, {width: 60, height: 40});
     assert.deepEqual(results.dataSize, expectedSize);
     assert.match(results.missingErr, /Could not load image/);
+    assert.match(results.unauthErr, /Could not load image/);
+    assert.deepEqual(results.protectedSize, {width: 60, height: 40});
     assert.equal(results.prefetch, true);
-    if (platform === 'ios') assert.equal(results.prefetchMeta, true);
-    else assert.equal(results.abortOk, true);
+    if (platform === 'ios') {
+      assert.equal(results.prefetchMeta, true);
+    } else {
+      assert.equal(results.abortOk, true);
+      assert.match(results.abortedErr, /aborted/i);
+      assert.equal(results.abortedOk, undefined);
+      assert.match(results.sharedPrefetchErr, /aborted/i);
+      assert.deepEqual(results.sharedGetSize, {width: 60, height: 40});
+    }
     assert.deepEqual(results.cache, {
       'https://example.test/red.png': 'memory',
       ['data:image/png;base64,' + redPngB64]: 'memory',
