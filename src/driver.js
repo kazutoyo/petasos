@@ -149,6 +149,40 @@
   };
   globalThis.RN$registerExceptionListener(exception);
   modules.ExceptionsManager = {reportException: exception, dismissRedbox() {}};
+  // Surface unhandled promise rejections as warnings without making release-mode apps crash.
+  const unhandledRejections = new Map();
+  const formatRejection = error => {
+    try {
+      if (error instanceof Error) {
+        const stack = error.stack;
+        if (typeof stack === 'string' && stack) return stack;
+        const name = error.name, message = error.message;
+        return `${typeof name === 'string' ? name : 'Error'}: ${typeof message === 'string' ? message : ''}`;
+      }
+      if (typeof error === 'string') return error;
+      if (typeof error === 'symbol') return error.toString();
+      return String(error);
+    } catch {
+      try { return Object.prototype.toString.call(error); } catch { return '[unprintable rejection]'; }
+    }
+  };
+  if (typeof globalThis.HermesInternal?.enablePromiseRejectionTracker === 'function') {
+    globalThis.HermesInternal.enablePromiseRejectionTracker({
+      allRejections: true,
+      onUnhandled(id, error) {
+        try {
+          const detail = formatRejection(error);
+          unhandledRejections.set(id, detail);
+          if (typeof globalThis.nativeLoggingHook === 'function') {
+            globalThis.nativeLoggingHook(`Possible Unhandled Promise Rejection (id: ${id}): ${detail}`, 2);
+          }
+        } catch {}
+      },
+      onHandled(id) {
+        unhandledRejections.delete(id);
+      },
+    });
+  }
   const performance = nativeModules.NativePerformanceCxx;
   modules.NativePerformanceCxx = new Proxy({}, {get: (_, name) => (name === 'now' ? () => perfStart + now : performance[name])});
   // Transparent passthrough for feature flags: RN 0.88 checks cxxNativeAnimatedEnabled() which RN 0.89+ hosts removed,
@@ -1110,7 +1144,7 @@
     },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(config.minified && {minified: true})}; },
+    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(unhandledRejections.size && {unhandledRejections: [...unhandledRejections.values()]}), ...(config.minified && {minified: true})}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
     record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },

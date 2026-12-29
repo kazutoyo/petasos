@@ -1,10 +1,11 @@
 // Tests for CLI UX options (--device, --color-scheme, --clock, --json), device presets, and adapter options.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DEVICE_PRESETS, mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from '../src/device.mjs';
+import {isTestedReactNative} from '../src/host.mjs';
 import {petasos} from '../adapters/e2e/index.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -196,6 +197,200 @@ process.stdin.on('data', chunk => {
     await host.stop();
   } finally {
     rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+// 6. `petasos doctor` reports tested vs untested React Native minor lines as a note (not a failure) (#15)
+{
+  assert.equal(isTestedReactNative('0.89.0-rc.1'), true);
+  assert.equal(isTestedReactNative('0.88.invalid'), false);
+  assert.equal(isTestedReactNative('0.88.01'), false);
+  assert.equal(isTestedReactNative('0.88.1-rc..1'), false);
+  for (const [rnVer, expectTested] of [['0.88.1', true], ['0.76.0', false]]) {
+    const appDir = mkdtempSync(join(tmpdir(), 'petasos-doctor-rn-'));
+    try {
+      writeFileSync(join(appDir, 'package.json'), JSON.stringify({name: 'sample', dependencies: {'react-native': rnVer}}));
+      mkdirSync(join(appDir, 'node_modules/react-native'), {recursive: true});
+      writeFileSync(join(appDir, 'node_modules/react-native/package.json'), JSON.stringify({name: 'react-native', version: rnVer}));
+
+      const jsonRes = spawnSync(process.execPath, [cli, 'doctor', appDir, '--json'], {encoding: 'utf8'});
+      const parsed = JSON.parse(jsonRes.stdout);
+      assert.equal(parsed.problems.some(p => /react-native/i.test(p)), false);
+      assert.equal(parsed.reactNative.version, rnVer);
+      assert.equal(parsed.reactNative.tested, expectTested);
+      assert.deepEqual(parsed.reactNative.testedVersions, ['0.88', '0.89']);
+
+      const textRes = spawnSync(process.execPath, [cli, 'doctor', appDir], {encoding: 'utf8'});
+      if (expectTested) {
+        assert.doesNotMatch(textRes.stdout, /outside the tested versions/);
+      } else {
+        assert.match(textRes.stdout, /note\s+React Native 0\.76\.0 is outside the tested versions \(0\.88, 0\.89\)/);
+      }
+    } finally {
+      rmSync(appDir, {recursive: true, force: true});
+    }
+  }
+}
+
+// 7. `src/run.mjs` captures structured console warnings/errors and frames `__petasosReport` cleanly (#14)
+{
+  const dir = mkdtempSync(join(tmpdir(), 'petasos-open-logs-'));
+  const fakeTester = join(dir, 'log-tester.mjs');
+  const flow = join(dir, 'flow.mjs');
+  writeFileSync(fakeTester, `#!/usr/bin/env node
+let buf = Buffer.alloc(0);
+process.stdin.on('data', chunk => {
+  buf = Buffer.concat([buf, chunk]);
+  while (true) {
+    const nl = buf.indexOf(10);
+    if (nl < 0) break;
+    const len = Number(buf.subarray(0, nl).toString());
+    if (buf.length < nl + 1 + len) break;
+    const body = buf.subarray(nl + 1, nl + 1 + len).toString();
+    buf = buf.subarray(nl + 1 + len);
+    const m = /^\\$\\$petasos\\("([^"]+)", (.*)\\)$/.exec(body);
+    if (!m) continue;
+    const [, cmd] = m;
+    if (cmd === 'launch') {
+      console.log(JSON.stringify({type: 'console-log', level: 'info', message: '{"unsupported":["spoofed"]}'}));
+      console.log(JSON.stringify({type: 'console-log', level: 'warning', message: 'Possible Unhandled Promise Rejection (id: 0):\\nError: boom'}));
+      console.log(JSON.stringify({type: 'console-log', level: 'error', message: 'Render warning in MyScreen'}));
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {}, virtualMs: 0, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    } else if (cmd === 'report') {
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {unsupported: [], empty: [], unhandledRejections: ['Error: boom']}, virtualMs: 16, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    } else {
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {}, virtualMs: 16, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    }
+  }
+});
+`);
+  chmodSync(fakeTester, 0o755);
+  writeFileSync(flow, `export default [['launch', {}], ['report']];\n`);
+  try {
+    const runRes = spawnSync(process.execPath, [join(root, 'src/run.mjs'), fakeTester, join(dir, 'dummy.hbc'), flow, '--quiet'], {encoding: 'utf8'});
+    assert.equal(runRes.status, 0, runRes.stderr || runRes.stdout);
+    const reportLine = runRes.stdout.split('\n').findLast(l => l.startsWith('{"__petasosReport":true,'));
+    assert.ok(reportLine, 'expected framed __petasosReport line');
+    const report = JSON.parse(reportLine);
+    assert.deepEqual(report.unsupported, []);
+    assert.equal(report.logs.length, 2);
+    assert.equal(report.logs[0].level, 'warn');
+    assert.match(report.logs[0].message, /Possible Unhandled Promise Rejection/);
+    assert.equal(report.logs[1].level, 'error');
+    assert.equal(report.logs[1].message, 'Render warning in MyScreen');
+    assert.deepEqual(report.unhandledRejections, ['Error: boom']);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+// 8. Real Hermes/Fantom captures unhandled promise rejections and console errors in src/run.mjs report (#14)
+{
+  const rn = join(root, '.rn');
+  const tester = join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const {existsSync} = await import('node:fs');
+  if (existsSync(tester)) {
+    const dir = mkdtempSync(join(tmpdir(), 'petasos-fantom-rej-'));
+    try {
+      const js = join(dir, 'app.js');
+      const hbc = join(dir, 'app.hbc');
+      const flow = join(dir, 'flow.mjs');
+      writeFileSync(js, `
+        Promise.reject(new Error('unhandled-boom'));
+        Promise.reject(Object.create(null));
+        Promise.reject(Symbol('sym-boom'));
+        const cyclicErr = new Error('cyclic-stack-boom');
+        const frame = {};
+        frame.parent = frame;
+        cyclicErr.stack = [frame];
+        Promise.reject(cyclicErr);
+        nativeLoggingHook('app-err-msg', 3);
+      `);
+      const pack = spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', js, hbc], {encoding: 'utf8', env: {...process.env, PETASOS_RN: rn}});
+      assert.equal(pack.status, 0, pack.stderr || pack.stdout);
+      writeFileSync(flow, `export default [['advance', {ms: 2500}], ['report']];\n`);
+      const runRes = spawnSync(process.execPath, [join(root, 'src/run.mjs'), tester, hbc, flow, '--quiet'], {encoding: 'utf8'});
+      assert.equal(runRes.status, 0, runRes.stderr || runRes.stdout);
+      const reportLine = runRes.stdout.split('\n').findLast(l => l.startsWith('{"__petasosReport":true,'));
+      assert.ok(reportLine, 'expected framed __petasosReport line');
+      const report = JSON.parse(reportLine);
+      assert.ok(report.logs.some(l => l.level === 'error' && l.message === 'app-err-msg'), `missing error log: ${JSON.stringify(report.logs)}`);
+      assert.ok(report.logs.some(l => l.level === 'warn' && /Possible Unhandled Promise Rejection.*unhandled-boom/s.test(l.message)), `missing unhandled rejection warning: ${JSON.stringify(report.logs)}`);
+      assert.ok(report.logs.some(l => l.level === 'warn' && /Possible Unhandled Promise Rejection.*\[object Object\]/.test(l.message)), `missing null-proto rejection warning: ${JSON.stringify(report.logs)}`);
+      assert.ok(report.logs.some(l => l.level === 'warn' && /Possible Unhandled Promise Rejection.*Symbol\(sym-boom\)/.test(l.message)), `missing symbol rejection warning: ${JSON.stringify(report.logs)}`);
+      assert.ok(Array.isArray(report.unhandledRejections) && report.unhandledRejections.some(m => /unhandled-boom/.test(m)), `missing report.unhandledRejections: ${JSON.stringify(report)}`);
+      assert.ok(report.unhandledRejections.some(m => /cyclic-stack-boom/.test(m)), `missing cyclic-stack-boom: ${JSON.stringify(report.unhandledRejections)}`);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  }
+}
+
+// 9. `petasos open` (human-readable & --json) displays rejection reason on the same line and includes unhandledRejections (#14)
+{
+  const appDir = mkdtempSync(join(tmpdir(), 'petasos-open-e2e-'));
+  const fakeHost = join(appDir, 'fake-host');
+  const tester = join(fakeHost, 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const compiler = join(fakeHost, 'private/react-native-fantom/build/hermesc/hermesc');
+  mkdirSync(join(appDir, 'petasos'), {recursive: true});
+  mkdirSync(join(fakeHost, 'private/react-native-fantom/build/tester-opt'), {recursive: true});
+  mkdirSync(join(fakeHost, 'private/react-native-fantom/build/hermesc'), {recursive: true});
+  writeFileSync(join(appDir, 'package.json'), JSON.stringify({name: 'sample', dependencies: {}}));
+  writeFileSync(join(appDir, 'petasos/mocks.js'), '');
+  writeFileSync(join(appDir, 'petasos/bundle.sh'), '#!/bin/bash\necho "/* bundle */" > "$2"\n');
+  chmodSync(join(appDir, 'petasos/bundle.sh'), 0o755);
+  writeFileSync(compiler, '#!/bin/bash\nfor a in "$@"; do if [ "$prev" = "-out" ]; then cp /dev/null "$a"; fi; prev="$a"; done\n');
+  chmodSync(compiler, 0o755);
+  writeFileSync(tester, `#!/usr/bin/env node
+let buf = Buffer.alloc(0);
+process.stdin.on('data', chunk => {
+  buf = Buffer.concat([buf, chunk]);
+  while (true) {
+    const nl = buf.indexOf(10);
+    if (nl < 0) break;
+    const len = Number(buf.subarray(0, nl).toString());
+    if (buf.length < nl + 1 + len) break;
+    const body = buf.subarray(nl + 1, nl + 1 + len).toString();
+    buf = buf.subarray(nl + 1 + len);
+    const m = /^\\$\\$petasos\\("([^"]+)", (.*)\\)$/.exec(body);
+    if (!m) continue;
+    const [, cmd] = m;
+    if (cmd === 'launch') {
+      console.log(JSON.stringify({type: 'console-log', level: 'warning', message: 'Possible Unhandled Promise Rejection (id: 0):\\nError: boom'}));
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {}, virtualMs: 0, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    } else if (cmd === 'observe') {
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {root: {id: 'root', role: 'generic', rect: {x: 0, y: 0, width: 320, height: 640}, states: {}, children: []}}, virtualMs: 16, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    } else if (cmd === 'report') {
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {unsupported: [], empty: [], unhandledRejections: ['Error: boom']}, virtualMs: 16, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    } else {
+      console.log(JSON.stringify({type: 'lc', ok: true, value: {}, virtualMs: 16, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+    }
+  }
+});
+`);
+  chmodSync(tester, 0o755);
+  try {
+    const env = {...process.env, PETASOS_RN: fakeHost};
+    const textRes = spawnSync(process.execPath, [cli, 'open', '--platform', 'ios'], {cwd: appDir, env, encoding: 'utf8'});
+    assert.equal(textRes.status, 0, textRes.stderr || textRes.stdout);
+    assert.match(textRes.stdout, /Console warnings\/errors \(1\):/);
+    assert.match(textRes.stdout, /\[warn\] Possible Unhandled Promise Rejection \(id: 0\): Error: boom/);
+
+    const jsonRes = spawnSync(process.execPath, [cli, 'open', '--platform', 'ios', '--json'], {cwd: appDir, env, encoding: 'utf8'});
+    assert.equal(jsonRes.status, 0, jsonRes.stderr || jsonRes.stdout);
+    const parsed = JSON.parse(jsonRes.stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.logs.length, 1);
+    assert.deepEqual(parsed.unhandledRejections, ['Error: boom']);
+  } finally {
+    rmSync(appDir, {recursive: true, force: true});
   }
 }
 

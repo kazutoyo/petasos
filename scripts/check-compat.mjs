@@ -10,6 +10,15 @@ const errors = [];
 
 const compat = readJson(join(root, 'compat.json'));
 if (compat.version !== 1) errors.push(`compat.json: expected version 1, got ${JSON.stringify(compat.version)}`);
+if (!Array.isArray(compat.reactNative) || !compat.reactNative.length) {
+  errors.push('compat.json: reactNative must be a non-empty array of minor lines (e.g. ["0.88", "0.89"])');
+} else {
+  for (const line of compat.reactNative) {
+    if (typeof line !== 'string' || !/^\d+\.\d+$/.test(line)) {
+      errors.push(`compat.json: invalid reactNative minor line ${JSON.stringify(line)}`);
+    }
+  }
+}
 if (!compat.packages || typeof compat.packages !== 'object') errors.push('compat.json: packages must be an object');
 for (const [pkg, map] of Object.entries(compat.packages ?? {})) {
   if (!map || typeof map !== 'object') { errors.push(`compat.json: packages["${pkg}"] must be an object`); continue; }
