@@ -1,0 +1,61 @@
+---
+title: コーディングエージェント連携
+description: Claude Code・Codex・Cursor・クラウドエージェントに React Native の画面確認能力を与える方法。
+---
+
+# コーディングエージェントとの連携
+
+クラウド環境や Linux 上で動作するコーディングエージェントは、通常 Xcode やシミュレータを使えず、自分が変更した画面を確認できません。petasos を導入すると、変更直後に数秒で画面ツリーとスクリーンショットを確認し、E2E テストまで回せます。
+
+## スキルのインストール
+
+### Claude Code
+
+```text
+/plugin marketplace add kazutoyo/petasos
+/plugin install petasos@petasos
+```
+
+その後、対象アプリで `/petasos:setup` を実行します。
+
+### Codex・その他のエージェント
+
+```bash
+npx skills add kazutoyo/petasos -y
+```
+
+## `AGENTS.md` / `CLAUDE.md` への追記例
+
+エージェントが毎回自動で画面確認するよう、以下を追記しておくのがおすすめです：
+
+```markdown
+## petasos による動作確認
+
+画面やフローを変更したら `npx petasos open`（特定画面は `npx petasos open myapp://path`）を実行し、出力された画面ツリーと `petasos/build/` のスクリーンショットを確認してから完了報告する。実機ではなく petasos 上での検証であることも併記する。
+```
+
+## 機械可読な JSON 出力
+
+`doctor` と `open` は `--json` オプションに対応しており、エージェントがテキストをスクレイピングせずに診断結果を取得できます：
+
+```bash
+npx petasos doctor --json
+npx petasos open --json --device iphone-17 --color-scheme dark
+```
+
+## クラウド／オフライン環境での利用
+
+ネットワークが通じるコンテナ初期化ステップでホストを事前取得しておきます：
+
+```bash
+npm ci && npx petasos fetch
+```
+
+以降は完全にオフラインで `petasos open` や `e2e run --target petasos` が動作します。
+
+## AI フレンドリーなドキュメント
+
+このドキュメントサイトは Blume で構築されており、エージェント向けに以下を自動公開しています：
+
+- `/llms.txt` および `/llms-full.txt`
+- 各ページの生 Markdown（`.md`）

@@ -1,0 +1,77 @@
+---
+title: CLI Reference
+description: All commands, options, device presets, and machine-readable JSON outputs.
+---
+
+# CLI Reference
+
+## `petasos doctor [app] [--json]`
+
+Checks whether your machine and app dependencies are compatible with petasos. Downloads nothing.
+
+```bash
+npx petasos doctor
+npx petasos doctor --json
+```
+
+`--json` prints a structured status object (`ok`, `node`, `system`, `reactNative`, `host`, `problems`) suitable for CI scripts and coding agents.
+
+## `petasos init`
+
+Sets up `petasos/` (`bundle.sh`, `network.mts`, `mocks.js`, `.gitignore`), downloads the matching prebuilt host, opens the app, and drafts stubs in `petasos/mocks.js` for any missing native modules. Existing files are preserved.
+
+## `petasos open [link] [options]`
+
+Bundles the app, opens it in the headless host, prints the semantic tree, and saves a screenshot to `petasos/build/<platform>.png`.
+
+| Option | Description |
+|---|---|
+| `--platform ios\|android` | Target platform (defaults to `ios` on macOS, `android` on Linux). |
+| `--device <preset\|json>` | Named preset (`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`) or a JSON object overriding `width`, `height`, `scale`, `fontScale`, `insets`, etc. |
+| `--color-scheme light\|dark` | Sets the initial system color scheme (`Appearance` & Unistyles). |
+| `--clock <iso\|ms>` | Fixes the virtual clock (`Date.now()` / `new Date()`) to an ISO-8601 timestamp or epoch ms. |
+| `--initial-props <json>` | JSON object passed as `initialProps` to the root component (`AppRegistry.runApplication`). |
+| `--json` | Emits structured JSON (`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `unanswered`, `screen`) to stdout. |
+| `--allow-mismatch` | Bypass C++ library version/feature-flag mismatch refusal for investigation (same as `PETASOS_ALLOW_MISMATCH=1`). |
+
+### Examples
+
+```bash
+# Open in dark mode on an iPhone SE with a fixed clock
+npx petasos open --device iphone-se --color-scheme dark --clock 2026-06-01T12:00:00Z
+
+# Open an embedded React Native root component with initialProps
+npx petasos open --initial-props '{"screen":"settings"}'
+
+# Machine-readable output for agents
+npx petasos open myapp://profile --json
+```
+
+## `petasos build [options]`
+
+Bundles and packs the app into `petasos/build/<platform>.hbc` without launching it.
+
+- `--platform ios|android`
+- `--optimize` — enables Hermes bytecode optimization (slower pack, ~20% faster long test suites)
+- `--allow-mismatch`
+
+## `petasos fetch [app]`
+
+Downloads the prebuilt host for the app into `~/.cache/petasos` (or `$PETASOS_CACHE`), verifies its SHA-256 digest against `host.json`, and prints its path. Useful for offline CI or cloud agent setup scripts.
+
+## `petasos pack`
+
+Wraps a pre-bundled JS file with petasos and compiles it to Hermes bytecode:
+
+```bash
+npx petasos pack android main.android.js build/app.android.hbc \
+  --app=. --assets=build/assets petasos/mocks.js
+```
+
+## `petasos draft <app> [module ...]`
+
+Generates mock stubs by inspecting the native source of specified modules inside `node_modules`.
+
+## `petasos verify-contracts <expected.json> <actual.json> [--json]`
+
+Compares device-recorded native module return shapes against petasos mock answers. Exits with code `0` on match and `1` on any structural or value mismatch.

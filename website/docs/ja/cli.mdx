@@ -1,0 +1,77 @@
+---
+title: CLI リファレンス
+description: petasos の全コマンド、オプション、デバイスプリセット、JSON 出力仕様。
+---
+
+# CLI リファレンス
+
+## `petasos doctor [app] [--json]`
+
+PC 環境とアプリの依存パッケージが petasos で実行可能か診断します（ダウンロードは行いません）。
+
+```bash
+npx petasos doctor
+npx petasos doctor --json
+```
+
+`--json` を付けると、CI スクリプトやコーディングエージェントが直接パースできる JSON（`ok`, `node`, `system`, `reactNative`, `host`, `problems`）を出力します。
+
+## `petasos init`
+
+アプリ配下に `petasos/`（`bundle.sh`, `network.mts`, `mocks.js`, `.gitignore`）を作成し、適合するプリビルドホストを取得したうえで一度アプリを起動し、不足しているネイティブモジュールのモック雛形を `petasos/mocks.js` に書き出します。既存ファイルは上書きしません。
+
+## `petasos open [link] [options]`
+
+アプリをバンドルしてヘッドレスホストで起動し、画面のセマンティックツリーを表示して `petasos/build/<platform>.png` にスクリーンショットを保存します。
+
+| オプション | 説明 |
+|---|---|
+| `--platform ios\|android` | 対象プラットフォーム（既定: macOS は `ios`、それ以外は `android`）。 |
+| `--device <preset\|json>` | プリセット名（`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`）または `width` / `height` / `scale` / `fontScale` / `insets` 等を上書きする JSON オブジェクト。 |
+| `--color-scheme light\|dark` | 初期カラーテーマ（`Appearance` および Unistyles に反映）。 |
+| `--clock <iso\|ms>` | 仮想時計（`Date.now()` / `new Date()`）を ISO-8601 日時またはエポックミリ秒に固定。 |
+| `--initial-props <json>` | ルートコンポーネントに渡す `initialProps`（JSON オブジェクト）。 |
+| `--json` | 構造化 JSON（`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `unanswered`, `screen`）を標準出力に返します。 |
+| `--allow-mismatch` | 調査用途で C++ ライブラリバージョン／feature flag 不一致チェックを一時的にバイパス（`PETASOS_ALLOW_MISMATCH=1` と同等）。 |
+
+### 使用例
+
+```bash
+# iPhone SE・ダークモード・固定日時で開く
+npx petasos open --device iphone-se --color-scheme dark --clock 2026-06-01T12:00:00Z
+
+# ネイティブ組み込みアプリ向けに initialProps を渡して開く
+npx petasos open --initial-props '{"screen":"settings"}'
+
+# エージェント向けの JSON 出力
+npx petasos open myapp://profile --json
+```
+
+## `petasos build [options]`
+
+起動せずに `petasos/build/<platform>.hbc` を生成します。
+
+- `--platform ios|android`
+- `--optimize` — Hermes バイトコード最適化を有効化（パック時間は増えますが、長いテスト群が約 2 割高速化）
+- `--allow-mismatch`
+
+## `petasos fetch [app]`
+
+適合するプリビルドホストを `~/.cache/petasos`（または `$PETASOS_CACHE`）にダウンロードし、`host.json` の SHA-256 を検証してパスを表示します。オフライン環境やクラウドエージェントの事前セットアップに便利です。
+
+## `petasos pack`
+
+既存の JS バンドルに petasos ランタイムを前置して Hermes バイトコードへコンパイルします：
+
+```bash
+npx petasos pack android main.android.js build/app.android.hbc \
+  --app=. --assets=build/assets petasos/mocks.js
+```
+
+## `petasos draft <app> [module ...]`
+
+`node_modules` 内のネイティブソースコードからモックの雛形を生成します。
+
+## `petasos verify-contracts <expected.json> <actual.json> [--json]`
+
+実機で記録したネイティブモジュールの応答スキーマと petasos モックの応答を比較します。一致すれば終了コード `0`、不一致があれば差分を出力して終了コード `1` で終了します。

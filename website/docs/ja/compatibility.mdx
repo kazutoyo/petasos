@@ -1,0 +1,45 @@
+---
+title: 互換性とカスタムホストビルド
+description: プリビルド C++ ホスト、バージョン・feature flag 互換性チェック、自前ビルド手順。
+---
+
+# 互換性とカスタムホストビルド
+
+## プリビルドホスト
+
+配布されているヘッドレスホストには、以下の C++ ネイティブライブラリが組み込まれています：
+
+- `react-native-reanimated`
+- `react-native-worklets`
+- `react-native-gesture-handler`
+- `react-native-nitro-modules`
+- `react-native-mmkv`
+- `react-native-unistyles`
+
+`host.json` には **Expo SDK 58** および **Expo SDK 59** 向けのプリビルド（`darwin-arm64` / `linux-x64` / `linux-arm64`）が用意されており、アプリの `node_modules` に合わせて自動選択されます。
+
+## バージョン・Feature Flag 互換性チェック
+
+すべてのコマンド（`doctor`, `fetch`, `build`, `open`, `pack --app`, `e2e`）で以下を検証します：
+
+1. **C++ ライブラリバージョン:** ホストマニフェストおよび `compat.json` のテスト済み互換ペアと照合。
+2. **Static Feature Flags:** `react-native-worklets` / `react-native-reanimated` の `staticFlags.json` がホストビルド時と一致しているか検証。
+3. **Linux glibc バージョン:** `2.39` 以上を確認。
+
+不一致がある場合は、原因不明の C++ クラッシュを起こす前に差分を明示して停止します。
+
+> 調査目的で一時的に動かす場合のみ、`--allow-mismatch` または `PETASOS_ALLOW_MISMATCH=1` を指定できます。
+
+## アプリ専用のホストを自前ビルドする
+
+petasos のためにアプリの依存バージョンを下げる必要はありません。アプリの `node_modules` に対してホストを直接ビルドできます：
+
+```bash
+git clone https://github.com/kazutoyo/petasos.git
+cd petasos
+scripts/setup.sh
+scripts/build-native.sh /path/to/your-app
+export PETASOS_RN="$PWD/.rn"
+```
+
+ビルド完了時に `.rn/host-manifest.json` が生成され、`petasos doctor` や `petasos open` がローカルホストのバージョンと feature flags を自動認識します。
