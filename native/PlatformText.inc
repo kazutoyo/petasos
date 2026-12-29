@@ -513,3 +513,74 @@ TextLayout layoutText(SkCanvas* canvas, const AttributedString& text,
       density;
   return result;
 }
+
+static void drawDecorationLine(SkCanvas* canvas, Float x, Float width, Float y,
+                               Float thickness, TextDecorationStyle style,
+                               SkPaint paint) {
+  paint.setStyle(SkPaint::kFill_Style);
+  auto bar = [&](Float barY, Float barH) {
+    if (style == TextDecorationStyle::Dotted ||
+        style == TextDecorationStyle::Dashed) {
+      const Float seg =
+          style == TextDecorationStyle::Dotted ? barH : barH * 3.0f;
+      const Float gap =
+          style == TextDecorationStyle::Dotted ? barH : barH * 2.0f;
+      for (Float cx = x; cx < x + width; cx += seg + gap) {
+        const Float w = std::min(seg, x + width - cx);
+        canvas->drawRect(SkRect::MakeXYWH(cx, barY - barH / 2.0f, w, barH),
+                         paint);
+      }
+    } else {
+      canvas->drawRect(SkRect::MakeXYWH(x, barY - barH / 2.0f, width, barH),
+                       paint);
+    }
+  };
+  if (style == TextDecorationStyle::Double) {
+    const Float h = std::max(0.75f, thickness * 0.7f);
+    bar(y - h, h);
+    bar(y + h, h);
+  } else {
+    bar(y, thickness);
+  }
+}
+
+template <typename PaintFor>
+static void paintTextDecoration(SkCanvas* canvas, const TextRun& run,
+                         const SkFont& font, Float x, Float baseline,
+                         SharedColor textColor, PaintFor&& paintFor) {
+  const auto lineType = run.attributes.textDecorationLineType.value_or(
+      TextDecorationLineType::None);
+  if (lineType == TextDecorationLineType::None || run.width <= 0) return;
+  SkFontMetrics metrics{};
+  font.getMetrics(&metrics);
+  const Float thickness =
+      (metrics.fFlags & SkFontMetrics::kUnderlineThicknessIsValid_Flag) &&
+              metrics.fUnderlineThickness > 0
+          ? metrics.fUnderlineThickness
+          : std::max(1.0f, font.getSize() / 15.0f);
+  const auto color = isColorMeaningful(run.attributes.textDecorationColor)
+                         ? run.attributes.textDecorationColor
+                         : textColor;
+  const auto style =
+      run.attributes.textDecorationStyle.value_or(TextDecorationStyle::Solid);
+  const SkPaint paint = paintFor(color);
+  if (lineType == TextDecorationLineType::Underline ||
+      lineType == TextDecorationLineType::UnderlineStrikethrough) {
+    const Float y =
+        baseline +
+        ((metrics.fFlags & SkFontMetrics::kUnderlinePositionIsValid_Flag)
+             ? metrics.fUnderlinePosition
+             : thickness * 1.5f);
+    drawDecorationLine(canvas, x, run.width, y, thickness, style, paint);
+  }
+  if (lineType == TextDecorationLineType::Strikethrough ||
+      lineType == TextDecorationLineType::UnderlineStrikethrough) {
+    const Float y =
+        baseline +
+        ((metrics.fFlags & SkFontMetrics::kStrikeoutPositionIsValid_Flag)
+             ? metrics.fStrikeoutPosition
+             : (metrics.fXHeight > 0 ? -metrics.fXHeight * 0.5f
+                                     : metrics.fAscent * 0.35f));
+    drawDecorationLine(canvas, x, run.width, y, thickness, style, paint);
+  }
+}

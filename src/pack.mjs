@@ -18,11 +18,15 @@ fonts.push(join(rn, 'node_modules/@expo-google-fonts/noto-color-emoji/400Regular
 const system = '/System/Library/Fonts';
 const android = join(rn, 'fonts');
 const japanese = join(system, 'ヒラギノ角ゴシック W4.ttc');
+const simplifiedChinese = join(system, 'Hiragino Sans GB.ttc');
 const fallback = join(android, 'NotoSansCJK-Regular.ttc');
 // Without the Apple faces use the open Android fonts, then the bundled DejaVu.
 if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
   fonts.unshift(join(system, 'SFNS.ttf'), join(system, 'SFNSItalic.ttf'));
   fonts.push(existsSync(japanese) ? japanese : fallback);
+  // Register Simplified Chinese as a named fallback so it does not overwrite `japaneseFamily` (.93545 scale).
+  if (existsSync(simplifiedChinese)) fonts.push(`Hiragino Sans GB\n${simplifiedChinese}`);
+  else if (existsSync(japanese) && existsSync(fallback)) fonts.push(`Noto Sans CJK\n${fallback}`);
 } else if (existsSync(android)) {
   fonts.unshift(join(android, 'Roboto-Regular.ttf'));
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
