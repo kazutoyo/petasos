@@ -151,14 +151,76 @@
   modules.ExceptionsManager = {reportException: exception, dismissRedbox() {}};
   const performance = nativeModules.NativePerformanceCxx;
   modules.NativePerformanceCxx = new Proxy({}, {get: (_, name) => (name === 'now' ? () => perfStart + now : performance[name])});
+  // Transparent passthrough for feature flags: RN 0.88 checks cxxNativeAnimatedEnabled() which RN 0.89+ hosts removed,
+  // while other optional flags must stay undefined when absent (never wrapped in fail-closed stubs).
+  const featureFlags = nativeModules.NativeReactNativeFeatureFlagsCxx;
+  if (featureFlags) {
+    const cxxNativeAnimatedEnabled = () => true;
+    const overrides = Object.create(null);
+    const resolveFlag = name => {
+      if (Object.hasOwn(overrides, name)) {
+        const override = overrides[name];
+        return override === petasos.ABSENT ? undefined : override;
+      }
+      const value = featureFlags[name];
+      if (value !== undefined) return value;
+      if (name === 'cxxNativeAnimatedEnabled') return cxxNativeAnimatedEnabled;
+      return undefined;
+    };
+    modules.NativeReactNativeFeatureFlagsCxx = new Proxy(Object.create(null), {
+      get: (_, name) => resolveFlag(name),
+      set: (_, name, value) => { overrides[name] = value; return true; },
+      defineProperty: (_, name, desc) => { Object.defineProperty(overrides, name, desc); return true; },
+      deleteProperty: (_, name) => { delete overrides[name]; return true; },
+      has: (_, name) => typeof name === 'string' && resolveFlag(name) !== undefined,
+      ownKeys: () => {
+        const keys = new Set();
+        for (const k of Reflect.ownKeys(featureFlags)) {
+          if (typeof k === 'string' && resolveFlag(k) !== undefined) keys.add(k);
+        }
+        if (resolveFlag('cxxNativeAnimatedEnabled') !== undefined) keys.add('cxxNativeAnimatedEnabled');
+        for (const k of Reflect.ownKeys(overrides)) {
+          if (typeof k === 'string' && resolveFlag(k) !== undefined) keys.add(k);
+        }
+        return [...keys];
+      },
+      getOwnPropertyDescriptor: (_, name) => {
+        if (typeof name !== 'string') return undefined;
+        const value = resolveFlag(name);
+        if (value === undefined) return undefined;
+        return {configurable: true, enumerable: true, writable: true, value};
+      },
+    });
+  }
   modules.DeviceInfo = {...emitterMethods, getConstants: () => ({Dimensions: {window: metrics(), screen: metrics()}, isEdgeToEdge: !ios})};
+  modules.AppState = {
+    ...emitterMethods,
+    getConstants: () => ({initialAppState: 'active'}),
+    getCurrentAppState: (success, _error) => success({app_state: 'active'}),
+  };
+  const parsedRn = parseVersion(versions['react-native']);
+  const reactNativeVersion = parsedRn
+    ? {major: parsedRn.core[0], minor: parsedRn.core[1], patch: parsedRn.core[2], prerelease: parsedRn.pre ? parsedRn.pre.join('.') : null}
+    : (nativeModules.PlatformConstants?.getConstants?.()?.reactNativeVersion ?? {major: 0, minor: 0, patch: 0, prerelease: null});
   if (ios) {
     modules.NativeAnimatedTurboModule = nativeModules.NativeAnimatedModule; // the name on iOS
-    const {reactNativeVersion} = nativeModules.PlatformConstants.getConstants();
-    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
+    modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: /ipad/i.test(device.model ?? '') ? 'pad' : 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
     modules.KeyboardObserver = emitterMethods;
     modules.LinkingManager = linking;
   } else {
+    modules.PlatformConstants = {getConstants: () => ({
+      reactNativeVersion,
+      isTesting: false,
+      Version: device.apiLevel ?? 35,
+      Release: device.osVersion,
+      Serial: 'unknown',
+      Fingerprint: `${device.brand}/${device.productName ?? 'generic'}/${device.designName ?? 'generic'}:${device.osVersion}`,
+      Model: device.model,
+      Brand: device.brand,
+      Manufacturer: device.manufacturer,
+      ServerHost: undefined,
+      uiMode: 'normal',
+    })};
     modules.IntentAndroid = linking;
   }
   // What the app used and petasos does not have. From then on every command fails, also when the app caught the error:
@@ -236,7 +298,7 @@
       },
     });
   };
-  const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx']); // these answer for themselves
+  const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx', 'NativeReactNativeFeatureFlagsCxx']); // these answer for themselves
   const guarded = name => {
     const module = modules[name];
     if (!module || complete.has(name)) return module;
@@ -330,7 +392,7 @@
   // The host draws these, or their native half only holds its children, so nothing is missing without a mock.
   // iOS puts RCT in front of some names. The mocks in src/modules add those of the libraries.
   petasos.plain = new Set(['View', 'Text', 'VirtualText', 'SelectableText', 'ScrollView', 'ScrollContentView', 'AndroidHorizontalScrollView', 'AndroidHorizontalScrollContentView',
-    'AndroidTextInput', 'SinglelineTextInputView', 'MultilineTextInputView', 'ModalHostView', 'PullToRefreshView', 'AndroidSwipeRefreshLayout', 'ActivityIndicatorView', 'AndroidProgressBar',
+    'AndroidTextInput', 'SinglelineTextInputView', 'MultilineTextInputView', 'PullToRefreshView', 'AndroidSwipeRefreshLayout', 'ActivityIndicatorView', 'AndroidProgressBar',
     'Switch', 'AndroidSwitch', 'LayoutConformance', 'DebuggingOverlay']);
   // Any other view is an empty box where a phone shows something, so a test that has one on screen fails. An app that can do
   // without its content adds the name here, and the report lists it.
@@ -547,7 +609,7 @@
   function touch(f, type, {x, y}, active) {
     const r = rectOf(f);
     const t = {identifier: 0, target: tagOf(f), pageX: x, pageY: y, screenX: x, screenY: y, locationX: x - r.x, locationY: y - r.y, timestamp: perfStart + now, force: 0};
-    const payload = {touches: active ? [t] : [], changedTouches: [t], targetTouches: active ? [t] : []};
+    const payload = {...t, touches: active ? [t] : [], changedTouches: [t], targetTouches: active ? [t] : []};
     if (type === 'touchCancel') return petasos.view.emit(f, type, payload);
     return send(f, type, payload);
   }
