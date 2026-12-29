@@ -20,7 +20,7 @@ description: プリビルド C++ ホスト、バージョン・feature flag 互�
 
 ## バージョン・Feature Flag 互換性チェック
 
-すべてのコマンド（`doctor`, `fetch`, `build`, `open`, `pack --app`, `e2e`）で以下を検証します：
+`doctor`, `build`, `open`, `pack --app`, `e2e` は実行前に以下を検証します（ダウンロードなしの事前確認には `npx petasos doctor` を使ってください）：
 
 1. **C++ ライブラリバージョン:** ホストマニフェストおよび `compat.json` のテスト済み互換ペアと照合。
 2. **Static Feature Flags:** `react-native-worklets` / `react-native-reanimated` の `staticFlags.json` がホストビルド時と一致しているか検証。
@@ -32,12 +32,12 @@ description: プリビルド C++ ホスト、バージョン・feature flag 互�
 
 ## アプリ専用のホストを自前ビルドする
 
-petasos のためにアプリの依存バージョンを下げる必要はありません。アプリの `node_modules` に対してホストを直接ビルドできます：
+petasos のためにアプリの依存バージョンを下げる必要はありません。アプリの `node_modules` に対してホストを直接ビルドできます（空き容量約 6 GB・JDK・Android SDK/NDK/CMake が必要です。前提条件は [CONTRIBUTING.md](https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself) を参照）：
 
 ```bash
 git clone https://github.com/kazutoyo/petasos.git
 cd petasos
-scripts/setup.sh
+scripts/setup.sh --build
 scripts/build-native.sh /path/to/your-app
 export PETASOS_RN="$PWD/.rn"
 ```

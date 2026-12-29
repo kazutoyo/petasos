@@ -52,9 +52,9 @@ __petasos.nativeModule('MySettings', {
 
 ## Contract Verification
 
-To catch drift between your mocks and real devices without leaking private user data, petasos includes a privacy-safe contract verifier (`src/contract.mjs` and `petasos verify-contracts`):
+To catch drift between your mocks and real devices, petasos includes a contract verifier (`src/contract.mjs` and `petasos verify-contracts`):
 
-- By default, `shapeOf()` and `createRecorder()` record **only structural types and object/array shapes** (never raw string/number values unless a `Module.method` is explicitly listed in `allowValues`).
+- By default, `shapeOf()` and `createRecorder()` strip scalar values (strings, numbers, booleans) unless a `Module.method` is explicitly listed in `allowValues`, while retaining **object keys** and **`Error.name` / `Error.code`** verbatim. Use synthetic test data or sanitize recorded files before storing device contracts in CI.
 - Compare device-recorded contracts against petasos mock outputs in CI:
 
 ```bash

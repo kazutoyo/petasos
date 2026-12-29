@@ -51,7 +51,7 @@ All options in `petasos(options)` are optional:
 | `colorScheme` | `'light' \| 'dark'` | System appearance override. |
 | `clock` | `string \| number` | Fixed virtual clock (ISO-8601 string or epoch ms). |
 | `initialProps` | `Record<string, unknown>` | Initial props passed to the root component on launch. |
-| `network` | `Network` | Custom handler function, `'none'`, or `'device'` (defaults to `petasos/network.mts`). |
+| `network` | `Network` | Custom handler function, `'none'`, or `'device'` (defaults to `petasos/network.mts`, or `'none'` when `bundle` is set). |
 | `optimize` | `boolean` | Optimize Hermes bytecode during `prepare`. |
 | `allowMismatch` | `boolean` | Allow mismatched C++ host versions for investigation. |
 | `bundle` | `string` | Path to a pre-packed `.hbc` bundle. |
@@ -60,7 +60,7 @@ All options in `petasos(options)` are optional:
 
 ## Networking
 
-By default `petasos/network.mts` answers all requests. Add virtual latency with the `x-petasos-delay` response header:
+By default `petasos/network.mts` answers all requests (when using a prepacked `bundle`, `network` defaults to `'none'` unless you pass an explicit handler). Add virtual latency with the `x-petasos-delay` response header:
 
 ```ts
 export function network(request: Request) {

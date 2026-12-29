@@ -1,5 +1,6 @@
 import type { EngineHandle } from '@e2e-dev/core/engine'
 import type { Network } from '../../src/network.mjs'
+import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {
   /** `'ios'` on macOS and `'android'` elsewhere, unless set. */
@@ -8,17 +9,25 @@ export interface PetasosOptions {
   bundle?: string
   /** Lets Hermes optimize the bundle, which takes longer and makes long test runs a little faster. */
   optimize?: boolean
-  /** The size of the screen in points and its pixels per point. */
-  device?: { width: number, height: number, scale: number }
+  /** Named device preset (e.g. `'iphone-17'`, `'iphone-se'`, `'pixel-9'`) or partial device profile overrides. */
+  device?: string | Partial<DeviceProfile>
+  /** Initial system appearance (`'light'` or `'dark'`). */
+  colorScheme?: 'light' | 'dark'
+  /** Fixed virtual clock as an ISO-8601 timestamp or epoch milliseconds. */
+  clock?: string | number
+  /** Bypass C++ host version/feature-flag mismatch refusal for investigation. */
+  allowMismatch?: boolean
   /** Answers the app's requests. Unless set, `petasos/network.mts` does, or `'none'` if `bundle` is set. `'device'` sends them from this computer. */
   network?: Network
   /** The name that the app registered, if it registers more than one. */
   appKey?: string
+  /** Initial props passed to the root component on launch (`AppRegistry.runApplication`). */
+  initialProps?: Record<string, unknown>
   /** The host program, instead of the one that petasos finds itself. */
   tester?: string
   env?: Record<string, string>
 }
-export type { Network }
+export type { DeviceProfile, Network }
 
 export type PermissionName = 'camera' | 'microphone' | 'photos' | 'contacts' | 'notifications' | 'calendar' | 'location' | 'reminders' | 'motion' | 'siri' | 'media-library' | 'tracking'
 /** The part of the `device` of `@e2e-dev/mobile` that works in petasos. */

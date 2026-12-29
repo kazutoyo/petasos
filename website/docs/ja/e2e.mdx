@@ -51,7 +51,7 @@ npx e2e run --target petasos
 | `colorScheme` | `'light' \| 'dark'` | テーマ設定の上書き。 |
 | `clock` | `string \| number` | 仮想時計の固定（ISO-8601 またはエポック ms）。 |
 | `initialProps` | `Record<string, unknown>` | ルートコンポーネントへ渡す初期 props。 |
-| `network` | `Network` | 応答関数、`'none'`、または `'device'`（既定は `petasos/network.mts`）。 |
+| `network` | `Network` | 応答関数、`'none'`、または `'device'`（既定は `petasos/network.mts`。ただし `bundle` 指定時は明示しない限り `'none'`）。 |
 | `optimize` | `boolean` | `prepare` 時に Hermes 最適化を有効化。 |
 | `allowMismatch` | `boolean` | 調査用途でホスト不一致を許可。 |
 | `bundle` | `string` | パック済み `.hbc` バンドルのパス。 |
@@ -60,7 +60,7 @@ npx e2e run --target petasos
 
 ## ネットワークと仮想遅延
 
-既定では `petasos/network.mts` がすべての通信に応答します。`x-petasos-delay` ヘッダを付けると仮想時間で応答を遅延できます：
+既定では `petasos/network.mts` がすべての通信に応答します（パック済み `bundle` を指定する場合は自動読み込みされないため、必要に応じて `network` を明示してください）。`x-petasos-delay` ヘッダを付けると仮想時間で応答を遅延できます：
 
 ```ts
 export function network(request: Request) {
