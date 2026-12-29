@@ -22,9 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
-        template: ['', next]
-    if: ${{ !(github.event_name == 'pull_request' && matrix.os == 'macos-15' && matrix.template == 'next') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-15","template":""},{"os":"ubuntu-24.04","template":""},{"os":"ubuntu-24.04","template":"next"}]' || '[{"os":"macos-15","template":""},{"os":"macos-15","template":"next"},{"os":"ubuntu-24.04","template":""},{"os":"ubuntu-24.04","template":"next"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
