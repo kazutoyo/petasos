@@ -10,7 +10,7 @@ const output = join(dir, 'out')
 try {
   const cli = spawnSync(process.execPath, [
     '../../node_modules/e2e/dist/cli/bin.js', 'run', '--fully-parallel', '--workers', '2', '--retries', '0', '--output', output,
-  ], { env: { ...process.env, RECORD: record }, encoding: 'utf8', timeout: 30_000 })
+  ], { env: { ...process.env, RECORD: record, PETASOS_HOST_TIMEOUT_MS: '450' }, encoding: 'utf8', timeout: 30_000 })
   if (cli.error) throw cli.error
   if (!existsSync(join(output, 'report.json'))) throw Error(cli.stdout + cli.stderr)
   const { run } = JSON.parse(readFileSync(join(output, 'report.json')))

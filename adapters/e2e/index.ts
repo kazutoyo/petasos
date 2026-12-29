@@ -162,13 +162,14 @@ export function petasos(options: PetasosOptions = {}) {
     files = undefined
   }
 
-  async function checkUnsupported(timeoutMs = 500) {
+  async function checkUnsupported(timeoutMs = 5000, signal?: AbortSignal) {
     if (unsupported || !host) return
-    const idleCrash = host.unobservedFailure()
-    if (idleCrash) { unsupported = idleCrash; return }
+    const hostFailure = host.failure()
+    if (hostFailure) { unsupported = hostFailure; return }
     if (host.failed()) return
     try {
-      const report = await host.request('report', undefined, { signal: AbortSignal.timeout(timeoutMs), timeoutMs }) as { unsupported?: string[] }
+      const reportSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+      const report = await host.request('report', undefined, { signal: reportSignal, timeoutMs }) as { unsupported?: string[] }
       if (report?.unsupported?.length) {
         unsupported = new EngineError(
           'ENGINE_FAILURE',
@@ -179,14 +180,14 @@ export function petasos(options: PetasosOptions = {}) {
     } catch (error) {
       // Ignore minimal test stubs that do not implement `report`; surface real host failures/timeouts.
       if (!(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) {
-        unsupported ??= error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false })
+        unsupported ??= host.failure() ?? (error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false }))
       }
     }
   }
 
   async function restart(context: Context, reset = false, states?: typeof permissions) {
     const remaining = budget(context)
-    await checkUnsupported(Math.min(500, remaining().timeoutMs))
+    await checkUnsupported(Math.min(5000, remaining().timeoutMs), context.signal)
     await host.stop()
     if (reset) {
       rmSync(files!, { recursive: true, force: true })
@@ -263,9 +264,9 @@ export function petasos(options: PetasosOptions = {}) {
         throw error
       }
     },
-    // The app used native code that petasos does not have. The test may have caught that error, but it must not pass.
-    async settleAttempt() {
-      await checkUnsupported()
+    // The app used native code that petasos does not have, or the host failed. The test may have caught that error, but it must not pass.
+    async settleAttempt(context) {
+      await checkUnsupported(Math.min(5000, context?.timeoutMs ?? 5000), context?.signal)
       const error = unsupported
       unsupported = undefined
       if (error) throw error

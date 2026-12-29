@@ -3,20 +3,21 @@
 //
 // Run with: npx --yes tla-ts docs/models/fail-closed-protocol.ts
 //
-// Models genuine async interleavings by splitting command dispatch (`startCommand`)
-// from command completion (`finishCommand*`), and models host failure recording
-// separately from observation by a pending request or `settleAttempt()` (`failureObserved`).
+// Models:
+// - Async command dispatch (`startCommand`) vs completion (`finishCommandOk` / `finishCommandWithError`)
+// - Recoverable caller deadline timeout (`callerTimeout`) leaving a detached in-flight command
+//   that still drains on the host queue (`finishDetachedCommand`) or trips the host watchdog (`watchdogTimeout`)
+// - Sticky host failure (`hostEverFailed` / `host === "failed"`) even if the test catches the error
 
 type HostState = "running" | "failed" | "stopped";
 type Verdict = "running" | "passed" | "failed";
-type InFlight = "none" | "command" | "report";
+type InFlight = "none" | "command" | "detached" | "report";
 
 let host: HostState = "running";
 let inFlight: InFlight = "none";
 let driverLacking = false;
 let adapterRecordedUnsupported = false;
 let hostEverFailed = false;
-let failureObserved = false;
 let attemptVerdict: Verdict = "running";
 let settling = false;
 
@@ -36,14 +37,29 @@ export const finishCommandOk = () => {
   inFlight = "none";
 };
 
-// Step 2b: Command fails with a non-UNSUPPORTED_NATIVE error (NODE_STALE, NOT_ACTIONABLE, INTERNAL)
-// OR throws unsupported directly. Because every non-report reply carries `unsupported` independently
-// of `code`, the adapter records `unsupported` whenever driverLacking is true.
+// Step 2b: Command fails with an error (NODE_STALE, NOT_ACTIONABLE, UNSUPPORTED_NATIVE, etc.).
+// Every non-report reply carries `unsupported` independently of `code`.
 export const finishCommandWithError = (newUnsupported: boolean) => {
   if (host !== "running" || inFlight !== "command") return;
   if (newUnsupported) {
     driverLacking = true;
   }
+  if (driverLacking) {
+    adapterRecordedUnsupported = true;
+  }
+  inFlight = "none";
+};
+
+// Step 2c: Post-launch caller deadline expires (< host watchdog).
+// Caller receives recoverable OPERATION_TIMEOUT; host stays alive and command continues draining detached.
+export const callerTimeout = () => {
+  if (host !== "running" || inFlight !== "command" || attemptVerdict !== "running") return;
+  inFlight = "detached";
+};
+
+// Step 2d: Detached in-flight command finishes later; late `unsupported` metadata is still recorded.
+export const finishDetachedCommand = () => {
+  if (host !== "running" || inFlight !== "detached") return;
   if (driverLacking) {
     adapterRecordedUnsupported = true;
   }
@@ -56,29 +72,21 @@ export const asyncUnsupportedInApp = () => {
   driverLacking = true;
 };
 
-// Host crashes, times out, or is aborted at any time (idle, mid-command, or mid-report).
-// Recording the failure does NOT automatically set attemptVerdict: if a command was in flight,
-// the caller observes the rejection; if idle, failureObserved stays false until settleAttempt().
-export const hostCrashOrAbort = () => {
+// Host crashes, watchdog expires, or abort occurs at any time (idle, mid-command, detached, or mid-report).
+// Even if the test catches the rejection and continues to settleAttempt(), `host === "failed"` stays sticky.
+export const hostFailureOrWatchdog = () => {
   if (host !== "running" || attemptVerdict !== "running") return;
   host = "failed";
   hostEverFailed = true;
-  if (inFlight === "command") {
-    failureObserved = true;
-    attemptVerdict = "failed";
-  } else if (inFlight === "report") {
-    failureObserved = true;
-  }
   inFlight = "none";
 };
 
 // Test body finishes and e2e enters settleAttempt().
-// Checks unobserved idle host failure first; if running and unsupported not yet recorded, dispatches `report`.
+// If a detached command is still draining on a healthy host, settlement waits on the serialized queue.
 export const beginSettle = () => {
-  if (attemptVerdict !== "running" || settling || inFlight !== "none") return;
+  if (attemptVerdict !== "running" || settling || inFlight === "command" || inFlight === "detached") return;
   settling = true;
-  if (host === "failed" && !failureObserved) {
-    failureObserved = true;
+  if (host === "failed") {
     attemptVerdict = "failed";
     host = "stopped";
     settling = false;
@@ -100,7 +108,7 @@ export const finishSettleReport = () => {
     }
     inFlight = "none";
   }
-  if (adapterRecordedUnsupported || host === "failed") {
+  if (adapterRecordedUnsupported || host === "failed" || hostEverFailed) {
     attemptVerdict = "failed";
   } else {
     attemptVerdict = "passed";
@@ -114,7 +122,7 @@ export const failClosedNeverPasses = () => {
   return !(attemptVerdict === "passed" && driverLacking);
 };
 
-// Invariant 2 (Fail-closed on idle/active host crashes): never settle as "passed" if host ever failed.
+// Invariant 2 (Fail-closed on sticky host failure): never settle as "passed" if host ever failed, even if caught.
 export const passedNeverHadHostFailure = () => {
   return !(attemptVerdict === "passed" && hostEverFailed);
 };

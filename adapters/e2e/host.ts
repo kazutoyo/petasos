@@ -30,10 +30,12 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
-  let failureObserved = false
   let stopping = false
-  let pending: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
+  let launched = false
+  let pending: PromiseWithResolvers<unknown> | undefined
   let reply: Reply | undefined
+  const parsedHang = Number(env.PETASOS_HOST_TIMEOUT_MS)
+  const hangMs = Number.isFinite(parsedHang) && parsedHang > 0 ? parsedHang : 20_000
 
   const transfers = new Map<number, AbortController>()
   let idle = Promise.withResolvers<void>()
@@ -58,10 +60,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
 
   function fail(message: string, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
     failure ??= new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
-    if (pending) {
-      if (pending.external && !pending.settled) failureObserved = true
-      pending.reject(failure)
-    }
+    pending?.reject(failure)
   }
 
   createInterface({ input: child.stderr }).on('line', log)
@@ -132,50 +131,62 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   ) {
     const result = Promise.withResolvers<unknown>()
     let callerSettled = false
-    let current: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
     const cancel = () => {
       callerSettled = true
-      if (current) current.settled = true
       abort()
       result.reject(failure)
     }
-    // Reserve time to deliver the failure before the runner expires the step.
-    // OPERATION_TIMEOUT loses the log tail and implies a still-usable host.
-    // A last look shortly before the deadline of an assertion is the exception: with this code e2e reports what the
-    // assertion was about. The host goes on, and the queue waits for its answer.
-    const short = command === 'observe' && context.timeoutMs < 1000
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const armTimer = () => {
-      if (timer !== undefined) return
-      timer = setTimeout(() => {
+    // Separate caller deadline from host health watchdog:
+    // - Before the app has launched (launch / pre-launch record), a timeout is terminal and includes the log tail.
+    // - After launch, if the caller has less time than the host watchdog (`hangMs`), expiring the caller deadline rejects
+    //   only that call with OPERATION_TIMEOUT without killing the host. Queued unsent commands are skipped; an already-sent
+    //   command keeps the queue blocked and stays guarded by the host watchdog until it replies or truly hangs.
+    const short = launched && external && context.timeoutMs < hangMs
+    let callerTimer: ReturnType<typeof setTimeout> | undefined
+    const armCallerTimer = () => {
+      if (callerTimer !== undefined) return
+      callerTimer = setTimeout(() => {
         callerSettled = true
-        if (current) current.settled = true
-        if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
-        if (external) failureObserved = true
+        if (short) {
+          return result.reject(new EngineError(
+            'OPERATION_TIMEOUT',
+            `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
+            { retryable: false },
+          ))
+        }
         fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
         kill()
         result.reject(failure)
       }, Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10)))
     }
-    if (!startTimerOnSend) armTimer()
+    if (!startTimerOnSend) armCallerTimer()
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
-      if (failure) {
-        if (external && !callerSettled) failureObserved = true
-        return result.reject(failure)
-      }
-      if (startTimerOnSend) armTimer()
-      const answered = current = pending = Object.assign(Promise.withResolvers<unknown>(), { external, settled: callerSettled })
+      if (failure) return result.reject(failure)
+      // Do not send a command whose caller already timed out while waiting in the queue.
+      if (callerSettled) return
+      if (startTimerOnSend) armCallerTimer()
+      const answered = pending = Promise.withResolvers<unknown>()
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
       child.stdin.write(Buffer.byteLength(source) + '\n' + source)
-      await answered.promise
+      const watchdog = short ? setTimeout(() => {
+        fail(`Petasos host timed out during ${command} after ${hangMs}ms`)
+        kill()
+      }, hangMs) : undefined
+      try {
+        await answered.promise
+        if (command === 'launch') launched = true
+      } catch {
+        // Already forwarded to `result` (or `failure` if detached); keep the queue chain alive.
+      } finally {
+        if (watchdog !== undefined) clearTimeout(watchdog)
+      }
     }).catch(result.reject)
     return result.promise.finally(() => {
       callerSettled = true
-      if (current) current.settled = true
-      if (timer !== undefined) clearTimeout(timer)
+      if (callerTimer !== undefined) clearTimeout(callerTimer)
       context.signal.removeEventListener('abort', cancel)
     })
   }
@@ -193,6 +204,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   return {
     request, waitForNetwork, stop,
     failed: () => !!failure,
-    unobservedFailure: () => (!stopping && failure && !failureObserved ? failure : undefined),
+    failure: () => (!stopping ? failure : undefined),
+    unobservedFailure: () => (!stopping ? failure : undefined),
   }
 }
