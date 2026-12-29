@@ -81,6 +81,7 @@ export function petasos(options: PetasosOptions = {}) {
   let lastRead: number | undefined
   let video: { frames: string, startedAt: string } | undefined
   let snapshot: EngineSnapshot | undefined
+  let stalledSwipe: { key: string, fingerprint: string, count: number } | undefined
   let unsupported: EngineError | undefined
   let unsupportedNames: string[] = []
   const deliveredFailures = new Set<string>()
@@ -237,6 +238,7 @@ export function petasos(options: PetasosOptions = {}) {
   }
 
   async function restart(context: Context, reset = false, states?: typeof permissions) {
+    stalledSwipe = undefined
     const remaining = budget(context)
     await checkUnsupported(Math.min(5000, remaining().timeoutMs), context.signal)
     try {
@@ -253,16 +255,49 @@ export function petasos(options: PetasosOptions = {}) {
     }
   }
 
-  function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
+  function treeFingerprint() {
+    let out = ''
+    for (const [id, node] of nodes) {
+      const r = node.rect
+      out += r ? `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};` : `${id};`
+    }
+    return out
+  }
+
+  function cancellableDelay(ms: number, signal: AbortSignal) {
+    if (signal.aborted || ms <= 0) return Promise.resolve()
+    return new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
+      const timer = setTimeout(done, ms)
+      signal.addEventListener('abort', done, { once: true })
+    })
+  }
+
+  async function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
     const { direction, momentum } = action, share = { fast: 0.4, slow: 0.125, none: 0.25 }[momentum ?? 'none']
     // e2e names the scroll direction. The finger travels the other way.
     const dx = (direction === 'left' ? 1 : direction === 'right' ? -1 : 0) * box.width * share
     const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * share
     const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
+    const key = `${direction}:${Math.round(from.x)},${Math.round(from.y)}`
+    const fingerprint = treeFingerprint()
+    const remaining = budget(context)
+    if (stalledSwipe && stalledSwipe.key === key && stalledSwipe.fingerprint === fingerprint && !host.hasTransfers()) {
+      stalledSwipe.count++
+      // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
+      // without prematurely failing legitimate timer-based lazy loads.
+      if (stalledSwipe.count >= 2) {
+        const waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
+        const left = remaining().timeoutMs
+        if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
+      }
+    } else {
+      stalledSwipe = { key, fingerprint, count: 0 }
+    }
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
-    return act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, context)
+    return act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, remaining())
   }
 
   // The part of @e2e-dev/mobile's `device` that works here, with the same names.
@@ -311,6 +346,7 @@ export function petasos(options: PetasosOptions = {}) {
     },
     async startAttempt(context) {
       attempt = context
+      stalledSwipe = undefined
       unsupported = undefined
       unsupportedNames = []
       deliveredFailures.clear()
@@ -353,6 +389,7 @@ export function petasos(options: PetasosOptions = {}) {
     actions: ['press', 'tap', 'doubleTap', 'longPress', 'focus', 'blur', 'clear', 'scrollIntoView', 'fill', 'swipe'],
     async perform({ id }, action, context) {
       const { kind } = action
+      if (kind !== 'swipe') stalledSwipe = undefined
       if (kind === 'press') {
         const remaining = budget(context)
         await act('perform', { id, kind: 'focus' }, context)
@@ -370,6 +407,7 @@ export function petasos(options: PetasosOptions = {}) {
     },
     pointerActions: ['tap', 'swipe', 'swipeTo'],
     async performAt(from, action, context) {
+      if (action.kind !== 'swipe') stalledSwipe = undefined
       if (action.kind === 'tap') return act('tapAt', from, context)
       if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500, settle: true }, context)
       if (action.kind === 'swipe') {
