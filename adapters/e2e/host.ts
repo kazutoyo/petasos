@@ -143,28 +143,36 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     // 2. Host watchdog (`watchdog`): armed on actual transmission for every post-launch command (`hangMs`, default 20s).
     //    Stays armed until the reply completes even if the caller already timed out, killing genuinely hung hosts with log tail.
     const postLaunchExternal = launched && external
+    const timeoutDelay = Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10))
+    let callerDeadline = startTimerOnSend ? Number.POSITIVE_INFINITY : performance.now() + timeoutDelay
     let callerTimer: ReturnType<typeof setTimeout> | undefined
+    const expireCaller = () => {
+      if (callerSettled) return
+      callerSettled = true
+      if (callerTimer !== undefined) clearTimeout(callerTimer)
+      if (postLaunchExternal) {
+        return result.reject(new EngineError(
+          'OPERATION_TIMEOUT',
+          `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
+          { retryable: false },
+        ))
+      }
+      fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
+      kill()
+      result.reject(failure)
+    }
     const armCallerTimer = () => {
       if (callerTimer !== undefined) return
-      callerTimer = setTimeout(() => {
-        callerSettled = true
-        if (postLaunchExternal) {
-          return result.reject(new EngineError(
-            'OPERATION_TIMEOUT',
-            `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
-            { retryable: false },
-          ))
-        }
-        fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
-        kill()
-        result.reject(failure)
-      }, Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10)))
+      callerDeadline = performance.now() + timeoutDelay
+      callerTimer = setTimeout(expireCaller, timeoutDelay)
     }
     if (!startTimerOnSend) armCallerTimer()
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
       if (failure) return result.reject(failure)
+      // Check monotonic deadline before dispatch in case synchronous work delayed the timer callback.
+      if (!callerSettled && performance.now() >= callerDeadline) expireCaller()
       // Do not send a command whose caller already timed out while waiting in the queue.
       if (callerSettled) return
       if (startTimerOnSend) armCallerTimer()

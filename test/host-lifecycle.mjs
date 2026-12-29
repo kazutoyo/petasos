@@ -49,6 +49,10 @@ process.stdin.on('data', chunk => {
       setTimeout(() => reply({}), 220);
       continue;
     }
+    if (cmd === 'perform' && arg?.id === 'fast-log') {
+      setTimeout(() => { console.log('fast-log finishing'); reply({}); }, 10);
+      continue;
+    }
     if (cmd === 'perform' && arg?.id === 'late-crash') {
       setTimeout(() => {
         console.log(JSON.stringify({type: 'lc', ok: false, code: 'APP_CRASHED', error: 'the app crashed: boom', virtualMs: 0, inFlight: 0}));
@@ -381,6 +385,43 @@ try {
     );
     // Second settleAttempt calls report -> ['Foo.bar'] which was already delivered -> must NOT throw again
     await engine.settleAttempt(opCtx(1000));
+    await engine.endAttempt(ctx);
+  }
+
+  // 12. Queued command whose monotonic deadline passed during synchronous event-loop stall must NOT be dispatched
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000'},
+    });
+    let stallOnLog = false;
+    const ctx = {
+      signal: AbortSignal.timeout(10_000),
+      artifactsDir: dir,
+      appLog() {
+        if (!stallOnLog) return;
+        stallOnLog = false;
+        const end = performance.now() + 90;
+        while (performance.now() < end) {}
+      },
+    };
+    await engine.startAttempt(ctx);
+
+    stallOnLog = true;
+    const fastPromise = engine.perform({id: 'fast-log'}, {kind: 'tap'}, opCtx(500));
+    const queuedTap = engine.performAt({x: 10, y: 10}, {kind: 'tap'}, opCtx(35));
+
+    await Promise.all([
+      fastPromise,
+      assert.rejects(queuedTap, err => err.code === 'OPERATION_TIMEOUT'),
+    ]);
+
+    const cmds = JSON.parse(readFileSync(cmdLog, 'utf8'));
+    assert.equal(cmds.some(c => c.cmd === 'tapAt'), false, 'monotonically expired queued command must not be dispatched');
+
+    await engine.settleAttempt(opCtx(2000));
     await engine.endAttempt(ctx);
   }
 
