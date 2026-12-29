@@ -566,21 +566,28 @@ static void paintTextDecoration(SkCanvas* canvas, const TextRun& run,
   const SkPaint paint = paintFor(color);
   if (lineType == TextDecorationLineType::Underline ||
       lineType == TextDecorationLineType::UnderlineStrikethrough) {
+    // SkFontMetrics::fUnderlinePosition is the top edge of the underline relative to baseline.
     const Float y =
         baseline +
         ((metrics.fFlags & SkFontMetrics::kUnderlinePositionIsValid_Flag)
-             ? metrics.fUnderlinePosition
+             ? metrics.fUnderlinePosition + thickness / 2.0f
              : thickness * 1.5f);
     drawDecorationLine(canvas, x, run.width, y, thickness, style, paint);
   }
   if (lineType == TextDecorationLineType::Strikethrough ||
       lineType == TextDecorationLineType::UnderlineStrikethrough) {
+    const Float strikeThickness =
+        (metrics.fFlags & SkFontMetrics::kStrikeoutThicknessIsValid_Flag) &&
+                metrics.fStrikeoutThickness > 0
+            ? metrics.fStrikeoutThickness
+            : thickness;
+    // SkFontMetrics::fStrikeoutPosition is the bottom edge of the strikeout relative to baseline.
     const Float y =
         baseline +
         ((metrics.fFlags & SkFontMetrics::kStrikeoutPositionIsValid_Flag)
-             ? metrics.fStrikeoutPosition
+             ? metrics.fStrikeoutPosition - strikeThickness / 2.0f
              : (metrics.fXHeight > 0 ? -metrics.fXHeight * 0.5f
                                      : metrics.fAscent * 0.35f));
-    drawDecorationLine(canvas, x, run.width, y, thickness, style, paint);
+    drawDecorationLine(canvas, x, run.width, y, strikeThickness, style, paint);
   }
 }
