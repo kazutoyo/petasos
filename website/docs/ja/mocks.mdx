@@ -1,33 +1,33 @@
 ---
 title: ネイティブモックと契約検証
-description: Fail-Closed モジュールプロキシ、複数モックファイル、実機との契約検証の仕組み。
+description: Fail-Closed モジュールプロキシ、モックファイルの分割管理、実機との契約検証の仕組み。
 ---
 
 # ネイティブモックと契約検証
 
-petasos は JavaScript と C++（Hermes・Fabric・Yoga・Reanimated・Worklets・Gesture Handler・Nitro Modules・MMKV・Unistyles）をそのまま実行します。Swift・Objective-C・Kotlin・Java で書かれたネイティブモジュールは軽量な JavaScript モックで補います。
+petasos は JavaScript と C++（Hermes・Fabric・Yoga・Reanimated・Worklets・Gesture Handler・Nitro Modules・MMKV・Unistyles）をそのまま実行します。一方で、Swift・Objective-C・Kotlin・Java で書かれたネイティブモジュールは軽量な JavaScript モックで補います。
 
 ## 4 状態の Fail-Closed プロキシ
 
-petasos のすべてのネイティブモジュールモックは、以下の 4 状態を持つプロキシでラップされています：
+petasos のすべてのネイティブモジュールモックは、次の 4 つの状態を持つプロキシで保護されています。
 
-1. **実装済み:** 定義された値・関数を返します（`key in mod` は `true`）。
-2. **存在しないことが確定（`undefined` または `__petasos.ABSENT`）:** `undefined` を返し、`in` や `Object.keys` からも隠します。
+1. **実装済み:** 定義された値や関数を返します（`key in mod` は `true`）。
+2. **存在しないことが確定（`undefined` または `__petasos.ABSENT`）:** `undefined` を返し、`in` や `Object.keys` からも除外します。
 3. **存在するが未実装（`__petasos.UNIMPLEMENTED`）:** 呼び出し時に `UNSUPPORTED_NATIVE` を投げ、レポートに記録します。
 4. **未定義プロパティ:** 黙って `undefined` を返さず、`UNSUPPORTED_NATIVE` で安全側に失敗します。
 
-アプリ側が `try / catch` で例外を握りつぶした場合でも、試行終了時の `settleAttempt()` でレポートを検査し、未モックのネイティブ呼び出しがあったテストを必ず失敗させます。
+アプリ側が `try / catch` で例外を握りつぶした場合でも、テスト終了時の `settleAttempt()` でレポートを検査するため、未実装のネイティブ呼び出しがあったテストは必ず失敗します。
 
 ## モックファイルの分割管理
 
-アプリバンドル読み込み前に、以下の順序で自動的に読み込まれます：
+アプリバンドルを読み込む前に、次の順序でモックファイルが自動的に読み込まれます。
 
 1. `petasos/mocks.js`（存在する場合）
 2. `petasos/mocks/` 配下の全 `*.js` ファイル（パス昇順）
 
 ### モックの書き方
 
-戻り値は推測せず、必ずネイティブ実装のソースコードを確認して記述します：
+戻り値は推測で書かず、必ずネイティブ実装のソースコードを確認して記述してください。
 
 ```js
 // Expo ネイティブモジュール (requireNativeModule)
@@ -45,17 +45,17 @@ __petasos.nativeModule('MySettings', {
 
 ### モックから使えるランタイムヘルパー
 
-- `__petasos.device` — 統一 `DeviceProfile`（`platform`, `width`, `height`, `scale`, `fontScale`, `insets`, `colorScheme`, `model`, `osName`, `osVersion`, `apiLevel`）。
-- `__petasos.version(pkg)`, `__petasos.versionGte(pkg, min)`, `__petasos.versionLt(pkg, max)` — `pack` が注入したアプリ側のインストール済みパッケージバージョンを参照。
-- `__petasos.absent.add('ModuleName')` — 組み込みモックを明示的に無効化。
-- `__petasos.viewConfigs` — カスタムネイティブビュー設定の登録。
+- `__petasos.device` — 共通の `DeviceProfile`（`platform`, `width`, `height`, `scale`, `fontScale`, `insets`, `colorScheme`, `model`, `osName`, `osVersion`, `apiLevel`）。
+- `__petasos.version(pkg)`, `__petasos.versionGte(pkg, min)`, `__petasos.versionLt(pkg, max)` — `pack` が注入したアプリ側のインストール済みパッケージバージョンを参照できます。
+- `__petasos.absent.add('ModuleName')` — 組み込みモックを明示的に無効化します。
+- `__petasos.viewConfigs` — カスタムネイティブビュー設定を登録します。
 
 ## 契約検証（Contract Verification）
 
-モックと実機の乖離を検出するため、契約検証ツール（`src/contract.mjs` / `petasos verify-contracts`）を備えています：
+モックと実機の挙動のズレを検出するため、契約検証ツール（`src/contract.mjs` / `petasos verify-contracts`）を用意しています。
 
-- 既定では `shapeOf()` と `createRecorder()` はスカラー値（文字列・数値・真偽値）を除去して型と構造だけを記録します（`allowValues` に明示列挙した `Module.method` を除く）が、**オブジェクトのキー名** と **`Error.name` / `Error.code`** はそのまま保持されます。CI へ保存する前はダミーデータで記録するか、機密情報が含まれないようサニタイズしてください。
-- 実機記録と petasos モックの出力を CI で突き合わせられます：
+- 既定では `shapeOf()` と `createRecorder()` はスカラー値（文字列・数値・真偽値）を取り除き、型と構造だけを記録します（`allowValues` に明示的に指定した `Module.method` を除く）。ただし、**オブジェクトのキー名** と **`Error.name` / `Error.code`** はそのまま保持されるため、CI に保存する前はダミーデータで記録するか、機密情報が含まれないようサニタイズしてください。
+- 実機で記録したファイルと petasos モックの出力を CI で比較できます。
 
 ```bash
 npx petasos verify-contracts device-contracts.json petasos-contracts.json

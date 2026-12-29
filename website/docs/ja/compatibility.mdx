@@ -1,13 +1,13 @@
 ---
 title: 互換性とカスタムホストビルド
-description: プリビルド C++ ホスト、バージョン・feature flag 互換性チェック、自前ビルド手順。
+description: プリビルド C++ ホスト、バージョン・feature flag の互換性チェック、自前ビルドの手順。
 ---
 
 # 互換性とカスタムホストビルド
 
 ## プリビルドホスト
 
-配布されているヘッドレスホストには、以下の C++ ネイティブライブラリが組み込まれています：
+配布されているヘッドレスホストには、次の C++ ネイティブライブラリが組み込まれています。
 
 - `react-native-reanimated`
 - `react-native-worklets`
@@ -16,23 +16,23 @@ description: プリビルド C++ ホスト、バージョン・feature flag 互�
 - `react-native-mmkv`
 - `react-native-unistyles`
 
-`host.json` には **Expo SDK 58** および **Expo SDK 59** 向けのプリビルド（`darwin-arm64` / `linux-x64` / `linux-arm64`）が用意されており、アプリの `node_modules` に合わせて自動選択されます。
+`host.json` には **Expo SDK 58** と **Expo SDK 59** 向けのプリビルド（`darwin-arm64` / `linux-x64` / `linux-arm64`）が用意されており、アプリの `node_modules` に合わせて自動選択されます。
 
 ## バージョン・Feature Flag 互換性チェック
 
-`doctor`, `build`, `open`, `pack --app`, `e2e` は実行前に以下を検証します（ダウンロードなしの事前確認には `npx petasos doctor` を使ってください）：
+`doctor`, `build`, `open`, `pack --app`, `e2e` は実行前に以下を検証します（ダウンロードを行わずに事前確認したい場合は `npx petasos doctor` を使ってください）。
 
 1. **C++ ライブラリバージョン:** ホストマニフェストおよび `compat.json` のテスト済み互換ペアと照合。
 2. **Static Feature Flags:** `react-native-worklets` / `react-native-reanimated` の `staticFlags.json` がホストビルド時と一致しているか検証。
 3. **Linux glibc バージョン:** `2.39` 以上を確認。
 
-不一致がある場合は、原因不明の C++ クラッシュを起こす前に差分を明示して停止します。
+不一致がある場合は、原因の分かりにくい C++ クラッシュを起こす前に差分を表示して安全に停止します。
 
-> 調査目的で一時的に動かす場合のみ、`--allow-mismatch` または `PETASOS_ALLOW_MISMATCH=1` を指定できます。
+> 調査用として一時的に動かしたい場合のみ、`--allow-mismatch` または `PETASOS_ALLOW_MISMATCH=1` を指定できます。
 
 ## アプリ専用のホストを自前ビルドする
 
-petasos のためにアプリの依存バージョンを下げる必要はありません。アプリの `node_modules` に対してホストを直接ビルドできます（空き容量約 6 GB・JDK・Android SDK/NDK/CMake が必要です。前提条件は [CONTRIBUTING.md](https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself) を参照）：
+petasos のためにアプリの依存バージョンを下げる必要はありません。アプリの `node_modules` に合わせてホストを直接ビルドできます（空き容量約 6 GB・JDK・Android SDK / NDK / CMake が必要です。詳細は [CONTRIBUTING.md](https://github.com/kazutoyo/petasos/blob/main/CONTRIBUTING.md#build-the-host-yourself) を参照してください）。
 
 ```bash
 git clone https://github.com/kazutoyo/petasos.git
@@ -42,4 +42,4 @@ scripts/build-native.sh /path/to/your-app
 export PETASOS_RN="$PWD/.rn"
 ```
 
-ビルド完了時に `.rn/host-manifest.json` が生成され、`petasos doctor` や `petasos open` がローカルホストのバージョンと feature flags を自動認識します。
+ビルドが完了すると `.rn/host-manifest.json` が生成され、`petasos doctor` や `petasos open` がローカルホストのバージョンと feature flags を自動的に認識します。

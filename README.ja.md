@@ -2,7 +2,7 @@
 
 # petasos
 
-[English](README.md)
+[ドキュメント](https://kazutoyo.github.io/petasos/ja/) · [English](README.md) · [Docs (EN)](https://kazutoyo.github.io/petasos/)
 
 **React Native アプリの動作を、シミュレータもエミュレータも実機も使わずに、数秒で確かめるツールです。** 小さなコマンドラインのプログラムが、アプリの JavaScript をそのまま実行します。アプリを開き、画面の内容をテキストとスクリーンショットで表示します。E2E テストの実行にも使えます。手元のノート PC でも普通の Linux マシンでも動くので、自分で確かめるときも、CI やコーディングエージェントに任せるときも、変更した直後に動作を確認できます。
 
@@ -249,6 +249,7 @@ e2e のポッドキャストアプリのテスト 7 本を petasos とシミュ�
 
 ## 詳しい資料
 
+- [ドキュメントサイト](https://kazutoyo.github.io/petasos/ja/)（[English](https://kazutoyo.github.io/petasos/) / [`llms.txt`](https://kazutoyo.github.io/petasos/llms.txt)）: セットアップ、CLI リファレンス、e2e 連携、モックと契約検証
 - [RFC 0001](docs/rfcs/0001-headless-host.md)（英語）: 設計、比較した方式、計測結果、実機との既知の違い
 - [ロードマップ](docs/roadmap.md)（英語）: 今後の予定
 - [CONTRIBUTING.md](CONTRIBUTING.md)（英語）: petasos の開発と、ホストのビルド

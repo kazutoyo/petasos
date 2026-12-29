@@ -1,50 +1,50 @@
 ---
 title: はじめに
-description: シミュレータ・エミュレータ・実機なしで React Native アプリを数秒で検証できます。
+description: シミュレータ・エミュレータ・実機を使わずに、React Native アプリを数秒で検証できます。
 ---
 
 # petasos
 
 **シミュレータもエミュレータも実機も使わず、React Native アプリの動作を数秒で確認できます。**
 
-petasos は、React Native 本来の C++ エンジン（Hermes・Fabric・Yoga）上でアプリの実際の JavaScript バンドルをコマンドラインから実行します。画面の要素ツリーをテキストで出力し、スクリーンショットを保存し、そのまま E2E テストも実行できます。ローカル開発・CI・クラウド上のコーディングエージェントのいずれでも動作します。
+petasos は、React Native 本来の C++ エンジン（Hermes・Fabric・Yoga）上で、アプリの JavaScript バンドルをコマンドラインからそのまま実行します。画面の要素ツリーをテキストで表示し、スクリーンショットを保存できるほか、E2E テストの実行にも対応しています。手元の PC・CI・クラウド上のコーディングエージェントのいずれでも動作します。
 
-![同じ 7 つのテストの比較: petasos は 2.14 秒、iOS シミュレータは 71 秒](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
+![同じ 7 本のテストの比較: petasos は 2.14 秒、iOS シミュレータは 71 秒](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
 
-*M2 Max 上で同じアプリの 7 テストを実行した比較（ビルド済み、petasos は `--optimize` 指定：2.14 秒 vs iOS シミュレータ 71 秒）。*
+*M2 Max 上で同じアプリのテスト 7 本を実行した比較（どちらもビルド済み、petasos は `--optimize` 指定：2.14 秒 vs iOS シミュレータ 71 秒）。*
 
-> **実験的（Beta）:** コマンドやオプションは引き続き改善中です。実機・シミュレータでのテストの完全な置き換えではなく、高速なフィードバックループとして併用してください。
+> **実験的（Beta）:** コマンドやオプションは今後変更される場合があります。実機・シミュレータでのテストを完全に置き換えるのではなく、開発中の高速なフィードバック手段として併用してください。
 
 ## petasos の特徴
 
-- **高速:** シミュレータの起動待ちがなく、時計も仮想時間のため、タイマーやアニメーションを実時間で待つ必要がありません。
-- **どこでも動く:** 1 CPU / 2 GB メモリの素の Ubuntu コンテナでも動作します。Xcode・Android SDK・GPU は不要です。
-- **実機に近いレイアウトとエンジン:** Hermes・Fabric・Yoga の本物の C++ コードが動きます。他のビューに隠れたボタンは実機同様にタップできません。
-- **Fail-Closed（欠落を隠さない）:** モックが存在しないネイティブモジュールや関数が呼ばれると、黙って `undefined` を返さず、名前を明示して失敗します。
+- **高速:** シミュレータの起動待ちがなく、アプリ内の時計も仮想時間のため、タイマーやアニメーションを実時間で待つ必要がありません。
+- **どこでも動く:** CPU 1 コア・メモリ 2 GB の一般的な Ubuntu コンテナでも動作します。Xcode・Android SDK・GPU は不要です。
+- **実機に近い描画・レイアウト:** ブラウザやモックではなく、React Native 本来の C++ コード（Hermes・Fabric・Yoga）が動きます。ほかの要素に隠れたボタンは実機と同様にタップできません。
+- **未対応の機能を隠さない（Fail-Closed）:** モックのないネイティブモジュールや関数が呼ばれた場合、黙って `undefined` を返さず、名前を明示してエラー終了します。
 
 ## 動作要件
 
-- **アプリ:** `node_modules` がインストール済みの Expo または React Native アプリ（React Native 0.88〜0.89、Expo SDK 58〜59 で検証済み）。
+- **アプリ:** `node_modules` がインストール済みの Expo または React Native アプリ（React Native 0.88〜0.89、Expo SDK 58〜59 で動作確認済み）。
 - **Node.js:** `22.23` 以上、または `24.8` 以上。
-- **OS:** Apple Silicon 搭載 macOS 14 以上、または Linux（glibc 2.39 以上、例: Ubuntu 24.04）。Linux では Android のレイアウトとフォントが正確です（iOS フォントは macOS が必要）。
+- **OS:** Apple Silicon 搭載の macOS 14 以上、または Linux（glibc 2.39 以上、例: Ubuntu 24.04）。Linux では Android のレイアウトとフォントが正確に再現されます（iOS フォントは macOS が必要です）。
 
 ## クイックスタート
 
-まず環境と依存ライブラリの適合を確認します（何もダウンロードしません）：
+まず、お使いの環境や依存ライブラリが対応しているかを確認します（この段階ではホストをダウンロードしません）。
 
 ```bash
 npm install -D petasos
 npx petasos doctor
 ```
 
-初期化して画面を開きます：
+問題がなければ、初期化して画面を開きます。
 
 ```bash
-npx petasos init   # プリビルドホスト（約 60 MB）を取得し、petasos/ を作成して不足モックの雛形を生成
-npx petasos open   # バンドルして起動し、画面ツリーを表示してスクリーンショットを保存
+npx petasos init   # プリビルドホスト（約 60 MB）を取得し、petasos/ の作成と不足モックの雛形生成を行う
+npx petasos open   # アプリをバンドルして起動し、画面ツリーを表示してスクリーンショットを保存する
 ```
 
-ディープリンクやプラットフォーム、ダークモードを指定して開くこともできます：
+ディープリンク・プラットフォーム・ダークモードなどを指定して開くこともできます。
 
 ```bash
 npx petasos open myapp://settings --platform android --color-scheme dark
@@ -52,7 +52,7 @@ npx petasos open myapp://settings --platform android --color-scheme dark
 
 ## ネットワーク応答の定義
 
-アプリからの通信は外部サーバーには届きません。`petasos/network.mts` で応答を定義します：
+アプリからの通信は外部サーバーには送信されません。返すレスポンスを `petasos/network.mts` に定義します。
 
 ```ts
 export function network(request: Request) {
@@ -61,4 +61,4 @@ export function network(request: Request) {
 }
 ```
 
-応答が定義されていないリクエストは失敗し、`petasos open` の結果に一覧表示されます。
+応答が定義されていないリクエストは失敗扱いとなり、`petasos open` の結果に一覧表示されます。

@@ -2,7 +2,7 @@
 
 # petasos
 
-[日本語](README.ja.md)
+[Documentation](https://kazutoyo.github.io/petasos/) · [日本語](README.ja.md) · [日本語ドキュメント](https://kazutoyo.github.io/petasos/ja/)
 
 **Check how your React Native app behaves in seconds, without a simulator, an emulator or a phone.** petasos runs your app's real JavaScript in a small command-line program. It opens the app and shows what is on screen, as text and as a screenshot. It can also run your end-to-end tests. It works on a laptop and on a plain Linux machine, so you, a CI job or a coding agent can check a change right after it is made.
 
@@ -249,6 +249,7 @@ The recording shows those seven tests with petasos' `--optimize`. Without that o
 
 ## Learn more
 
+- [Documentation](https://kazutoyo.github.io/petasos/) ([日本語](https://kazutoyo.github.io/petasos/ja/), [`llms.txt`](https://kazutoyo.github.io/petasos/llms.txt)): guides, CLI reference, e2e adapter options, and mock contracts
 - [RFC 0001](docs/rfcs/0001-headless-host.md): the design, the alternatives considered, measurements and known differences from a device
 - [Roadmap](docs/roadmap.md): what comes next
 - [CONTRIBUTING.md](CONTRIBUTING.md): work on petasos, or build the host yourself
