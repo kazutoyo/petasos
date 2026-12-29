@@ -5,7 +5,9 @@ name: new Expo app
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'README*.md']
   pull_request:
+    paths-ignore: ['docs/**', 'README*.md']
   schedule:
     - cron: '23 21 * * *'
   workflow_dispatch:
@@ -20,10 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04]
-        template: ['', next]
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-15","template":""},{"os":"ubuntu-24.04","template":""},{"os":"ubuntu-24.04","template":"next"}]' || '[{"os":"macos-15","template":""},{"os":"macos-15","template":"next"},{"os":"ubuntu-24.04","template":""},{"os":"ubuntu-24.04","template":"next"}]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

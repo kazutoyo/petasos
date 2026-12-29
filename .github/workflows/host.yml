@@ -5,7 +5,9 @@ name: host
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'README*.md']
   pull_request:
+    paths-ignore: ['docs/**', 'README*.md']
   workflow_dispatch:
 permissions:
   contents: read
