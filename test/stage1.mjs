@@ -88,13 +88,13 @@ for await (const chunk of process.stdin) {
     await engine.endAttempt(c);
   }
 
-  // Crashed host does not hang settleAttempt.
+  // Crashed host stays sticky in settleAttempt (even if the test caught the immediate error) and does not hang.
   {
     const engine = petasos({tester: stubHost, bundle: 'fake.hbc', platform: 'android', env: {STUB_MODE: 'crash'}});
     const c = ctx();
     await engine.startAttempt(c);
     await assert.rejects(() => engine.observe(c), /crashed with exit code 42/);
-    await engine.settleAttempt();
+    await assert.rejects(() => engine.settleAttempt(), /crashed with exit code 42/);
     await engine.endAttempt(c);
   }
   // Host crashing DURING settleAttempt's `report` query must fail settleAttempt (not be swallowed).

@@ -82,6 +82,24 @@ export function petasos(options: PetasosOptions = {}) {
   let video: { frames: string, startedAt: string } | undefined
   let snapshot: EngineSnapshot | undefined
   let unsupported: EngineError | undefined
+  let unsupportedNames: string[] = []
+  const deliveredFailures = new Set<string>()
+  const deliveredUnsupported = new Set<string>()
+  const failureKey = (error: EngineError) => `${error.code}\0${error.message}`
+  const recordFailure = (error: EngineError, names?: string[]) => {
+    if (names?.length) {
+      const fresh = names.filter(name => !deliveredUnsupported.has(name))
+      if (!fresh.length) return
+      if (unsupported) {
+        for (const name of fresh) if (!unsupportedNames.includes(name)) unsupportedNames.push(name)
+        return
+      }
+      unsupported = error
+      unsupportedNames = [...fresh]
+      return
+    }
+    if (!deliveredFailures.has(failureKey(error))) unsupported ??= error
+  }
   const nodes = new Map<string, SemanticNode>()
 
   function convert({ id, placeholder, children, value, text, name, ...node }: HostNode): SemanticNode {
@@ -134,7 +152,7 @@ export function petasos(options: PetasosOptions = {}) {
       PETASOS_FILES_DIR: files,
       ...(resolvedClock !== undefined && !options.env?.PETASOS_CLOCK && { PETASOS_CLOCK: resolvedClock }),
     }
-    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true, allowMismatch })), bundle!, spawnEnv, attempt, network, error => { unsupported ??= error })
+    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true, allowMismatch })), bundle!, spawnEnv, attempt, network, recordFailure)
     try {
       if (video) await record(context)
       const launchDims = {
@@ -144,6 +162,9 @@ export function petasos(options: PetasosOptions = {}) {
       }
       await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, ...(initialProps && { initialProps }), permissions: states }, context)
     } catch (error) {
+      // Preserve terminal launch/relaunch failures at attempt scope before stopping the failed host.
+      const recorded = host.failure() ?? (error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false }))
+      recordFailure(recorded)
       await host.stop()
       throw error
     }
@@ -162,37 +183,74 @@ export function petasos(options: PetasosOptions = {}) {
     files = undefined
   }
 
-  async function checkUnsupported(timeoutMs = 500) {
+  async function checkUnsupported(timeoutMs = 5000, signal?: AbortSignal) {
     if (unsupported || !host) return
-    const idleCrash = host.unobservedFailure()
-    if (idleCrash) { unsupported = idleCrash; return }
+    const hostFailure = host.failure()
+    if (hostFailure) {
+      recordFailure(hostFailure)
+      return
+    }
     if (host.failed()) return
+    const deadline = performance.now() + timeoutMs
+    const remainingMs = () => Math.ceil(deadline - performance.now())
     try {
-      const report = await host.request('report', undefined, { signal: AbortSignal.timeout(timeoutMs), timeoutMs }) as { unsupported?: string[] }
-      if (report?.unsupported?.length) {
-        unsupported = new EngineError(
-          'ENGINE_FAILURE',
-          `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${report.unsupported.join(', ')}`,
-          { retryable: false },
-        )
+      // Drain in-flight network transfers and their queued `respond` commands within the cleanup budget before accepting the final report.
+      while (true) {
+        while (host.hasTransfers()) {
+          const waitMs = remainingMs()
+          if (waitMs <= 0) {
+            recordFailure(new EngineError('ENGINE_FAILURE', 'Petasos network transfers did not finish before attempt settlement', { retryable: false }))
+            return
+          }
+          await host.waitForNetwork(waitMs)
+          if (unsupported) return
+          const lateFailure = host.failure()
+          if (lateFailure) {
+            recordFailure(lateFailure)
+            return
+          }
+        }
+        const budgetMs = remainingMs()
+        if (budgetMs <= 0) {
+          recordFailure(new EngineError('ENGINE_FAILURE', 'Petasos attempt settlement timed out before final report', { retryable: false }))
+          return
+        }
+        const reportSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(budgetMs)]) : AbortSignal.timeout(budgetMs)
+        const report = await host.request('report', undefined, { signal: reportSignal, timeoutMs: budgetMs }) as { unsupported?: string[] }
+        if (report?.unsupported?.length) {
+          recordFailure(new EngineError(
+            'ENGINE_FAILURE',
+            `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${report.unsupported.join(', ')}`,
+            { retryable: false },
+          ), report.unsupported)
+          if (unsupported) return
+        }
+        if (!host.hasTransfers()) break
       }
     } catch (error) {
       // Ignore minimal test stubs that do not implement `report`; surface real host failures/timeouts.
       if (!(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) {
-        unsupported ??= error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false })
+        const terminal = host.failure() ?? (error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false }))
+        recordFailure(terminal)
       }
     }
   }
 
   async function restart(context: Context, reset = false, states?: typeof permissions) {
     const remaining = budget(context)
-    await checkUnsupported(Math.min(500, remaining().timeoutMs))
-    await host.stop()
-    if (reset) {
-      rmSync(files!, { recursive: true, force: true })
-      mkdirSync(files!, { mode: 0o700 })
+    await checkUnsupported(Math.min(5000, remaining().timeoutMs), context.signal)
+    try {
+      await host.stop()
+      if (reset) {
+        rmSync(files!, { recursive: true, force: true })
+        mkdirSync(files!, { mode: 0o700 })
+      }
+      await launch(remaining(), states)
+    } catch (error) {
+      const recorded = host?.failure() ?? (error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false }))
+      recordFailure(recorded)
+      throw error
     }
-    await launch(remaining(), states)
   }
 
   function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
@@ -254,6 +312,9 @@ export function petasos(options: PetasosOptions = {}) {
     async startAttempt(context) {
       attempt = context
       unsupported = undefined
+      unsupportedNames = []
+      deliveredFailures.clear()
+      deliveredUnsupported.clear()
       files = mkdtempSync(join(tmpdir(), 'petasos-'))
       try {
         // startAttempt has no operation budget.
@@ -263,12 +324,18 @@ export function petasos(options: PetasosOptions = {}) {
         throw error
       }
     },
-    // The app used native code that petasos does not have. The test may have caught that error, but it must not pass.
-    async settleAttempt() {
-      await checkUnsupported()
+    // The app used native code that petasos does not have, or the host failed. The test may have caught that error, but it must not pass.
+    async settleAttempt(context) {
+      await checkUnsupported(Math.min(5000, context?.timeoutMs ?? 5000), context?.signal)
       const error = unsupported
+      const names = unsupportedNames
       unsupported = undefined
-      if (error) throw error
+      unsupportedNames = []
+      if (error && !deliveredFailures.has(failureKey(error))) {
+        deliveredFailures.add(failureKey(error))
+        for (const name of names) deliveredUnsupported.add(name)
+        throw error
+      }
     },
     endAttempt: cleanup,
     dispose: cleanup,

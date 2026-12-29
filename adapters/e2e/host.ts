@@ -26,14 +26,16 @@ function saveImage(response: NetworkResponse): NetworkResponse {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError) => void) {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void) {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
-  let failureObserved = false
   let stopping = false
-  let pending: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
+  let launched = false
+  let pending: PromiseWithResolvers<unknown> | undefined
   let reply: Reply | undefined
+  const parsedHang = Number(env.PETASOS_HOST_TIMEOUT_MS)
+  const hangMs = Number.isFinite(parsedHang) && parsedHang > 0 ? parsedHang : 20_000
 
   const transfers = new Map<number, AbortController>()
   let idle = Promise.withResolvers<void>()
@@ -56,12 +58,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     attempt.appLog({ source: 'console', level: 'info', text })
   }
 
-  function fail(message: string, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
-    failure ??= new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
-    if (pending) {
-      if (pending.external && !pending.settled) failureObserved = true
-      pending.reject(failure)
-    }
+  function fail(message: string | EngineError, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
+    failure ??= message instanceof EngineError ? message : new EngineError(code, [message, ...tail].join('\n'), { retryable: false })
+    pending?.reject(failure)
   }
 
   createInterface({ input: child.stderr }).on('line', log)
@@ -82,7 +81,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
         await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, { external: false, startTimerOnSend: true })
-      }).catch(error => fail(error.message)).finally(() => finish(id))
+      }).catch(error => fail(error instanceof EngineError ? error : error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
       finish(message.id)
@@ -94,14 +93,14 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
           const text = !reply.ok && reply.code === 'UNSUPPORTED_NATIVE'
             ? reply.error
             : `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${reply.unsupported.join(', ')}`
-          onUnsupported?.(new EngineError('ENGINE_FAILURE', text, { retryable: false }))
+          onUnsupported?.(new EngineError('ENGINE_FAILURE', text, { retryable: false }), reply.unsupported)
         }
         if (reply.ok) pending?.resolve(reply.value)
         else {
           const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
             : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
           const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
-          if (reply.code === 'UNSUPPORTED_NATIVE' && !reply.unsupported?.length) onUnsupported?.(error)
+          if ((reply.code === 'UNSUPPORTED_NATIVE' && !reply.unsupported?.length) || reply.code === 'APP_CRASHED') onUnsupported?.(error)
           pending?.reject(error)
         }
       }
@@ -132,50 +131,71 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   ) {
     const result = Promise.withResolvers<unknown>()
     let callerSettled = false
-    let current: (PromiseWithResolvers<unknown> & { external: boolean, settled: boolean }) | undefined
     const cancel = () => {
       callerSettled = true
-      if (current) current.settled = true
       abort()
       result.reject(failure)
     }
-    // Reserve time to deliver the failure before the runner expires the step.
-    // OPERATION_TIMEOUT loses the log tail and implies a still-usable host.
-    // A last look shortly before the deadline of an assertion is the exception: with this code e2e reports what the
-    // assertion was about. The host goes on, and the queue waits for its answer.
-    const short = command === 'observe' && context.timeoutMs < 1000
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const armTimer = () => {
-      if (timer !== undefined) return
-      timer = setTimeout(() => {
-        callerSettled = true
-        if (current) current.settled = true
-        if (short) return result.reject(new EngineError('OPERATION_TIMEOUT', 'Petasos had no time left to look at the screen', { retryable: false }))
-        if (external) failureObserved = true
-        fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
-        kill()
-        result.reject(failure)
-      }, Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10)))
+    // Two independent timers:
+    // 1. Caller deadline (`callerTimer`): starts when queued (or on send for internal `respond`). Before `launch` completes,
+    //    expiry is terminal and includes the log tail. After `launch`, expiry only rejects the caller with OPERATION_TIMEOUT
+    //    without killing the host; unsent expired commands are skipped so no late tap/swipe runs.
+    // 2. Host watchdog (`watchdog`): armed on actual transmission for every post-launch command (`hangMs`, default 20s).
+    //    Stays armed until the reply completes even if the caller already timed out, killing genuinely hung hosts with log tail.
+    const postLaunchExternal = launched && external
+    const timeoutDelay = Math.max(1, context.timeoutMs - Math.min(10, context.timeoutMs / 10))
+    let callerDeadline = startTimerOnSend ? Number.POSITIVE_INFINITY : performance.now() + timeoutDelay
+    let callerTimer: ReturnType<typeof setTimeout> | undefined
+    const expireCaller = () => {
+      if (callerSettled) return
+      callerSettled = true
+      if (callerTimer !== undefined) clearTimeout(callerTimer)
+      if (postLaunchExternal) {
+        return result.reject(new EngineError(
+          'OPERATION_TIMEOUT',
+          `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
+          { retryable: false },
+        ))
+      }
+      fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
+      kill()
+      result.reject(failure)
     }
-    if (!startTimerOnSend) armTimer()
+    const armCallerTimer = () => {
+      if (callerTimer !== undefined) return
+      callerDeadline = performance.now() + timeoutDelay
+      callerTimer = setTimeout(expireCaller, timeoutDelay)
+    }
+    if (!startTimerOnSend) armCallerTimer()
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     queue = queue.then(async () => {
-      if (failure) {
-        if (external && !callerSettled) failureObserved = true
-        return result.reject(failure)
-      }
-      if (startTimerOnSend) armTimer()
-      const answered = current = pending = Object.assign(Promise.withResolvers<unknown>(), { external, settled: callerSettled })
+      if (failure) return result.reject(failure)
+      // Check monotonic deadline before dispatch in case synchronous work delayed the timer callback.
+      if (!callerSettled && performance.now() >= callerDeadline) expireCaller()
+      // Do not send a command whose caller already timed out while waiting in the queue.
+      if (callerSettled) return
+      if (startTimerOnSend) armCallerTimer()
+      const answered = pending = Promise.withResolvers<unknown>()
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
       child.stdin.write(Buffer.byteLength(source) + '\n' + source)
-      await answered.promise
+      const watchdog = launched ? setTimeout(() => {
+        fail(`Petasos host timed out during ${command} after ${hangMs}ms`)
+        kill()
+      }, hangMs) : undefined
+      try {
+        await answered.promise
+        if (command === 'launch') launched = true
+      } catch {
+        // Already forwarded to `result` (or `failure` if detached); keep the queue chain alive.
+      } finally {
+        if (watchdog !== undefined) clearTimeout(watchdog)
+      }
     }).catch(result.reject)
     return result.promise.finally(() => {
       callerSettled = true
-      if (current) current.settled = true
-      if (timer !== undefined) clearTimeout(timer)
+      if (callerTimer !== undefined) clearTimeout(callerTimer)
       context.signal.removeEventListener('abort', cancel)
     })
   }
@@ -192,7 +212,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }
   return {
     request, waitForNetwork, stop,
+    hasTransfers: () => transfers.size > 0,
     failed: () => !!failure,
-    unobservedFailure: () => (!stopping && failure && !failureObserved ? failure : undefined),
+    failure: () => (!stopping ? failure : undefined),
+    unobservedFailure: () => (!stopping ? failure : undefined),
   }
 }
