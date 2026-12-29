@@ -584,7 +584,7 @@ index 89e3c13..8dd784a 100644
 -      ? makeShapingFont(face.get())
 -      : nullptr;
 +  if (systemFamily.empty()) systemFamily = family.c_str();
-+  if (face->unicharToGlyph(U'日')) japaneseFamily = family.c_str();
++  if (japaneseFamily.empty() && face->unicharToGlyph(U'日')) japaneseFamily = family.c_str();
 +  auto shapingFont = makeShapingFont(face.get());
    registry.fonts.push_back(
        {family.c_str(), std::move(face), std::move(shapingFont)});
@@ -890,7 +890,7 @@ index 89e3c13..8dd784a 100644
        const auto opacity =
            std::isfinite(run.attributes.opacity) ? run.attributes.opacity : 1;
        const auto paintFor = [&](SharedColor color) {
-@@ -716,7 +562,7 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
+@@ -716,7 +562,9 @@ void paintText(SkCanvas* canvas, const TextLayout& layout, Float width) {
              SkTextEncoding::kUTF8,
              offset + run.x,
              baseline,
@@ -898,8 +898,10 @@ index 89e3c13..8dd784a 100644
 +            applyFont(canvas, run.attributes),
              paintFor(color));
        }
++      paintTextDecoration(
++          canvas, run, applyFont(canvas, run.attributes), offset + run.x, baseline, color, paintFor);
      }
-@@ -749,6 +595,7 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
+@@ -749,6 +597,7 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
      for (const auto& run : line.runs) {
        lineText += run.text;
      }
@@ -907,7 +909,7 @@ index 89e3c13..8dd784a 100644
      const auto ascender = getLineBaseline(line);
      lines.emplace_back(
          std::move(lineText),
-@@ -761,6 +608,12 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
+@@ -761,6 +610,12 @@ LinesMeasurements FantomTextLayoutManager::measureLines(
          line.xHeight);
      y += line.height;
    }
