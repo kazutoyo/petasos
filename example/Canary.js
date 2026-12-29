@@ -9,7 +9,8 @@ const IMAGE_URI = 'https://example.test/canary.png';
 
 function runtimeOk() {
   const c = Platform.constants;
-  if (!c || typeof c.reactNativeVersion?.minor !== 'number' || c.reactNativeVersion.minor < 80) return false;
+  const v = c?.reactNativeVersion;
+  if (!c || typeof v?.major !== 'number' || typeof v?.minor !== 'number' || typeof v?.patch !== 'number') return false;
   return Platform.OS === 'ios'
     ? c.interfaceIdiom === 'phone' || c.interfaceIdiom === 'pad'
     : typeof c.Model === 'string' && c.Model.length > 0;
