@@ -46,7 +46,8 @@ process.stdin.on('data', chunk => {
       continue;
     }
     if (cmd === 'swipe') {
-      setTimeout(() => reply({}), 220);
+      if (process.env.FAKE_FAST_SWIPE === '1') reply({});
+      else setTimeout(() => reply({}), 220);
       continue;
     }
     if (cmd === 'perform' && arg?.id === 'fast-log') {
@@ -427,6 +428,48 @@ try {
     await engine.settleAttempt(opCtx(2000));
     const cmds = JSON.parse(readFileSync(cmdLog, 'utf8'));
     assert.equal(cmds.some(c => c.cmd === 'tapAt'), false, 'monotonically expired queued command must not be dispatched');
+    await engine.endAttempt(ctx);
+  }
+
+  // 13. Bounded conservative backoff on consecutive stalled boundary swipes (#19)
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000', FAKE_FAST_SWIPE: '1'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    await engine.observe(opCtx(1000));
+    // Consecutive swipes WITHOUT an intervening observe() must NOT trigger backoff
+    const tNoObs = performance.now();
+    for (let i = 0; i < 6; i++) {
+      await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'none'}, opCtx(2000));
+    }
+    const noObsMs = performance.now() - tNoObs;
+    assert.ok(noObsMs < 120, `expected no backoff without intervening observe(), got ${noObsMs}ms`);
+
+    const t0 = performance.now();
+    // 5 consecutive swipes in the same direction WITH intervening observe() and an unchanged layout tree:
+    // count=0 (0ms), count=1 (0ms), count=2 (25ms), count=3 (50ms), count=4 (100ms) -> >= 150ms
+    for (let i = 0; i < 5; i++) {
+      await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'none'}, opCtx(2000));
+      await engine.observe(opCtx(1000));
+    }
+    const stalledMs = performance.now() - t0;
+    assert.ok(stalledMs >= 140, `expected conservative backoff >= 140ms on 5 stalled swipes, got ${stalledMs}ms`);
+
+    // Any non-swipe act() (such as session.back) resets backoff immediately
+    await engine.session.back(opCtx(1000));
+    await engine.observe(opCtx(1000));
+    const t1 = performance.now();
+    await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'none'}, opCtx(2000));
+    const resetMs = performance.now() - t1;
+    assert.ok(resetMs < 100, `expected pressBack to reset backoff, got ${resetMs}ms`);
+
+    await engine.settleAttempt(opCtx(2000));
     await engine.endAttempt(ctx);
   }
 
