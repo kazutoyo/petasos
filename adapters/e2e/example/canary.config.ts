@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path'
 import { petasos } from '../index.ts'
 
 // 60 x 40 red PNG
@@ -6,6 +7,10 @@ const PNG = Buffer.from(
   'base64',
 )
 
+const rn = process.env.PETASOS_RN
+  ? resolve(process.env.PETASOS_RN)
+  : new URL('../../../.rn', import.meta.url).pathname
+
 export default {
   tests: 'canary.test.ts',
   targets: (['ios', 'android'] as const).map(platform => ({
@@ -13,7 +18,7 @@ export default {
     engine: petasos({
       platform,
       appKey: 'canary',
-      bundle: new URL(`../../../.rn/private/react-native-fantom/petasos-${platform}/app.hbc`, import.meta.url).pathname,
+      bundle: join(rn, 'private/react-native-fantom', `petasos-${platform}`, 'app.hbc'),
       network(request) {
         if (request.url !== 'https://example.test/canary.png') return
         return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } })

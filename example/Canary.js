@@ -10,7 +10,9 @@ const IMAGE_URI = 'https://example.test/canary.png';
 function runtimeOk() {
   const c = Platform.constants;
   if (!c || typeof c.reactNativeVersion?.minor !== 'number' || c.reactNativeVersion.minor < 80) return false;
-  return Platform.OS === 'ios' ? c.interfaceIdiom === 'phone' : typeof c.Model === 'string' && c.Model.length > 0;
+  return Platform.OS === 'ios'
+    ? c.interfaceIdiom === 'phone' || c.interfaceIdiom === 'pad'
+    : typeof c.Model === 'string' && c.Model.length > 0;
 }
 
 export default function Canary() {
@@ -50,7 +52,9 @@ export default function Canary() {
         onStartShouldSetResponder={() => true}
         onResponderRelease={e => {
           const {pageX, pageY, locationX, locationY} = e.nativeEvent;
-          const valid = [pageX, pageY, locationX, locationY].every(Number.isFinite) && pageX > 0 && pageY > 0;
+          const valid = [pageX, pageY, locationX, locationY].every(Number.isFinite)
+            && locationX > 0 && locationY > 0 && locationY < 64
+            && pageX > locationX && pageY > locationY;
           setTouch(valid ? 'ok' : 'bad');
         }}>
         <Text testID="touch">{`Touch: ${touch}`}</Text>
