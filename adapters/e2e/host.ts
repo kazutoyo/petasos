@@ -26,7 +26,7 @@ function saveImage(response: NetworkResponse): NetworkResponse {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError) => void) {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void) {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
@@ -93,14 +93,14 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
           const text = !reply.ok && reply.code === 'UNSUPPORTED_NATIVE'
             ? reply.error
             : `the app used native code that petasos has no mock for. Add one, or test this on a device\nNot in petasos: ${reply.unsupported.join(', ')}`
-          onUnsupported?.(new EngineError('ENGINE_FAILURE', text, { retryable: false }))
+          onUnsupported?.(new EngineError('ENGINE_FAILURE', text, { retryable: false }), reply.unsupported)
         }
         if (reply.ok) pending?.resolve(reply.value)
         else {
           const code = reply.code === 'UNSUPPORTED' ? 'UNSUPPORTED_CAPABILITY'
             : reply.code === 'NODE_STALE' || reply.code === 'NOT_ACTIONABLE' ? reply.code : 'ENGINE_FAILURE'
           const error = new EngineError(code, reply.error, { retryable: code === 'NODE_STALE' })
-          if (reply.code === 'UNSUPPORTED_NATIVE' && !reply.unsupported?.length) onUnsupported?.(error)
+          if ((reply.code === 'UNSUPPORTED_NATIVE' && !reply.unsupported?.length) || reply.code === 'APP_CRASHED') onUnsupported?.(error)
           pending?.reject(error)
         }
       }

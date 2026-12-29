@@ -49,6 +49,18 @@ process.stdin.on('data', chunk => {
       setTimeout(() => reply({}), 220);
       continue;
     }
+    if (cmd === 'perform' && arg?.id === 'late-crash') {
+      setTimeout(() => {
+        console.log(JSON.stringify({type: 'lc', ok: false, code: 'APP_CRASHED', error: 'the app crashed: boom', virtualMs: 0, inFlight: 0}));
+        console.log(JSON.stringify({type: 'repl-eval-complete'}));
+      }, 120);
+      continue;
+    }
+    if (cmd === 'perform' && arg?.id === 'unsupported-direct') {
+      console.log(JSON.stringify({type: 'lc', ok: false, code: 'UNSUPPORTED_NATIVE', error: 'direct unsupported: Foo.bar', unsupported: ['Foo.bar'], virtualMs: 0, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
+      continue;
+    }
     if (cmd === 'perform' && arg?.id === 'late-network') {
       setTimeout(() => {
         console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/late', method: 'GET', headers: {}}));
@@ -78,7 +90,8 @@ process.stdin.on('data', chunk => {
       continue;
     }
     if (cmd === 'report') {
-      reply({unsupported: []});
+      const hadDirect = seen.some(c => c.cmd === 'perform' && c.arg?.id === 'unsupported-direct');
+      reply({unsupported: hadDirect ? ['Foo.bar'] : []});
       continue;
     }
     reply({});
@@ -320,6 +333,54 @@ try {
       engine.settleAttempt(opCtx(400)),
       err => err.code === 'ENGINE_FAILURE' && /network transfers did not finish|timed out/i.test(err.message),
     );
+    await engine.endAttempt(ctx);
+  }
+
+  // 10. Late APP_CRASHED on a detached command cannot escape settleAttempt
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    await assert.rejects(
+      engine.perform({id: 'late-crash'}, {kind: 'tap'}, opCtx(40)),
+      err => err.code === 'OPERATION_TIMEOUT',
+    );
+    await assert.rejects(
+      engine.settleAttempt(opCtx(2000)),
+      err => err.code === 'ENGINE_FAILURE' && /the app crashed: boom/.test(err.message),
+    );
+    // Repeated settleAttempt delivers the crash only once
+    await engine.settleAttempt(opCtx(1000));
+    await engine.endAttempt(ctx);
+  }
+
+  // 11. Direct UNSUPPORTED_NATIVE + persistent report for the same module identifier delivers only once
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    await assert.rejects(
+      engine.perform({id: 'unsupported-direct'}, {kind: 'tap'}, opCtx(1000)),
+      err => err.code === 'ENGINE_FAILURE' && /direct unsupported: Foo\.bar/.test(err.message),
+    );
+    await assert.rejects(
+      engine.settleAttempt(opCtx(1000)),
+      err => err.code === 'ENGINE_FAILURE' && /Foo\.bar/.test(err.message),
+    );
+    // Second settleAttempt calls report -> ['Foo.bar'] which was already delivered -> must NOT throw again
+    await engine.settleAttempt(opCtx(1000));
     await engine.endAttempt(ctx);
   }
 
