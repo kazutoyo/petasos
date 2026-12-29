@@ -136,18 +136,19 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       abort()
       result.reject(failure)
     }
-    // Separate caller deadline from host health watchdog:
-    // - Before the app has launched (launch / pre-launch record), a timeout is terminal and includes the log tail.
-    // - After launch, if the caller has less time than the host watchdog (`hangMs`), expiring the caller deadline rejects
-    //   only that call with OPERATION_TIMEOUT without killing the host. Queued unsent commands are skipped; an already-sent
-    //   command keeps the queue blocked and stays guarded by the host watchdog until it replies or truly hangs.
-    const short = launched && external && context.timeoutMs < hangMs
+    // Two independent timers:
+    // 1. Caller deadline (`callerTimer`): starts when queued (or on send for internal `respond`). Before `launch` completes,
+    //    expiry is terminal and includes the log tail. After `launch`, expiry only rejects the caller with OPERATION_TIMEOUT
+    //    without killing the host; unsent expired commands are skipped so no late tap/swipe runs.
+    // 2. Host watchdog (`watchdog`): armed on actual transmission for every post-launch command (`hangMs`, default 20s).
+    //    Stays armed until the reply completes even if the caller already timed out, killing genuinely hung hosts with log tail.
+    const postLaunchExternal = launched && external
     let callerTimer: ReturnType<typeof setTimeout> | undefined
     const armCallerTimer = () => {
       if (callerTimer !== undefined) return
       callerTimer = setTimeout(() => {
         callerSettled = true
-        if (short) {
+        if (postLaunchExternal) {
           return result.reject(new EngineError(
             'OPERATION_TIMEOUT',
             `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
@@ -171,7 +172,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
       child.stdin.write(Buffer.byteLength(source) + '\n' + source)
-      const watchdog = short ? setTimeout(() => {
+      const watchdog = launched ? setTimeout(() => {
         fail(`Petasos host timed out during ${command} after ${hangMs}ms`)
         kill()
       }, hangMs) : undefined
@@ -203,6 +204,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   }
   return {
     request, waitForNetwork, stop,
+    hasTransfers: () => transfers.size > 0,
     failed: () => !!failure,
     failure: () => (!stopping ? failure : undefined),
     unobservedFailure: () => (!stopping ? failure : undefined),

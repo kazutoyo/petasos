@@ -36,6 +36,10 @@ process.stdin.on('data', chunk => {
       setInterval(() => {}, 1000);
       continue;
     }
+    if (cmd === 'launch' && process.env.FAKE_LAUNCH_CRASH === '1') {
+      console.log('relaunch crash');
+      process.exit(42);
+    }
     if (cmd === 'launch') {
       console.log('host booted ok');
       reply({});
@@ -43,6 +47,18 @@ process.stdin.on('data', chunk => {
     }
     if (cmd === 'swipe') {
       setTimeout(() => reply({}), 220);
+      continue;
+    }
+    if (cmd === 'perform' && arg?.id === 'late-network') {
+      setTimeout(() => {
+        console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/late', method: 'GET', headers: {}}));
+        reply({});
+      }, 150);
+      continue;
+    }
+    if (cmd === 'respond') {
+      console.log(JSON.stringify({type: 'lc', ok: false, code: 'UNSUPPORTED_NATIVE', error: 'late native error', unsupported: ['LateModule.foo'], virtualMs: 0, inFlight: 0}));
+      console.log(JSON.stringify({type: 'repl-eval-complete'}));
       continue;
     }
     if (cmd === 'perform' && arg?.id === 'hang') {
@@ -170,6 +186,113 @@ try {
       err => err.code === 'ENGINE_FAILURE' && /Petasos host timed out during launch/.test(err.message) && /boot log before launch hang/.test(err.message),
     );
     await host.stop();
+  }
+
+  // 5. Immediate settleAttempt while detached hung command is still in flight + repeated settleAttempt reports once
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {PETASOS_HOST_TIMEOUT_MS: '220'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    await assert.rejects(
+      engine.perform({id: 'hang'}, {kind: 'tap'}, opCtx(50)),
+      err => err.code === 'OPERATION_TIMEOUT',
+    );
+    // Call settleAttempt immediately (no sleep): watchdog kills host and settleAttempt fails
+    await assert.rejects(
+      engine.settleAttempt(opCtx(2000)),
+      err => err.code === 'ENGINE_FAILURE' && /Petasos host timed out during perform/.test(err.message),
+    );
+    // Second settleAttempt must NOT re-throw the same already-delivered host failure
+    await engine.settleAttempt(opCtx(1000));
+    await engine.endAttempt(ctx);
+  }
+
+  // 6. Long-budget command is still bounded by shorter PETASOS_HOST_TIMEOUT_MS watchdog
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {PETASOS_HOST_TIMEOUT_MS: '200'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    const start = performance.now();
+    await assert.rejects(
+      engine.perform({id: 'hang'}, {kind: 'tap'}, opCtx(3000)),
+      err => err.code === 'ENGINE_FAILURE' && /Petasos host timed out during perform/.test(err.message),
+    );
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 1500, `watchdog should kill hung command before caller budget (elapsed=${elapsed}ms)`);
+    await engine.endAttempt(ctx);
+  }
+
+  // 7. Caught failed relaunch cannot escape settleAttempt
+  {
+    const env = {PETASOS_HOST_TIMEOUT_MS: '2000'};
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env,
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    // Build a minimal EngineFixtureContext to invoke device.openApp({ relaunch: true })
+    let device;
+    engine.fixtures.device({
+      app: {bundleId: 'com.test.app'},
+      fixture: (_name, impl) => { device = impl; return impl; },
+      operation: () => opCtx(1000),
+    });
+    env.FAKE_LAUNCH_CRASH = '1';
+    let caught;
+    try {
+      await device.openApp('com.test.app', {relaunch: true});
+    } catch (e) {
+      caught = e;
+    }
+    assert.ok(caught && /exit code 42/.test(caught.message));
+    await assert.rejects(
+      engine.settleAttempt(opCtx(1000)),
+      err => err.code === 'ENGINE_FAILURE' && /exit code 42/.test(err.message),
+    );
+    // Repeated settleAttempt delivers the failure only once
+    await engine.settleAttempt(opCtx(1000));
+    await engine.endAttempt(ctx);
+  }
+
+  // 8. Late network respond failure emitted by detached command after settleAttempt queues report
+  {
+    const engine = petasos({
+      tester: fakeHost,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      network: async () => ({status: 200, headers: {}, body: 'ok'}),
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000'},
+    });
+    const ctx = attemptCtx();
+    await engine.startAttempt(ctx);
+
+    // Detach caller at 40ms while fakeHost emits a network request at 150ms
+    await assert.rejects(
+      engine.perform({id: 'late-network'}, {kind: 'tap'}, opCtx(40)),
+      err => err.code === 'OPERATION_TIMEOUT',
+    );
+    // Immediately settle: report queues behind perform, then respond runs and reports UNSUPPORTED_NATIVE
+    await assert.rejects(
+      engine.settleAttempt(opCtx(2000)),
+      err => err.code === 'ENGINE_FAILURE' && /late native error|LateModule\.foo/.test(err.message),
+    );
+    await engine.endAttempt(ctx);
   }
 
   console.log('ok  host-lifecycle');
