@@ -153,7 +153,10 @@
   const unhandledRejections = new Map();
   const formatRejection = error => {
     try {
-      if (error instanceof Error) return error.stack || `${error.name}: ${error.message}`;
+      if (error instanceof Error) {
+        if (typeof error.stack === 'string' && error.stack) return error.stack;
+        return `${typeof error.name === 'string' ? error.name : 'Error'}: ${typeof error.message === 'string' ? error.message : ''}`;
+      }
       if (typeof error === 'string') return error;
       if (typeof error === 'symbol') return error.toString();
       return String(error);

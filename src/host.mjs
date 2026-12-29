@@ -15,7 +15,7 @@ export const compat = JSON.parse(readFileSync(join(root, 'compat.json'), 'utf8')
 export const testedReactNativeVersions = Array.isArray(compat.reactNative) ? compat.reactNative : [];
 /** Whether a React Native semver string (including prereleases) belongs to a tested minor line in compat.json. */
 export function isTestedReactNative(version) {
-  const m = /^(\d+\.\d+)\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(version ?? ''));
+  const m = /^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(String(version ?? ''));
   return !!m && testedReactNativeVersions.includes(m[1]);
 }
 export const TRACKED_PACKAGES = [

@@ -204,6 +204,8 @@ process.stdin.on('data', chunk => {
 {
   assert.equal(isTestedReactNative('0.89.0-rc.1'), true);
   assert.equal(isTestedReactNative('0.88.invalid'), false);
+  assert.equal(isTestedReactNative('0.88.01'), false);
+  assert.equal(isTestedReactNative('0.88.1-rc..1'), false);
   for (const [rnVer, expectTested] of [['0.88.1', true], ['0.76.0', false]]) {
     const appDir = mkdtempSync(join(tmpdir(), 'petasos-doctor-rn-'));
     try {
@@ -300,6 +302,11 @@ process.stdin.on('data', chunk => {
         Promise.reject(new Error('unhandled-boom'));
         Promise.reject(Object.create(null));
         Promise.reject(Symbol('sym-boom'));
+        const cyclicErr = new Error('cyclic-stack-boom');
+        const frame = {};
+        frame.parent = frame;
+        cyclicErr.stack = [frame];
+        Promise.reject(cyclicErr);
         nativeLoggingHook('app-err-msg', 3);
       `);
       const pack = spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', js, hbc], {encoding: 'utf8', env: {...process.env, PETASOS_RN: rn}});
@@ -315,6 +322,7 @@ process.stdin.on('data', chunk => {
       assert.ok(report.logs.some(l => l.level === 'warn' && /Possible Unhandled Promise Rejection.*\[object Object\]/.test(l.message)), `missing null-proto rejection warning: ${JSON.stringify(report.logs)}`);
       assert.ok(report.logs.some(l => l.level === 'warn' && /Possible Unhandled Promise Rejection.*Symbol\(sym-boom\)/.test(l.message)), `missing symbol rejection warning: ${JSON.stringify(report.logs)}`);
       assert.ok(Array.isArray(report.unhandledRejections) && report.unhandledRejections.some(m => /unhandled-boom/.test(m)), `missing report.unhandledRejections: ${JSON.stringify(report)}`);
+      assert.ok(report.unhandledRejections.some(m => /cyclic-stack-boom/.test(m)), `missing cyclic-stack-boom: ${JSON.stringify(report.unhandledRejections)}`);
     } finally {
       rmSync(dir, {recursive: true, force: true});
     }
