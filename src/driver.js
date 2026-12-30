@@ -1164,9 +1164,34 @@
   petasos.imageSize = uri => { if (!assets[uri]) return null; host.registerAsset(uri, '?'); const [width, height] = globalThis.__petasosImageSize; return width ? {width, height} : null; };
   petasos.addImage = (uri, base64, file) => { assets[uri] = file ?? 'data:;base64,' + base64; host.registerAsset(uri, assets[uri]); return petasos.imageSize(uri); };
   // Loads a font file of the app under the family name that the app uses for it.
+  // Queues calls made before launch so system fonts always occupy registry.fonts.front() first.
+  const loadedFonts = (petasos.loadedFonts = new Set());
+  let fontsReady = false;
+  const pendingFonts = [];
+  function registerAppFont(entry) {
+    try {
+      host.registerFont(entry);
+      const split = entry.indexOf('\n');
+      if (split > 0) loadedFonts.add(entry.slice(0, split));
+      return true;
+    } catch (e) {
+      const path = entry.slice(entry.indexOf('\n') + 1);
+      const msg = `petasos: skipping unreadable font ${path}: ${e?.message ?? e}`;
+      if (typeof globalThis.nativeLoggingHook === 'function') globalThis.nativeLoggingHook(msg, 2);
+      else globalThis.console?.warn?.(msg);
+      return false;
+    }
+  }
   petasos.loadFont = (family, uri) => {
+    const cleanFamily = typeof family === 'string' ? family.trim() : '';
     const file = assets[uri] ?? (typeof uri === 'string' && uri.startsWith('/') ? uri : null);
-    if (file && family) host.registerFont(`${family}\n${file}`);
+    if (!cleanFamily || /[\r\n]/.test(cleanFamily) || !file || /[\r\n]/.test(file)) return false;
+    const entry = `${cleanFamily}\n${file}`;
+    if (!fontsReady) {
+      pendingFonts.push(entry);
+      return true;
+    }
+    return registerAppFont(entry);
   };
   // --- Permission dialogs. They stay open for the permissions that a test names. Nobody answers the others, so they are refused. ---
   const dialogs = [], touches = ['perform', 'fill', 'tapAt', 'swipe', 'type', 'press', 'dismissKeyboard', 'back'];
@@ -1209,6 +1234,9 @@
       const registry = globalThis.RN$AppRegistry;
       if (!registry) fail('APP_CRASHED', 'the bundle did not finish loading');
       for (const font of config.fonts) host.registerFont(font);
+      fontsReady = true;
+      for (const font of config.appFonts ?? []) registerAppFont(font);
+      while (pendingFonts.length) registerAppFont(pendingFonts.shift());
       for (const [uri, path] of Object.entries(assets)) host.registerAsset(uri, path);
       initialUrl = petasos.linkingUrl = url;
       if (width != null || height != null || scale != null) {

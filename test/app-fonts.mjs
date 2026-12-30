@@ -1,8 +1,8 @@
 // Verifies automatic discovery of app-bundled custom fonts (expo-font, react-native-nano-icons, petasos/fonts),
-// Fantom registration, petasos.loadFont absolute paths, and build cache invalidation.
+// Fantom registration ordering & fault tolerance, ExpoFontLoader.getLoadedFonts(), petasos.loadFont(), and cache invalidation.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {discoverAppFonts} from '../src/app-fonts.mjs';
@@ -12,7 +12,7 @@ const rn = resolve(process.env.PETASOS_RN ?? join(root, '.rn'));
 const tester = join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester');
 const cli = join(root, 'src/cli.mjs');
 const sampleFont = join(rn, 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
-const dir = mkdtempSync(join(tmpdir(), 'app-fonts-'));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'app-fonts-')));
 
 function placeFont(dest) {
   mkdirSync(join(dest, '..'), {recursive: true});
@@ -29,7 +29,7 @@ function runFantom(hbc, {launch = false} = {}) {
   const cmds = [
     ...(launch ? ['$$petasos("launch", {})'] : []),
     '$$petasos("advance", {"ms": 16})',
-    'print("FONTS:" + JSON.stringify(globalThis.__petasosConfig.fonts))',
+    'print("CONFIG:" + JSON.stringify({fonts: globalThis.__petasosConfig.fonts, appFonts: globalThis.__petasosConfig.appFonts}))',
     'print("PROBE:" + JSON.stringify(globalThis.__probeResult ?? null))',
   ];
   const input = cmds.map(c => c.length + '\n' + c).join('');
@@ -44,30 +44,41 @@ function runFantom(hbc, {launch = false} = {}) {
     const replies = run.stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.type === 'lc');
     assert.ok(replies[0]?.ok, `launch failed:\n${run.stdout}\n${run.stderr}`);
   }
-  const fontsLine = run.stdout.split('\n').find(l => l.startsWith('FONTS:'));
+  const configLine = run.stdout.split('\n').find(l => l.startsWith('CONFIG:'));
   const probeLine = run.stdout.split('\n').find(l => l.startsWith('PROBE:'));
-  assert.ok(fontsLine, `missing FONTS output:\n${run.stdout}`);
+  assert.ok(configLine, `missing CONFIG output:\n${run.stdout}`);
   return {
-    fonts: JSON.parse(fontsLine.slice('FONTS:'.length)),
+    config: JSON.parse(configLine.slice('CONFIG:'.length)),
     probe: probeLine ? JSON.parse(probeLine.slice('PROBE:'.length)) : null,
   };
 }
 
 try {
-  // 1. Unit tests for discoverAppFonts
+  // 1. Unit tests for discoverAppFonts (all supported Expo & nano-icon formats)
   const app1 = join(dir, 'app1');
   const sharedFont = placeFont(join(app1, 'assets/fonts/Inter-Regular.ttf'));
+  const dirFont = placeFont(join(app1, 'assets/font-dir/DirFont.otf'));
+  const pkgFont = placeFont(join(app1, 'node_modules/@fake-fonts/pkg/PkgFont.ttf'));
+  writeJson(join(app1, 'node_modules/@fake-fonts/pkg/package.json'), {name: '@fake-fonts/pkg', version: '1.0.0'});
   const iosFont = placeFont(join(app1, 'assets/fonts/SFPro-Bold.otf'));
   const androidFont = placeFont(join(app1, 'assets/fonts/RobotoFlex.ttf'));
   const namedFont = placeFont(join(app1, 'assets/fonts/CustomBrand-Regular.ttf'));
+  const variableFont = placeFont(join(app1, 'assets/fonts/VarFont.ttf'));
   const dropinFont = placeFont(join(app1, 'petasos/fonts/nested/DropIn.ttf'));
   const dotDropinFont = placeFont(join(app1, '.petasos/fonts/DotDrop.otf'));
+  const symlinkSource = placeFont(join(dir, 'external/LinkedFont.ttf'));
+  const dropinSymlink = join(app1, 'petasos/fonts/LinkedFont.ttf');
+  symlinkSync(symlinkSource, dropinSymlink);
   const nanoPluginFont = placeFont(join(app1, 'custom-icons/nav.ttf'));
   const nanoAssetsFont = placeFont(join(app1, 'assets/nano/icons-ui.ttf'));
 
-  // Unsupported / ignored files
+  // Unsupported / ignored / corrupt files
   writeFileSync(join(app1, 'assets/fonts/ignored.woff2'), 'not-a-ttf');
   writeFileSync(join(app1, 'petasos/fonts/readme.txt'), 'ignore me');
+  // Git LFS pointer file pretending to be a .ttf (should be discovered, then gracefully skipped at runtime)
+  const lfsFont = join(app1, 'assets/nano/lfs-broken.ttf');
+  writeFileSync(lfsFont, 'version https://git-lfs.github.com/spec/v1\noid sha256:0000\nsize 1234\n');
+  writeJson(join(app1, 'assets/nano/lfs-broken.glyphmap.json'), {m: {f: 'lfs-broken-family'}, g: {}});
 
   writeJson(join(app1, 'custom-icons/nav.glyphmap.json'), {m: {f: 'nav-icons-1234'}, g: {home: 57344}});
   writeJson(join(app1, 'assets/nano/icons-ui.glyphmap.json'), {m: {f: 'icons-ui-a98c7f19'}, g: {at: 57345}});
@@ -81,6 +92,8 @@ try {
         ['expo-font', {
           fonts: [
             './assets/fonts/Inter-Regular.ttf',
+            './assets/font-dir',
+            '@fake-fonts/pkg/PkgFont.ttf',
             './assets/fonts/missing.ttf',
             './assets/fonts/ignored.woff2',
           ],
@@ -96,6 +109,11 @@ try {
                   {path: './assets/fonts/CustomBrand-Regular.ttf', weight: 400},
                 ],
               },
+              {
+                fontFamily: 'VariableBrand',
+                path: './assets/fonts/VarFont.ttf',
+                fontDefinitions: [{weight: 400}, {weight: 700}],
+              },
             ],
           },
         }],
@@ -109,6 +127,8 @@ try {
   const iosDiscovered = discoverAppFonts(app1, 'ios');
   assert.ok(iosDiscovered.entries.includes(sharedFont));
   assert.ok(iosDiscovered.entries.includes(`Inter-Regular\n${sharedFont}`));
+  assert.ok(iosDiscovered.entries.includes(dirFont), 'directory entry should discover nested fonts');
+  assert.ok(iosDiscovered.entries.includes(pkgFont), 'package-relative font path should resolve via node_modules');
   assert.ok(iosDiscovered.entries.includes(iosFont));
   assert.ok(iosDiscovered.entries.includes(`SFPro-Bold\n${iosFont}`));
   assert.ok(!iosDiscovered.entries.includes(androidFont), 'iOS should not include Android-only fonts');
@@ -118,6 +138,7 @@ try {
   assert.ok(iosDiscovered.entries.includes(dropinFont));
   assert.ok(iosDiscovered.entries.includes(`DropIn\n${dropinFont}`));
   assert.ok(iosDiscovered.entries.includes(dotDropinFont));
+  assert.ok(iosDiscovered.entries.includes(dropinSymlink), 'symlinked font in petasos/fonts/ should be discovered');
   assert.ok(!iosDiscovered.entries.some(e => e.includes('ignored.woff2')));
   assert.ok(!iosDiscovered.entries.some(e => e.includes('readme.txt')));
   assert.ok(!iosDiscovered.entries.some(e => e.startsWith('bad\nfamily')));
@@ -126,9 +147,19 @@ try {
   assert.ok(androidDiscovered.entries.includes(sharedFont));
   assert.ok(androidDiscovered.entries.includes(androidFont));
   assert.ok(androidDiscovered.entries.includes(`BrandFont\n${namedFont}`));
+  assert.ok(androidDiscovered.entries.includes(`VariableBrand\n${variableFont}`), 'Android variable font object.path should be discovered');
   assert.ok(!androidDiscovered.entries.includes(iosFont), 'Android should not include iOS-only fonts');
   assert.ok(androidDiscovered.entries.includes(`icons-ui-a98c7f19\n${nanoAssetsFont}`));
-  console.log('ok  discoverAppFonts unit cases');
+
+  // Root-level plugins without expo wrapper
+  const appRootPlugins = join(dir, 'app-root-plugins');
+  const rootFont = placeFont(join(appRootPlugins, 'fonts/RootFont.ttf'));
+  writeJson(join(appRootPlugins, 'app.json'), {
+    plugins: [['expo-font', {fonts: ['./fonts/RootFont.ttf']}]],
+  });
+  const rootDiscovered = discoverAppFonts(appRootPlugins, 'ios');
+  assert.ok(rootDiscovered.entries.includes(rootFont), 'root-level plugins without expo wrapper should be supported');
+  console.log('ok  discoverAppFonts unit cases (expo-font, dirs, node_modules, variable fonts, root plugins, symlinks)');
 
   // 2. Malformed app.json still discovers petasos/fonts and assets glyphmaps
   const appMalformed = join(dir, 'app-malformed');
@@ -139,37 +170,73 @@ try {
   assert.deepEqual(malformedDiscovered.entries, [`ui-family\n${fallbackIcon}`]);
   console.log('ok  malformed app.json graceful fallback');
 
-  // 3. Real Hermes/Fantom registration (via launch) + __petasos.loadFont(family, absPath)
+  // 3. Real Hermes/Fantom registration:
+  //    - System fonts register FIRST (even if loadFont is called before launch)
+  //    - Corrupt/LFS app font is skipped with warning without crashing launch
+  //    - ExpoFontLoader.getLoadedFonts() reports registered app & manual fonts (and excludes corrupt ones)
+  //    - Malformed loadFont inputs return false without crashing
   const manualFont = placeFont(join(dir, 'manual-load-font.ttf'));
   const probeJs = join(dir, 'probe.js');
   writeFileSync(probeJs, `
+    const calls = [];
+    const origRegister = globalThis.__petasos.fantom.registerFont.bind(globalThis.__petasos.fantom);
+    globalThis.__petasos.fantom.registerFont = font => {
+      calls.push(font);
+      return origRegister(font);
+    };
+    // Call loadFont BEFORE launch -> must queue until after system fonts are registered!
+    const preLaunchQueued = globalThis.__petasos.loadFont('ManualCustomFont', ${JSON.stringify(manualFont)});
+    const badNewline = globalThis.__petasos.loadFont('Bad\\nFamily', ${JSON.stringify(manualFont)});
+    const badMissingPre = globalThis.__petasos.loadFont('MissingPre', '/nonexistent/font.ttf');
     globalThis.RN$AppRegistry = {
       getAppKeys: () => ['main'],
-      runApplication: () => {},
+      runApplication: () => {
+        const badMissingPost = globalThis.__petasos.loadFont('MissingPost', '/nonexistent/font.ttf');
+        const loaded = globalThis.expo?.modules?.ExpoFontLoader?.getLoadedFonts?.() ?? [];
+        globalThis.__probeResult = {
+          preLaunchQueued,
+          badNewline,
+          badMissingPre,
+          badMissingPost,
+          calls,
+          loaded,
+        };
+      },
     };
-    globalThis.__probeResult = {loaded: false};
-    globalThis.__petasos.loadFont('ManualCustomFont', ${JSON.stringify(manualFont)});
-    globalThis.__probeResult = {loaded: true};
   `);
   for (const platform of ['ios', 'android']) {
     const hbc = join(dir, `pack-${platform}.hbc`);
     execFileSync(process.execPath, [
       join(root, 'src/pack.mjs'), platform, probeJs, hbc,
-      '--app=' + app1, '--modules=core', '--allow-mismatch',
+      '--app=' + app1, '--modules=expo', '--allow-mismatch',
     ], {cwd: root, env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''}});
-    const {fonts, probe} = runFantom(hbc, {launch: true});
-    assert.deepEqual(probe, {loaded: true});
-    const nanoIdx = fonts.indexOf(`icons-ui-a98c7f19\n${nanoAssetsFont}`);
-    assert.ok(nanoIdx > 0, `${platform}: nano icon font should be appended after system fonts`);
-    const sharedIdx = fonts.indexOf(sharedFont);
-    assert.ok(sharedIdx > 0, `${platform}: expo-font should be appended after system fonts`);
+    const {config, probe} = runFantom(hbc, {launch: true});
+    assert.equal(probe.preLaunchQueued, true);
+    assert.equal(probe.badNewline, false, 'newline in family should be rejected');
+    assert.equal(probe.badMissingPost, false, 'missing absolute path after launch should return false without crashing');
+
+    // System fonts MUST be registered before ANY app font or pre-launch loadFont!
+    const sysCount = config.fonts.length;
+    assert.ok(sysCount > 0, `${platform}: expected system fonts`);
+    assert.deepEqual(probe.calls.slice(0, sysCount), config.fonts, `${platform}: all system fonts must register first`);
+    const manualIdx = probe.calls.indexOf(`ManualCustomFont\n${manualFont}`);
+    assert.ok(manualIdx >= sysCount, `${platform}: queued pre-launch loadFont must register after all system fonts`);
+    const nanoIdx = probe.calls.indexOf(`icons-ui-a98c7f19\n${nanoAssetsFont}`);
+    assert.ok(nanoIdx >= sysCount, `${platform}: nano icon font must register after all system fonts`);
+
+    // ExpoFontLoader.getLoadedFonts() must report valid app/manual fonts and exclude corrupt LFS font
+    assert.ok(probe.loaded.includes('icons-ui-a98c7f19'), `${platform}: getLoadedFonts should include icons-ui-a98c7f19`);
+    assert.ok(probe.loaded.includes('ManualCustomFont'), `${platform}: getLoadedFonts should include ManualCustomFont`);
+    assert.ok(!probe.loaded.includes('lfs-broken-family'), `${platform}: corrupt LFS font must NOT appear in getLoadedFonts`);
+    assert.ok(!probe.loaded.includes('MissingPre'), `${platform}: missing pre-launch font must NOT appear in getLoadedFonts`);
     if (platform === 'android') {
-      assert.ok(fonts.includes(`BrandFont\n${namedFont}`), 'Android BrandFont missing');
+      assert.ok(probe.loaded.includes('BrandFont'), 'Android getLoadedFonts should include BrandFont');
+      assert.ok(probe.loaded.includes('VariableBrand'), 'Android getLoadedFonts should include VariableBrand');
     } else {
-      assert.ok(fonts.includes(iosFont), 'iOS SFPro-Bold missing');
+      assert.ok(probe.loaded.includes('SFPro-Bold'), 'iOS getLoadedFonts should include SFPro-Bold');
     }
   }
-  console.log('ok  Fantom registration + petasos.loadFont(family, absPath) (ios & android)');
+  console.log('ok  Fantom registration ordering, LFS fault-tolerance, ExpoFontLoader.getLoadedFonts, loadFont guards (ios & android)');
 
   // 4. petasos build cache invalidation when discovered fonts change
   const buildApp = join(dir, 'build-app');
@@ -183,14 +250,14 @@ try {
 
   execFileSync(process.execPath, [cli, 'build', '--platform', 'android', '--allow-mismatch'], {cwd: buildApp, env});
   const before = runFantom(hbcPath);
-  assert.ok(!before.fonts.some(f => f.includes('AddedLater.ttf')));
+  assert.ok(!before.config.appFonts.some(f => f.includes('AddedLater.ttf')));
 
   // Drop in a new font under petasos/fonts/ -> must invalidate cache and repack
   const addedFont = placeFont(join(buildApp, 'petasos/fonts/AddedLater.ttf'));
   execFileSync(process.execPath, [cli, 'build', '--platform', 'android', '--allow-mismatch'], {cwd: buildApp, env});
   const afterAdd = runFantom(hbcPath);
-  assert.ok(afterAdd.fonts.includes(addedFont), 'new font in petasos/fonts/ should trigger repack');
-  assert.ok(afterAdd.fonts.includes(`AddedLater\n${addedFont}`));
+  assert.ok(afterAdd.config.appFonts.includes(addedFont), 'new font in petasos/fonts/ should trigger repack');
+  assert.ok(afterAdd.config.appFonts.includes(`AddedLater\n${addedFont}`));
 
   // Update glyphmap family name -> must invalidate cache and repack
   const glyphFont = placeFont(join(buildApp, 'assets/glyphs/ui.ttf'));
@@ -198,13 +265,13 @@ try {
   writeJson(glyphMap, {m: {f: 'ui-v1'}, g: {}});
   execFileSync(process.execPath, [cli, 'build', '--platform', 'android', '--allow-mismatch'], {cwd: buildApp, env});
   const afterV1 = runFantom(hbcPath);
-  assert.ok(afterV1.fonts.includes(`ui-v1\n${glyphFont}`));
+  assert.ok(afterV1.config.appFonts.includes(`ui-v1\n${glyphFont}`));
 
   writeJson(glyphMap, {m: {f: 'ui-v2'}, g: {}});
   execFileSync(process.execPath, [cli, 'build', '--platform', 'android', '--allow-mismatch'], {cwd: buildApp, env});
   const afterV2 = runFantom(hbcPath);
-  assert.ok(afterV2.fonts.includes(`ui-v2\n${glyphFont}`), 'glyphmap family change should trigger repack');
-  assert.ok(!afterV2.fonts.includes(`ui-v1\n${glyphFont}`));
+  assert.ok(afterV2.config.appFonts.includes(`ui-v2\n${glyphFont}`), 'glyphmap family change should trigger repack');
+  assert.ok(!afterV2.config.appFonts.includes(`ui-v1\n${glyphFont}`));
   console.log('ok  petasos build cache invalidation on font & glyphmap changes');
 } finally {
   rmSync(dir, {recursive: true, force: true});

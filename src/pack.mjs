@@ -72,12 +72,7 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
   fonts.unshift(join(android, 'Roboto-Regular.ttf'));
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
 }
-if (appDir) {
-  const appFonts = discoverAppFonts(appDir, /** @type {'ios' | 'android'} */ (platform));
-  for (const entry of appFonts.entries) {
-    if (!fonts.includes(entry)) fonts.push(entry);
-  }
-}
+const appFonts = appDir ? discoverAppFonts(appDir, /** @type {'ios' | 'android'} */ (platform)).entries : [];
 const prelude = [...resolvedModules.files.map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
 const assetsDir = assetsDirRaw ? resolve(assetsDirRaw) : null;
@@ -103,7 +98,7 @@ if (minified) {
 const scratch = mkdtempSync(join(tmpdir(), 'petasos-pack-'));
 const js = join(scratch, 'bundle.js');
 try {
-  writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
+  writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), appFonts: appFonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
   execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', optimize ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
 } finally {
   rmSync(scratch, {recursive: true, force: true});

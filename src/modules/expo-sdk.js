@@ -10,7 +10,7 @@
   }
 
   module('ExpoSplashScreen', {preventAutoHideAsync: later(true), setOptions() {}, hide() {}, hideAsync: later(true), internalPreventAutoHideAsync: later(true), internalMaybeHideAsync: later(true)});
-  const fonts = new Set();
+  const fonts = p.loadedFonts ?? new Set();
   module('ExpoFontLoader', {getLoadedFonts: () => [...fonts], loadAsync: async (name, uri) => { p.loadFont(name, uri); fonts.add(name); }});
   // An address that tabs draw as text.
   module('ExpoFontUtils', {renderToImageAsync: async (glyphs, {fontFamily = '', size = 24}) => ({uri: `glyph:${fontFamily}:${size}:${glyphs}`, width: size, height: size, scale: 1})});
