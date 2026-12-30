@@ -939,7 +939,16 @@ index 33620e4..0232a98 100644
  // NOLINTNEXTLINE(facebook-hte-CArray, modernize-avoid-c-arrays)
  inline constexpr char FantomMultilineTextInputName[] = "RCTMultilineTextInputView";
  
-@@ -60,13 +61,28 @@ class FantomTextInputShadowNode : public ConcreteViewShadowNode<Name, FantomText
+@@ -53,20 +54,39 @@ class FantomTextInputShadowNode : public ConcreteViewShadowNode<Name, FantomText
+     const auto &props = this->getConcreteProps();
++    const bool empty = props.text.empty() && props.placeholder.empty();
+     AttributedString text;
+     text.appendFragment(
+-        {.string = props.text.empty() ? props.placeholder : props.text,
++        {.string = empty ? " " : (props.text.empty() ? props.placeholder : props.text),
+          .textAttributes = props.getEffectiveTextAttributes(context.fontSizeMultiplier),
+          .parentShadowView = {}});
+     auto paragraph = props.paragraphAttributes;
      if (!props.multiline) {
        paragraph.maximumNumberOfLines = 1;
      }
@@ -951,6 +960,9 @@ index 33620e4..0232a98 100644
              {.pointScaleFactor = context.pointScaleFactor, .surfaceId = this->getSurfaceId()},
              constraints)
          .size;
++    if (empty) {
++      size.width = 0;
++    }
 +    if constexpr (Name == FantomAndroidTextInputName) {
 +      // The background insets of Pixel's EditText, which a style with its own padding replaces.
 +      // ponytail: a padding on one side only replaces both sides of that axis.
