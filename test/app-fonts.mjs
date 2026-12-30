@@ -151,15 +151,28 @@ try {
   assert.ok(!androidDiscovered.entries.includes(iosFont), 'Android should not include iOS-only fonts');
   assert.ok(androidDiscovered.entries.includes(`icons-ui-a98c7f19\n${nanoAssetsFont}`));
 
-  // Root-level plugins without expo wrapper
+  // Root-level plugins without expo wrapper + blank font path guard + depth-aware visited map
   const appRootPlugins = join(dir, 'app-root-plugins');
   const rootFont = placeFont(join(appRootPlugins, 'fonts/RootFont.ttf'));
+  const androidOnlyFont = placeFont(join(appRootPlugins, 'android-only/OnlyAndroid.ttf'));
+  const deepGlyphFont = placeFont(join(appRootPlugins, 'assets/a/b/c/d/e/deep.ttf'));
+  writeJson(join(appRootPlugins, 'assets/a/b/c/d/e/deep.glyphmap.json'), {m: {f: 'deep-glyph-family'}, g: {}});
   writeJson(join(appRootPlugins, 'app.json'), {
-    plugins: [['expo-font', {fonts: ['./fonts/RootFont.ttf']}]],
+    plugins: [
+      ['expo-font', {
+        fonts: ['', '   ', './fonts/RootFont.ttf'],
+        android: {fonts: ['./android-only/OnlyAndroid.ttf']},
+      }],
+      ['react-native-nano-icons', {
+        iconSets: [{outputDir: 'assets'}],
+      }],
+    ],
   });
   const rootDiscovered = discoverAppFonts(appRootPlugins, 'ios');
   assert.ok(rootDiscovered.entries.includes(rootFont), 'root-level plugins without expo wrapper should be supported');
-  console.log('ok  discoverAppFonts unit cases (expo-font, dirs, node_modules, variable fonts, root plugins, symlinks)');
+  assert.ok(!rootDiscovered.entries.includes(androidOnlyFont), 'blank font path must not resolve to app root and leak android-only fonts');
+  assert.ok(rootDiscovered.entries.includes(`deep-glyph-family\n${deepGlyphFont}`), 'depth-4 plugin scan of assets must not block depth-6 fallback scan');
+  console.log('ok  discoverAppFonts unit cases (expo-font, dirs, node_modules, variable fonts, root plugins, blank paths, depth tracking, symlinks)');
 
   // 2. Malformed app.json still discovers petasos/fonts and assets glyphmaps
   const appMalformed = join(dir, 'app-malformed');
@@ -174,6 +187,7 @@ try {
   //    - System fonts register FIRST (even if loadFont is called before launch)
   //    - Corrupt/LFS app font is skipped with warning without crashing launch
   //    - ExpoFontLoader.getLoadedFonts() reports registered app & manual fonts (and excludes corrupt ones)
+  //    - ExpoFontLoader.loadAsync() propagates rejection for corrupt fonts both before and after launch
   //    - Malformed loadFont inputs return false without crashing
   const manualFont = placeFont(join(dir, 'manual-load-font.ttf'));
   const probeJs = join(dir, 'probe.js');
@@ -188,19 +202,47 @@ try {
     const preLaunchQueued = globalThis.__petasos.loadFont('ManualCustomFont', ${JSON.stringify(manualFont)});
     const badNewline = globalThis.__petasos.loadFont('Bad\\nFamily', ${JSON.stringify(manualFont)});
     const badMissingPre = globalThis.__petasos.loadFont('MissingPre', '/nonexistent/font.ttf');
+    // Call ExpoFontLoader.loadAsync BEFORE launch with both a corrupt font and a valid font
+    const loader = globalThis.expo?.modules?.ExpoFontLoader;
+    let preAsyncBadRejected = false;
+    let preAsyncGoodResolved = false;
+    const preBadPromise = loader.loadAsync('PreCorruptAsync', ${JSON.stringify(lfsFont)}).then(
+      () => { preAsyncBadRejected = false; },
+      () => { preAsyncBadRejected = true; },
+    );
+    const preGoodPromise = loader.loadAsync('PreGoodAsync', ${JSON.stringify(manualFont)}).then(
+      () => { preAsyncGoodResolved = true; },
+    );
     globalThis.RN$AppRegistry = {
       getAppKeys: () => ['main'],
       runApplication: () => {
         const badMissingPost = globalThis.__petasos.loadFont('MissingPost', '/nonexistent/font.ttf');
-        const loaded = globalThis.expo?.modules?.ExpoFontLoader?.getLoadedFonts?.() ?? [];
-        globalThis.__probeResult = {
-          preLaunchQueued,
-          badNewline,
-          badMissingPre,
-          badMissingPost,
-          calls,
-          loaded,
-        };
+        let postAsyncBadRejected = false;
+        let postAsyncGoodResolved = false;
+        Promise.all([
+          preBadPromise,
+          preGoodPromise,
+          loader.loadAsync('PostCorruptAsync', ${JSON.stringify(lfsFont)}).then(
+            () => { postAsyncBadRejected = false; },
+            () => { postAsyncBadRejected = true; },
+          ),
+          loader.loadAsync('PostGoodAsync', ${JSON.stringify(manualFont)}).then(
+            () => { postAsyncGoodResolved = true; },
+          ),
+        ]).then(() => {
+          globalThis.__probeResult = {
+            preLaunchQueued,
+            badNewline,
+            badMissingPre,
+            badMissingPost,
+            preAsyncBadRejected,
+            preAsyncGoodResolved,
+            postAsyncBadRejected,
+            postAsyncGoodResolved,
+            calls,
+            loaded: loader.getLoadedFonts(),
+          };
+        });
       },
     };
   `);
@@ -211,9 +253,14 @@ try {
       '--app=' + app1, '--modules=expo', '--allow-mismatch',
     ], {cwd: root, env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''}});
     const {config, probe} = runFantom(hbc, {launch: true});
+    assert.ok(probe, `${platform}: probe result missing`);
     assert.equal(probe.preLaunchQueued, true);
     assert.equal(probe.badNewline, false, 'newline in family should be rejected');
     assert.equal(probe.badMissingPost, false, 'missing absolute path after launch should return false without crashing');
+    assert.equal(probe.preAsyncBadRejected, true, `${platform}: pre-launch ExpoFontLoader.loadAsync must reject corrupt font`);
+    assert.equal(probe.preAsyncGoodResolved, true, `${platform}: pre-launch ExpoFontLoader.loadAsync must resolve valid font`);
+    assert.equal(probe.postAsyncBadRejected, true, `${platform}: post-launch ExpoFontLoader.loadAsync must reject corrupt font`);
+    assert.equal(probe.postAsyncGoodResolved, true, `${platform}: post-launch ExpoFontLoader.loadAsync must resolve valid font`);
 
     // System fonts MUST be registered before ANY app font or pre-launch loadFont!
     const sysCount = config.fonts.length;
@@ -224,11 +271,15 @@ try {
     const nanoIdx = probe.calls.indexOf(`icons-ui-a98c7f19\n${nanoAssetsFont}`);
     assert.ok(nanoIdx >= sysCount, `${platform}: nano icon font must register after all system fonts`);
 
-    // ExpoFontLoader.getLoadedFonts() must report valid app/manual fonts and exclude corrupt LFS font
+    // ExpoFontLoader.getLoadedFonts() must report valid app/manual/async fonts and exclude corrupt fonts
     assert.ok(probe.loaded.includes('icons-ui-a98c7f19'), `${platform}: getLoadedFonts should include icons-ui-a98c7f19`);
     assert.ok(probe.loaded.includes('ManualCustomFont'), `${platform}: getLoadedFonts should include ManualCustomFont`);
+    assert.ok(probe.loaded.includes('PreGoodAsync'), `${platform}: getLoadedFonts should include PreGoodAsync`);
+    assert.ok(probe.loaded.includes('PostGoodAsync'), `${platform}: getLoadedFonts should include PostGoodAsync`);
     assert.ok(!probe.loaded.includes('lfs-broken-family'), `${platform}: corrupt LFS font must NOT appear in getLoadedFonts`);
     assert.ok(!probe.loaded.includes('MissingPre'), `${platform}: missing pre-launch font must NOT appear in getLoadedFonts`);
+    assert.ok(!probe.loaded.includes('PreCorruptAsync'), `${platform}: pre-launch corrupt loadAsync font must NOT appear in getLoadedFonts`);
+    assert.ok(!probe.loaded.includes('PostCorruptAsync'), `${platform}: post-launch corrupt loadAsync font must NOT appear in getLoadedFonts`);
     if (platform === 'android') {
       assert.ok(probe.loaded.includes('BrandFont'), 'Android getLoadedFonts should include BrandFont');
       assert.ok(probe.loaded.includes('VariableBrand'), 'Android getLoadedFonts should include VariableBrand');

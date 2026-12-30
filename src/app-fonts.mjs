@@ -27,18 +27,20 @@ function canonicalDir(dir) {
 }
 
 /**
- * Walks `dir` up to `maxDepth` levels, following symlinks safely via `visited` and capping directory visits.
+ * Walks `dir` up to `maxDepth` levels, following symlinks safely via `visited` (tracking max remaining depth)
+ * and capping directory visits.
  * @param {string} dir
  * @param {number} maxDepth
- * @param {Set<string>} visited
+ * @param {Map<string, number>} visited
  * @param {{count: number}} budget
  * @param {(filePath: string) => void} onFile
  */
 function walkFiles(dir, maxDepth, visited, budget, onFile) {
   if (maxDepth < 0 || budget.count >= MAX_SCAN_DIRS || !existsSync(dir)) return;
   const real = canonicalDir(dir);
-  if (visited.has(real)) return;
-  visited.add(real);
+  const prevDepth = visited.get(real);
+  if (prevDepth !== undefined && prevDepth >= maxDepth) return;
+  visited.set(real, maxDepth);
   budget.count++;
 
   let names;
@@ -87,11 +89,13 @@ export function discoverAppFonts(appDir, platform) {
 
   /** @param {string} rawPath */
   const resolveFontInput = rawPath => {
-    const direct = resolve(root, rawPath);
+    const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+    if (!trimmed) return null;
+    const direct = resolve(root, trimmed);
     if (existsSync(direct)) return direct;
-    if (!rawPath.startsWith('.') && !rawPath.startsWith('/')) {
+    if (!trimmed.startsWith('.') && !trimmed.startsWith('/')) {
       try {
-        return getRequire().resolve(rawPath);
+        return getRequire().resolve(trimmed);
       } catch {
         return null;
       }
@@ -123,7 +127,7 @@ export function discoverAppFonts(appDir, platform) {
       return;
     }
     if (st.isDirectory()) {
-      walkFiles(resolved, 6, new Set(), {count: 0}, filePath => registerFontFile(filePath, family));
+      walkFiles(resolved, 6, new Map(), {count: 0}, filePath => registerFontFile(filePath, family));
     } else if (st.isFile()) {
       registerFontFile(resolved, family);
     }
@@ -150,7 +154,7 @@ export function discoverAppFonts(appDir, platform) {
     }
   };
 
-  const glyphmapVisited = new Set();
+  const glyphmapVisited = new Map();
   const glyphmapBudget = {count: 0};
 
   // 1. app.json: expo-font & react-native-nano-icons plugins (supports both expo.plugins and root-level plugins)
@@ -188,8 +192,8 @@ export function discoverAppFonts(appDir, platform) {
         } else if (name === 'react-native-nano-icons') {
           const sets = Array.isArray(opts.iconSets) ? opts.iconSets : [];
           for (const set of sets) {
-            if (typeof set?.outputDir === 'string') {
-              walkFiles(resolve(root, set.outputDir), 4, glyphmapVisited, glyphmapBudget, addGlyphmap);
+            if (typeof set?.outputDir === 'string' && set.outputDir.trim()) {
+              walkFiles(resolve(root, set.outputDir.trim()), 4, glyphmapVisited, glyphmapBudget, addGlyphmap);
             }
           }
         }
@@ -200,7 +204,7 @@ export function discoverAppFonts(appDir, platform) {
   }
 
   // 2. petasos/fonts and .petasos/fonts drop-in directories (follows symlinked font files & subdirs safely)
-  const dropinVisited = new Set();
+  const dropinVisited = new Map();
   const dropinBudget = {count: 0};
   for (const rel of ['petasos/fonts', '.petasos/fonts']) {
     walkFiles(join(root, rel), 4, dropinVisited, dropinBudget, filePath => registerFontFile(filePath));

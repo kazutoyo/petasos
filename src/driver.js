@@ -1182,16 +1182,36 @@
       return false;
     }
   }
-  petasos.loadFont = (family, uri) => {
+  function resolveFontEntry(family, uri) {
     const cleanFamily = typeof family === 'string' ? family.trim() : '';
     const file = assets[uri] ?? (typeof uri === 'string' && uri.startsWith('/') ? uri : null);
-    if (!cleanFamily || /[\r\n]/.test(cleanFamily) || !file || /[\r\n]/.test(file)) return false;
-    const entry = `${cleanFamily}\n${file}`;
+    if (!cleanFamily || /[\r\n]/.test(cleanFamily) || !file || /[\r\n]/.test(file)) return null;
+    return {family: cleanFamily, entry: `${cleanFamily}\n${file}`};
+  }
+  petasos.loadFont = (family, uri) => {
+    const resolved = resolveFontEntry(family, uri);
+    if (!resolved) return false;
     if (!fontsReady) {
-      pendingFonts.push(entry);
+      pendingFonts.push(resolved);
       return true;
     }
-    return registerAppFont(entry);
+    return registerAppFont(resolved.entry);
+  };
+  petasos.loadFontAsync = (family, uri) => {
+    const file = assets[uri] ?? (typeof uri === 'string' && uri.startsWith('/') ? uri : null);
+    if (!file) return Promise.resolve();
+    const resolved = resolveFontEntry(family, uri);
+    if (!resolved) return Promise.reject(new Error(`Invalid font registration for "${String(family)}"`));
+    if (!fontsReady) {
+      return new Promise((resolve, reject) => pendingFonts.push({...resolved, resolve, reject}));
+    }
+    try {
+      host.registerFont(resolved.entry);
+      loadedFonts.add(resolved.family);
+      return Promise.resolve();
+    } catch (e) {
+      return Promise.reject(e);
+    }
   };
   // --- Permission dialogs. They stay open for the permissions that a test names. Nobody answers the others, so they are refused. ---
   const dialogs = [], touches = ['perform', 'fill', 'tapAt', 'swipe', 'type', 'press', 'dismissKeyboard', 'back'];
@@ -1236,7 +1256,20 @@
       for (const font of config.fonts) host.registerFont(font);
       fontsReady = true;
       for (const font of config.appFonts ?? []) registerAppFont(font);
-      while (pendingFonts.length) registerAppFont(pendingFonts.shift());
+      while (pendingFonts.length) {
+        const item = pendingFonts.shift();
+        if (item.resolve) {
+          try {
+            host.registerFont(item.entry);
+            loadedFonts.add(item.family);
+            item.resolve();
+          } catch (e) {
+            item.reject(e);
+          }
+        } else {
+          registerAppFont(item.entry);
+        }
+      }
       for (const [uri, path] of Object.entries(assets)) host.registerAsset(uri, path);
       initialUrl = petasos.linkingUrl = url;
       if (width != null || height != null || scale != null) {
