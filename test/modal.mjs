@@ -408,16 +408,22 @@ function edgeFixture() {
         return false;
       };
 
+      let openModalOnFocus = false;
       m.registerEventHandler((f, type, payload) => {
         if (type === 'topShow') state.shows.push(f.stateNode.canonical.currentProps.testID);
         else if (type === 'topTouchEnd') {
           const tid = f.stateNode?.canonical?.currentProps?.testID;
           if (tid) state.taps.push(tid);
         } else if (type === 'topScroll') state.scrollEvents++;
-        else if (type === 'topChange') state.textChanges.push(payload.text);
+        else if (type === 'topFocus' && openModalOnFocus) {
+          openModalOnFocus = false;
+          modalA.stateNode.canonical.currentProps = {...modalA.stateNode.canonical.currentProps, visible: true};
+          commit();
+        } else if (type === 'topChange') state.textChanges.push(payload.text);
       });
 
       globalThis.__edgeTest = {
+        setOpenModalOnFocus(v) { openModalOnFocus = v; },
         setVisible(which, visible) {
           const target = which === 'a' ? modalA : modalB;
           target.stateNode.canonical.currentProps = {...target.stateNode.canonical.currentProps, visible};
@@ -531,6 +537,16 @@ async function runEdgeCases(platform) {
         assert.ok(px[0] > 230 && px[1] > 110 && px[1] < 160 && px[2] < 30,
           `${platform}: expected Modal A orange on top at (10,10), got rgba(${px})`);
       }
+
+      // 7. If onFocus opens a modal during fill(), fill() must NOT edit the newly covered input.
+      await sendRaw(`__edgeTest.setVisible("a", false); __edgeTest.setVisible("b", false); $$petasos("advance", {ms: 16})`);
+      assert.equal((await cmd('dismissKeyboard', {})).ok, true);
+      await sendRaw(`__edgeTest.setOpenModalOnFocus(true); $$petasos("advance", {ms: 16})`);
+      const fillOnFocus = await cmd('fill', {id: bgInput.id, text: 'blocked'});
+      assert.equal(fillOnFocus.ok, false, `${platform}: fill() must fail if onFocus opens a modal`);
+      assert.equal(fillOnFocus.code, 'NOT_ACTIONABLE');
+      const repFinal = await cmd('report', {});
+      assert.deepEqual(repFinal.value.expo.textChanges, [], `${platform}: input covered by onFocus modal must not receive text`);
     } finally {
       child.kill();
     }

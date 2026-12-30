@@ -1215,7 +1215,10 @@
       const above = topPresented();
       if (above && !within(f, above)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
       if (focused !== Number(id)) { scrollIntoView(id); tapAt(actionable(id)); }
-      change(get(id), text);
+      if (topWindow()) covered();
+      const target = get(id), nowAbove = topPresented();
+      if (nowAbove && !within(target, nowAbove)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+      change(target, text);
       advance(FRAME);
     },
     tapAt,
