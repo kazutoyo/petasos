@@ -765,7 +765,7 @@
   function tapAt(point, ms = 48) {
     if (topWindow()) return tapWindow(topWindow(), point);
     let f = hit(point);
-    if ((!activeModalContent() || topPresented() !== activeModalContent()) && petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
+    if (petasos.outside?.(f, point, activeModalContent())) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
     const item = headerAt(f, point);
     if (item) return pressItem({...item, states: item.node.states}, point);
@@ -1097,8 +1097,9 @@
   }
   function scrollIntoView(id) {
     settle(id);
-    const boundary = topPresented();
-    for (let p = parentView(holder(id)); p; p = parentView(p)) {
+    const target = holder(id), boundary = topPresented();
+    if (boundary && !within(target, boundary)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+    for (let p = parentView(target); p; p = parentView(p)) {
       const s = isScroll(p) && scrollInfo(p);
       if (s) {
         const r = headerItems.get(id)?.node.rect ?? rectOf(get(id));
@@ -1195,7 +1196,12 @@
       if (kind === 'scrollIntoView') return scrollIntoView(id);
       if (kind === 'blur') return blur(f);
       if (kind === 'clear') return commands.fill({id, text: ''});
-      if (kind === 'focus') { if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} cannot take focus`); return focus(f); }
+      if (kind === 'focus') {
+        if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} cannot take focus`);
+        const above = topPresented();
+        if (above && !within(f, above)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+        return focus(f);
+      }
       if (!['tap', 'doubleTap', 'longPress'].includes(kind)) fail('UNSUPPORTED', kind);
       scrollIntoView(id);
       const point = actionable(id);
@@ -1204,7 +1210,10 @@
     },
     fill({id, text}) {
       if (topWindow()) covered();
-      if (!isInput(get(id))) fail('NOT_ACTIONABLE', `view ${id} is not a text input`);
+      const f = get(id);
+      if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} is not a text input`);
+      const above = topPresented();
+      if (above && !within(f, above)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
       if (focused !== Number(id)) { scrollIntoView(id); tapAt(actionable(id)); }
       change(get(id), text);
       advance(FRAME);

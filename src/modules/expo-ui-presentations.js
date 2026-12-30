@@ -8,9 +8,9 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
   const current = p.popup = () => popup && view.find(popup.tag);
   p.presented = () => current() ?? presented?.();
   p.menuOpen = () => !!(current() && popup.menu);
-  p.outside = (f, point) => {
+  p.outside = (f, point, root) => {
     const top = current();
-    if (!top) return outside?.(f, point);
+    if (!top) return outside?.(f, point, root);
     if (f && view.within(f, top)) return false;
     popup.dismiss();
     return true;

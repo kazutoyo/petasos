@@ -394,7 +394,11 @@ function edgeFixture() {
 
       // Simulate a covered navigation header button and a covered screens outside-tap handler.
       const prevOutside = __petasos.outside;
-      __petasos.outside = (f, pt) => { state.outsideTapped++; return prevOutside ? prevOutside(f, pt) : true; };
+      __petasos.outside = (f, pt, root) => {
+        if (root && !__petasos.view.within(scroller, root)) return false;
+        state.outsideTapped++;
+        return prevOutside ? prevOutside(f, pt, root) : true;
+      };
       __petasos.views[SCROLL] = () => {
         __petasos.headerItems.set('bg-back', {
           screen: scroller,
@@ -482,10 +486,21 @@ async function runEdgeCases(platform) {
       await sendRaw(`__edgeTest.setVisible("b", true); $$petasos("advance", {ms: 16})`);
       await sendRaw(`__edgeTest.setVisible("a", true); $$petasos("advance", {ms: 16})`);
 
-      // 3. Typing into covered background input must fail closed with NOT_ACTIONABLE.
+      // 3. Typing, fill(), clear, and scrollIntoView on covered background targets must fail closed with NOT_ACTIONABLE.
       const typed = await cmd('type', {text: 'x'});
       assert.equal(typed.ok, false, `${platform}: typing behind modal must fail`);
       assert.equal(typed.code, 'NOT_ACTIONABLE');
+      const filled = await cmd('fill', {id: bgInput.id, text: 'secret'});
+      assert.equal(filled.ok, false, `${platform}: fill() on covered focused input must fail`);
+      assert.equal(filled.code, 'NOT_ACTIONABLE');
+      const cleared = await cmd('perform', {id: bgInput.id, kind: 'clear'});
+      assert.equal(cleared.ok, false, `${platform}: clear on covered focused input must fail`);
+      assert.equal(cleared.code, 'NOT_ACTIONABLE');
+      const bgVisible = findNode(obs0.value.root, n => n.testId === 'bg-visible');
+      assert.ok(bgVisible, `${platform}: bg-visible should exist`);
+      const scrolled = await cmd('perform', {id: bgVisible.id, kind: 'scrollIntoView'});
+      assert.equal(scrolled.ok, false, `${platform}: scrollIntoView on covered background node must fail`);
+      assert.equal(scrolled.code, 'NOT_ACTIONABLE');
 
       // 4. Tapping Modal A button (overlapping bg header + bg screens outside + inside bg ScrollView):
       //    must hit modal-a-btn, must NOT trigger header or outside handler, must NOT scroll background ScrollView.

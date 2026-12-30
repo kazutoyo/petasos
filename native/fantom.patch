@@ -1241,7 +1241,7 @@ index ade18f3..e4795e2 100644
  SkBitmap renderSurface(
      const StubViewTree& tree,
      const AssetPathMap& assetPaths) {
-@@ -437,9 +465,34 @@ SkBitmap renderSurface(
+@@ -437,9 +465,33 @@ SkBitmap renderSurface(
    surface.eraseColor(SK_ColorTRANSPARENT);
    SkCanvas canvas(surface);
    canvas.scale(scale, scale);
@@ -1249,22 +1249,21 @@ index ade18f3..e4795e2 100644
    for (const auto& child : root.children) {
      paintView(canvas, *child, assetPaths);
    }
-+  // petasos: order presented views by presentation order (stable for equal order).
-+  for (size_t i = 1; i < raised.size(); i++) {
-+    auto cur = raised[i];
-+    const auto* pc = presentation(cur.first->tag);
-+    double ord = pc ? number(*pc, "order") : 0.0;
-+    size_t j = i;
-+    while (j > 0) {
-+      const auto* pp = presentation(raised[j - 1].first->tag);
-+      if ((pp ? number(*pp, "order") : 0.0) <= ord) break;
-+      raised[j] = raised[j - 1];
-+      j--;
-+    }
-+    raised[j] = cur;
-+  }
-+  // petasos: by index, because a presented view can present another one.
++  // petasos: pick the next lowest presentation order each step, because painting a raised view can append another.
 +  for (size_t i = 0; i < raised.size(); i++) {
++    size_t best = i;
++    const auto* pb = presentation(raised[i].first->tag);
++    double bestOrd = pb ? number(*pb, "order") : 0.0;
++    for (size_t j = i + 1; j < raised.size(); j++) {
++      const auto* pj = presentation(raised[j].first->tag);
++      double ord = pj ? number(*pj, "order") : 0.0;
++      if (ord < bestOrd) { best = j; bestOrd = ord; }
++    }
++    if (best != i) {
++      auto cur = raised[best];
++      for (size_t j = best; j > i; j--) raised[j] = raised[j - 1];
++      raised[i] = cur;
++    }
 +    const auto [view, matrix] = raised[i];
 +    const auto* presented = presentation(view->tag);
 +    canvas.setMatrix(presented && number(*presented, "screen") != 0 ? SkMatrix::Scale(scale, scale) : matrix);
