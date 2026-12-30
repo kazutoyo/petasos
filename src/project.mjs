@@ -98,10 +98,10 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const hbc = outPath ? resolve(outPath) : join(out, platform + '.hbc');
   mkdirSync(out, {recursive: true});
   mkdirSync(dirname(hbc), {recursive: true});
-  // One cache stamp per canonical output path (independent of platform, symlinks, or explicit --out) so reusing an output path
-  // never serves stale bytecode, while keeping all intermediates strictly under petasos/build/.
-  const canonicalOut = realpathSync(out);
-  const canonicalHbc = join(realpathSync(dirname(hbc)), basename(hbc));
+  // One cache stamp per canonical output path (independent of platform, symlinks, case aliases, or explicit --out),
+  // while keeping all intermediates strictly under petasos/build/.
+  const canonicalOut = realpathSync.native(out);
+  const canonicalHbc = existsSync(hbc) ? realpathSync.native(hbc) : join(realpathSync.native(dirname(hbc)), basename(hbc));
   const defaultIos = join(canonicalOut, 'ios.hbc'), defaultAndroid = join(canonicalOut, 'android.hbc');
   const slot = canonicalHbc === defaultIos ? 'ios' : canonicalHbc === defaultAndroid ? 'android' : `out-${createHash('sha256').update(canonicalHbc).digest('hex').slice(0, 12)}`;
   const js = join(out, `${slot}.js`), stamp = join(out, `${slot}.key`), assets = join(out, `assets-${slot}`);
@@ -123,7 +123,9 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const embeddedAssets = platform === 'android' ? assetFiles.filter(f => /\/drawable[^/]*\/.*\.xml$/.test(f.replaceAll('\\', '/'))) : [];
   for (const file of [js, ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
   const key = hash.digest('hex');
-  if (!existsSync(hbc) || !existsSync(stamp) || readFileSync(stamp, 'utf8') !== key) {
+  const hashFile = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const cacheHit = existsSync(hbc) && existsSync(stamp) && readFileSync(stamp, 'utf8') === `${key}\n${hashFile(hbc)}`;
+  if (!cacheHit) {
     rmSync(stamp, {force: true});
     const modulesArg = resolvedModules.ids.length ? resolvedModules.ids.join(',') : 'core';
     const args = [
@@ -135,7 +137,7 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
     ];
     const packed = await child(process.execPath, args, {quiet: true});
     if (packed.code) throw new Error(`petasos could not pack the bundle for ${platform}:\n${packed.out.trim().slice(-3000)}`);
-    writeFileSync(stamp, key);
+    writeFileSync(stamp, `${key}\n${hashFile(hbc)}`);
     times.push(`packed in ${seconds(start)}`);
   }
   if (times.length) (quiet ? console.error : console.log)(`${platform}: ${times.join(', ')}`);

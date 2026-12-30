@@ -371,7 +371,7 @@ try {
     const b4 = runCli(['build', '--platform', 'android'], {PETASOS_MODULES: 'core'});
     assert.equal(b4.status, 0, b4.stdout + b4.stderr);
     assert.match(b4.stdout, /packed in/);
-    assert.equal(readFileSync(join(appDir, 'petasos/build/android.key'), 'utf8'), key1);
+    assert.equal(readFileSync(join(appDir, 'petasos/build/android.key'), 'utf8').split('\n')[0], key1.split('\n')[0]);
 
     // Unknown module in CLI fails cleanly
     const bad = runCli(['build', '--platform', 'android', '--modules', 'does-not-exist']);
@@ -446,6 +446,19 @@ try {
     const backToCore2 = runCli(['build', '--platform', 'android', '--modules', 'core']);
     assert.equal(backToCore2.status, 0, backToCore2.stdout + backToCore2.stderr);
     assert.match(backToCore2.stdout, /packed in/);
+
+    // Case-insensitive alias (e.g. ANDROID.hbc / BUILD/android.hbc on macOS) or external overwrite must never return stale bytecode
+    const upperAlias = join(appDir, 'petasos/BUILD/ANDROID.hbc');
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'core']).status, 0);
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'expo', '--out', upperAlias]).status, 0);
+    const backToCore3 = runCli(['build', '--platform', 'android', '--modules', 'core']);
+    assert.equal(backToCore3.status, 0, backToCore3.stdout + backToCore3.stderr);
+    const hasExpoCheck = spawnSync(tester, ['--bundlePath', defaultAndroidHbc, '--interactive', '--minLogLevel', 'error'], {
+      encoding: 'utf8',
+      input: ['print("HAS_EXPO:" + (typeof globalThis.expo !== "undefined"))'].map(c => c.length + '\n' + c).join(''),
+    });
+    assert.equal(hasExpoCheck.status, 0, hasExpoCheck.stderr || hasExpoCheck.stdout);
+    assert.match(hasExpoCheck.stdout, /HAS_EXPO:false/);
   }
 
   // 6. pack.mjs strict CLI flag validation
