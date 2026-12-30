@@ -482,7 +482,7 @@
       else if (entry.layer === 'screen') screens.push({entry, view});
     }
     if (popups.length) return popups.at(-1);
-    if (!opts.ignoreMenu && petasos.popup?.()) return {entry: null, view: petasos.popup()};
+    if (!(opts.ignoreMenu && petasos.menuOpen?.()) && petasos.popup?.()) return {entry: null, view: petasos.popup()};
     const modal = modalsActive.at(-1) ?? null;
     if (modal) {
       const innerScreens = screens.filter(s => within(s.view, modal.view));
@@ -496,20 +496,16 @@
     return legacyScreen ? {entry: null, view: legacyScreen} : null;
   }
   const topPresented = () => activePresentation()?.view ?? null;
-  const keyboardBarrier = () => {
-    const active = activePresentation({ignoreMenu: true});
-    if (!active) return null;
-    if (active.entry == null && petasos.menuOpen?.()) return activeModalContent();
-    return active.view;
-  };
+  const keyboardBarrier = () => activePresentation({ignoreMenu: true})?.view ?? null;
   function handleOutside(target, point) {
     const active = activePresentation();
-    if (active?.entry?.outside?.({target, point, root: null})) return true;
-    if (active?.entry?.layer === 'popup') return false;
+    if (active?.entry?.layer === 'popup' || active?.entry?.layer === 'screen') {
+      return !!active.entry.outside?.({target, point, root: null});
+    }
     const modalRoot = activeModalContent();
     if (!petasos.popup?.()) {
       for (const entry of [...presentations.values()].reverse()) {
-        if (entry === active?.entry || entry.layer !== 'screen' || !entry.outside) continue;
+        if (entry.layer !== 'screen' || !entry.outside) continue;
         if (entry.outside({target, point, root: modalRoot})) return true;
       }
     }
@@ -1295,6 +1291,14 @@
       if (petasos.dismissPopup?.()) { committed = true; flush(); advance(FRAME); return; }
       const modal = activeModal();
       if (modal) {
+        if (ios) {
+          if (active?.entry?.layer === 'screen' && active.entry.back?.({root: modal}) === 'handled') { committed = true; flush(); advance(FRAME); return; }
+          for (const entry of [...presentations.values()].reverse()) {
+            if (entry === active?.entry || entry.layer !== 'screen') continue;
+            if (entry.back?.({root: modal}) === 'handled') { committed = true; flush(); advance(FRAME); return; }
+          }
+          if (petasos.swipeBack?.(modal)) { committed = true; flush(); advance(FRAME); return; }
+        }
         const mp = propsOf(modal);
         if (!ios || mp.allowSwipeDismissal === true || ['pageSheet', 'formSheet'].includes(mp.presentationStyle)) {
           host.enqueueNativeEvent(modal.stateNode.node, 'requestClose', {target: tagOf(modal)}, DISCRETE);
@@ -1303,12 +1307,6 @@
           advance(FRAME);
           return;
         }
-        if (active?.entry?.layer === 'screen' && active.entry.back?.({root: modal}) === 'handled') { committed = true; flush(); advance(FRAME); return; }
-        for (const entry of [...presentations.values()].reverse()) {
-          if (entry === active?.entry || entry.layer !== 'screen') continue;
-          if (entry.back?.({root: modal}) === 'handled') { committed = true; flush(); advance(FRAME); return; }
-        }
-        if (petasos.swipeBack?.(modal)) { committed = true; flush(); advance(FRAME); return; }
         fail('NOT_ACTIONABLE', 'there is no screen to go back to');
       }
       if (ios) {

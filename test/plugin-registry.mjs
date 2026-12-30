@@ -319,4 +319,74 @@ for (const platform of ['ios', 'android']) {
   assert.deepEqual(collectLabels(env.call('observe', {}).value.root), ['V1', 'V2']);
 }
 
+// 7. Legacy non-menu popup blocks typing into covered background input
+for (const platform of ['ios', 'android']) {
+  const env = boot(platform);
+  const bgInput = env.makeFiber(platform === 'ios' ? 'RCTSinglelineTextInputView' : 'AndroidTextInput', 900, {accessible: true, text: ''});
+  const sheet = env.makeFiber('RCTView', 901, {}, [env.makeFiber('RCTView', 902, {accessible: true, accessibilityLabel: 'Sheet'})]);
+  env.commit(env.makeFiber('RCTView', 1, {}, [bgInput, sheet]));
+  assert.equal(env.call('perform', {id: '900', kind: 'focus'}).ok, true);
+  env.p.popup = () => sheet;
+  env.p.menuOpen = () => false;
+  const blocked = env.call('type', {text: 'z'});
+  assert.equal(blocked.ok, false, `${platform}: legacy non-menu popup must block background typing`);
+  assert.equal(blocked.code, 'NOT_ACTIONABLE');
+}
+
+// 8. Covered screen must NOT intercept taps inside the active top screen
+{
+  const env = boot('ios');
+  const aBtn = env.makeFiber('RCTView', 911, {accessible: true, accessibilityLabel: 'A'});
+  const screenA = env.makeFiber('RCTView', 910, {}, [aBtn]);
+  const bBtn = env.makeFiber('RCTView', 921, {accessible: true, accessibilityLabel: 'B'});
+  const screenB = env.makeFiber('RCTView', 920, {}, [bBtn]);
+  env.commit(env.makeFiber('RCTView', 1, {}, [screenA, screenB]));
+
+  let aOutside = 0, bOutside = 0;
+  env.p.registerPresentation({
+    id: 'screen.a', layer: 'screen', current: () => screenA,
+    outside: () => { aOutside++; return true; },
+  });
+  env.p.registerPresentation({
+    id: 'screen.b', layer: 'screen', current: () => screenB,
+    outside: ({target}) => { if (target && env.p.view.within(target, screenB)) return false; bOutside++; return true; },
+  });
+
+  env.setHit(bBtn);
+  assert.equal(env.call('tapAt', {x: 50, y: 50}).ok, true);
+  assert.equal(bOutside, 0, 'inside tap on screen B should not trigger B outside');
+  assert.equal(aOutside, 0, 'covered screen A must not intercept inside tap on screen B');
+  assert.ok(env.dispatched.some(e => e.type === 'touchEnd' && e.payload.target === 921), 'tap must reach bBtn');
+}
+
+// 9. Dismissible iOS pageSheet modal still pops active descendant screen on back() before requestClose
+{
+  const env = boot('ios');
+  const innerBtn = env.makeFiber('RCTView', 931, {accessible: true, accessibilityLabel: 'Inner'});
+  const inner = env.makeFiber('RCTView', 930, {}, [innerBtn]);
+  const content = env.makeFiber('RCTView', 932, {}, [inner]);
+  const modal = env.makeFiber('RCTModalHostView', 933, {visible: true, presentationStyle: 'pageSheet'}, [content]);
+  env.commit(env.makeFiber('RCTView', 1, {}, [modal]));
+  env.call('advance', {ms: 16});
+
+  let innerOpen = true;
+  env.p.registerPresentation({
+    id: 'inner.stack', layer: 'screen', current: () => (innerOpen ? inner : null),
+    back: ({root}) => {
+      if (!innerOpen || (root && !env.p.view.within(inner, root))) return 'pass';
+      innerOpen = false;
+      return 'handled';
+    },
+  });
+
+  // First back() pops inner screen, NOT the parent pageSheet modal
+  assert.equal(env.call('back', {}).ok, true);
+  assert.equal(innerOpen, false);
+  assert.equal(env.dispatched.some(e => e.type === 'requestClose'), false, 'parent modal must not close while inner screen handles back');
+
+  // Second back() now dispatches requestClose to the pageSheet modal
+  assert.equal(env.call('back', {}).ok, true);
+  assert.equal(env.dispatched.some(e => e.type === 'requestClose'), true, 'second back should requestClose pageSheet modal');
+}
+
 console.log('ok  plugin-registry');
