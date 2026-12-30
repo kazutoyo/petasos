@@ -1,13 +1,19 @@
 // Mocks for the platform modules of common UI/device libraries: react-native-keyboard-controller,
 // react-native-edge-to-edge, and react-native-device-info.
 (() => {
-  const {modules, device} = globalThis.__petasos, emitter = {addListener() {}, removeListeners() {}};
+  const p = globalThis.__petasos, {modules, device} = p, emitter = {addListener() {}, removeListeners() {}};
   const nothing = names => Object.fromEntries(names.map(name => [name, () => {}]));
-  const unsupported = (module, names) => Object.fromEntries(names.map(name => [name, () => globalThis.__petasos.unsupported(`${module}.${name}`)]));
+  const unsupported = (module, names) => Object.fromEntries(names.map(name => [name, () => p.unsupported(`${module}.${name}`)]));
 
-  globalThis.__petasos.plain.add('KeyboardControllerView');
-  modules.KeyboardController = {...emitter, ...nothing(['setInputMode', 'setDefaultMode', 'preload', 'setTranslucent']), ...unsupported('KeyboardController', ['setFocusTo', 'viewPositionInWindow']),
-    getConstants: () => ({keyboardBorderRadius: 0}), dismiss: () => globalThis.__petasos.dismissKeyboard()};
+  p.plain.add('KeyboardControllerView');
+  modules.KeyboardController = {...emitter, ...nothing(['setInputMode', 'setDefaultMode', 'preload', 'setTranslucent']), ...unsupported('KeyboardController', ['setFocusTo']),
+    getConstants: () => ({keyboardBorderRadius: 0}), dismiss: () => p.dismissKeyboard(),
+    async viewPositionInWindow(tag) {
+      const f = typeof tag === 'number' && Number.isFinite(tag) ? p.view.find(tag) : null;
+      if (!f) throw Object.assign(new Error(`View with tag ${String(tag)} not found`), {code: 'E_VIEW_NOT_FOUND'});
+      const {x, y, width, height} = p.view.rect(f);
+      return {x, y, width, height};
+    }};
   modules.StatusBarManagerCompat = nothing(['setColor', 'setTranslucent', 'setHidden', 'setStyle']);
   if (globalThis.__petasosConfig.platform === 'android') modules.RNEdgeToEdge = nothing(['onColorSchemeChange', 'setStatusBarStyle', 'setNavigationBarStyle', 'setStatusBarHidden', 'setNavigationBarHidden', 'setNavigationBarContrastEnforced']);
 

@@ -6,6 +6,25 @@
 
   // ponytail: expo-image shows an image at once instead of fading it in, and ignores `placeholder` and `contentPosition`.
   const EXPO_IMAGE = 'ViewManagerAdapter_ExpoImage';
+  // Provide directEventTypes so Fabric dispatches onLoadStart / onLoad / onError to ExpoImage
+  // (ExpoImage.tsx synthesizes onLoadEnd from onLoad and onError, so native does not emit onLoadEnd).
+  (p.viewConfigs ??= Object.create(null)).ExpoImage = () => ({
+    validAttributes: {
+      source: true, placeholder: true, contentFit: true, contentPosition: true,
+      placeholderContentFit: true, tintColor: true, blurRadius: true, transition: true,
+      priority: true, cachePolicy: true, recyclingKey: true, allowDownscaling: true,
+      autoplay: true, decodeFormat: true, enableLiveTextInteraction: true,
+      accessible: true, accessibilityLabel: true,
+      onLoadStart: true, onLoad: true, onError: true, onProgress: true, onDisplay: true,
+    },
+    directEventTypes: {
+      topLoadStart: {registrationName: 'onLoadStart'},
+      topLoad: {registrationName: 'onLoad'},
+      topError: {registrationName: 'onError'},
+      topProgress: {registrationName: 'onProgress'},
+      topDisplay: {registrationName: 'onDisplay'},
+    },
+  });
   views[EXPO_IMAGE] = f => {
     const source = sourceOf(view.props(f).source);
     return image(f, source, (type, found, now = f) => view.emit(now, type,
