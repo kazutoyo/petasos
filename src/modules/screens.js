@@ -2,6 +2,7 @@
 // ponytail: every transition takes the same time.
 (() => {
   const p = globalThis.__petasos, {device, view, views, covers, draws} = p, {layout} = p.safeArea;
+  p.modules.RNSModule = {};
 
   // Screens and the rest draw nothing themselves. The new stack, split views, form sheets, footers and search bars are missing.
   for (const name of ['Screen', 'ScreenContainer', 'ScreenNavigationContainer', 'ScreenContentWrapper', 'ScreenStackHeaderConfig', 'ScreenStackHeaderSubview', 'ModalScreen', 'ScrollToTopGuard', 'ScrollViewMarker']) p.plain.add('RNS' + name);

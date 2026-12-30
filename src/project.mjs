@@ -7,6 +7,7 @@ import {dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
+import {resolveModules} from './resolve-modules.mjs';
 
 const src = import.meta.dirname;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -82,9 +83,10 @@ async function host(app, {allowMismatch} = {}) {
 
 // Metro runs unless told not to, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
 // packed again when it, a mock, embedded assets, host or petasos is another one.
-/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean, quiet?: boolean}} [opts] */
-async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch, quiet} = {}) {
+/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean, quiet?: boolean, modules?: string}} [opts] */
+async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch, quiet, modules} = {}) {
   const app = dirname(project);
+  const resolvedModules = resolveModules({appDir: app, modulesSpec: modules});
   const out = join(project, 'build'), js = join(out, platform + '.js'), hbc = join(out, platform + '.hbc'), assets = join(out, 'assets-' + platform), stamp = join(out, platform + '.key');
   mkdirSync(out, {recursive: true});
   let start = performance.now();
@@ -100,15 +102,16 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const assetFiles = existsSync(assets) ? files(assets) : [];
   const compilerStat = statSync(hostInfo.compiler);
   const hash = createHash('sha256').update(JSON.stringify([
-    platform, hostInfo.dir, pinned.tag, hostInfo.manifest, compilerStat.size, compilerStat.mtimeMs, !!optimize, appVersions(app), assetFiles,
+    platform, hostInfo.dir, pinned.tag, hostInfo.manifest, compilerStat.size, compilerStat.mtimeMs, !!optimize, appVersions(app), resolvedModules.ids, resolvedModules.expoPrelude, assetFiles,
   ]));
   const embeddedAssets = platform === 'android' ? assetFiles.filter(f => /\/drawable[^/]*\/.*\.xml$/.test(f.replaceAll('\\', '/'))) : [];
   for (const file of [js, ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
   const key = hash.digest('hex');
   if (!existsSync(hbc) || !existsSync(stamp) || readFileSync(stamp, 'utf8') !== key) {
     rmSync(stamp, {force: true});
+    const modulesArg = resolvedModules.ids.length ? resolvedModules.ids.join(',') : 'core';
     const args = [
-      join(src, 'pack.mjs'), platform, js, hbc, '--app=' + app,
+      join(src, 'pack.mjs'), platform, js, hbc, '--app=' + app, '--modules=' + modulesArg,
       ...(existsSync(assets) ? ['--assets=' + assets] : []),
       ...(optimize ? ['--optimize'] : []),
       ...(allowMismatch ? ['--allow-mismatch'] : []),
@@ -123,12 +126,12 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   return hbc;
 }
 export async function build(...args) {
-  const {rest, optimize, 'allow-mismatch': allowMismatch, ...found} = options(args, ['--optimize', '--allow-mismatch'], ['--platform']), project = findProject(process.cwd());
+  const {rest, optimize, 'allow-mismatch': allowMismatch, modules, ...found} = options(args, ['--optimize', '--allow-mismatch'], ['--platform', '--modules']), project = findProject(process.cwd());
   if (rest.length) throw new Error(`petasos build does not take ${rest[0]}`);
   const platforms = found.platform ? [platformOf(found)] : process.platform === 'darwin' ? ['ios', 'android'] : ['android'];
   const hostInfo = await host(dirname(project), {allowMismatch});
-  if (availableParallelism() > 4) await Promise.all(platforms.map(p => bundle(project, p, hostInfo, {optimize, allowMismatch})));
-  else for (const p of platforms) await bundle(project, p, hostInfo, {optimize, allowMismatch}); // two Metros need twice the memory
+  if (availableParallelism() > 4) await Promise.all(platforms.map(p => bundle(project, p, hostInfo, {optimize, allowMismatch, modules})));
+  else for (const p of platforms) await bundle(project, p, hostInfo, {optimize, allowMismatch, modules}); // two Metros need twice the memory
 }
 
 // Opens the app, and goes on where a test would fail.
@@ -195,13 +198,13 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   return !failed && !unsupported.length;
 }
 export async function open(...args) {
-  const {rest: [link, more], 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, ...found} = options(
+  const {rest: [link, more], 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = options(
     args,
     ['--allow-mismatch', '--json'],
-    ['--platform', '--device', '--color-scheme', '--clock', '--initial-props'],
+    ['--platform', '--device', '--color-scheme', '--clock', '--initial-props', '--modules'],
   );
   if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) {
-    throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--json] [--allow-mismatch]');
+    throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]');
   }
   let initialProps;
   if (initialPropsRaw !== undefined) {
@@ -219,7 +222,7 @@ export async function open(...args) {
   const deviceEnv = explicitDevice ? mergeDeviceEnvs(inheritedDevice, explicitDevice, {platform}) : undefined;
   const normalizedClock = resolveClockOption(clock);
   const hostInfo = await host(dirname(project), {allowMismatch});
-  await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json});
+  await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules});
   if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock, initialProps}), {json: !!json})) process.exitCode = 1;
 }
 

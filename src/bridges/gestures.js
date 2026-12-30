@@ -1,5 +1,6 @@
 (function () {
   const p = globalThis.__petasos, native = p.native.RNGestureHandlerModule;
+  p.plain.add('RNGestureHandlerRootView').add('RNGestureHandlerDetector').add('RNGestureHandlerButton');
   if (!native) return;
   const {find, props, rect, emit} = p.view, ios = globalThis.__petasosConfig.platform === 'ios';
   const handlers = new Map();

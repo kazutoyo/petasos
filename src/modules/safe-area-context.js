@@ -1,6 +1,9 @@
 // The native half of react-native-safe-area-context's provider and views.
 (() => {
-  const p = globalThis.__petasos, {view, views} = p, {insetsOf, layout} = p.safeArea;
+  const p = globalThis.__petasos, {device, modules, view, views} = p, {insetsOf, layout} = p.safeArea;
+  const insets = {top: device.insets.top, right: device.insets.right ?? 0, bottom: device.insets.bottom, left: device.insets.left ?? 0};
+  modules.RNCSafeAreaContext = {getConstants: () => ({initialWindowMetrics: {insets, verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets,
+    get frame() { return {x: 0, y: 0, width: device.width, height: device.height}; }}})};
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const measured = new Map(); // provider tag -> what it was told last
 
