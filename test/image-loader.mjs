@@ -152,14 +152,17 @@ try {
     writeFileSync(js, `
       (async () => {
         const cfg = globalThis.expo.getViewConfig('ExpoImage', 'default');
-        const missingPos = await nativeModuleProxy.KeyboardController.viewPositionInWindow(99999);
+        let missingCode = null;
+        try { await nativeModuleProxy.KeyboardController.viewPositionInWindow(99999); } catch (e) { missingCode = e?.code ?? null; }
+        let nonNumberCode = null;
+        try { await nativeModuleProxy.KeyboardController.viewPositionInWindow('42'); } catch (e) { nonNumberCode = e?.code ?? null; }
         const origFind = __petasos.view.find, origRect = __petasos.view.rect;
         __petasos.view.find = tag => (tag === 42 ? {tag: 42} : origFind(tag));
         __petasos.view.rect = f => (f?.tag === 42 ? {x: 10, y: 20, width: 300, height: 44} : origRect(f));
         const foundPos = await nativeModuleProxy.KeyboardController.viewPositionInWindow(42);
         __petasos.view.find = origFind;
         __petasos.view.rect = origRect;
-        globalThis.__extraResult = {cfg, missingPos, foundPos};
+        globalThis.__extraResult = {cfg, missingCode, nonNumberCode, foundPos};
       })();
     `);
     execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, js, hbc], {cwd: root, env: {...process.env, PETASOS_RN: process.env.PETASOS_RN ?? join(root, '.rn')}});
@@ -175,7 +178,8 @@ try {
     assert.equal(extra.cfg?.directEventTypes?.topError?.registrationName, 'onError');
     assert.equal(extra.cfg?.directEventTypes?.topLoadStart?.registrationName, 'onLoadStart');
     assert.equal(extra.cfg?.directEventTypes?.topLoadEnd, undefined);
-    assert.deepEqual(extra.missingPos, {x: 0, y: 0, width: 0, height: 0});
+    assert.equal(extra.missingCode, 'E_VIEW_NOT_FOUND');
+    assert.equal(extra.nonNumberCode, 'E_VIEW_NOT_FOUND');
     assert.deepEqual(extra.foundPos, {x: 10, y: 20, width: 300, height: 44});
   }
   console.log('ok  ExpoImage viewConfig & KeyboardController.viewPositionInWindow');
