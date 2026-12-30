@@ -47,7 +47,7 @@
     isDocumentScannerAvailable: false,
     toggleRecordingAsyncAvailable: false,
     dismissScanner: later(),
-    ...(ios && {getAvailableVideoCodecsAsync: later([])}),
+    getAvailableVideoCodecsAsync: ios ? later([]) : undefined,
   });
   module('ExpoImage', {prefetch: later(true), clearDiskCache: later(true), clearMemoryCache: later(true), configureCache() {}, getCachePathAsync: later(null)});
 
