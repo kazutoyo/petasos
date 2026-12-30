@@ -482,17 +482,19 @@
       else if (entry.layer === 'screen') screens.push({entry, view});
     }
     if (popups.length) return popups.at(-1);
-    if (!(opts.ignoreMenu && petasos.menuOpen?.()) && petasos.popup?.()) return {entry: null, view: petasos.popup()};
+    const legacyPopup = petasos.popup?.() ?? null;
+    const ignoreLegacyMenu = !!(opts.ignoreMenu && petasos.menuOpen?.());
+    if (!ignoreLegacyMenu && legacyPopup) return {entry: null, view: legacyPopup};
+    const legacyScreenRaw = petasos.presented?.() ?? null;
+    const legacyScreen = ignoreLegacyMenu && legacyScreenRaw === legacyPopup ? null : legacyScreenRaw;
     const modal = modalsActive.at(-1) ?? null;
     if (modal) {
       const innerScreens = screens.filter(s => within(s.view, modal.view));
       if (innerScreens.length) return innerScreens.at(-1);
-      const legacyScreen = petasos.presented?.();
       if (legacyScreen && within(legacyScreen, modal.view)) return {entry: null, view: legacyScreen};
       return modal;
     }
     if (screens.length) return screens.at(-1);
-    const legacyScreen = petasos.presented?.();
     return legacyScreen ? {entry: null, view: legacyScreen} : null;
   }
   const topPresented = () => activePresentation()?.view ?? null;

@@ -389,4 +389,33 @@ for (const platform of ['ios', 'android']) {
   assert.equal(env.dispatched.some(e => e.type === 'requestClose'), true, 'second back should requestClose pageSheet modal');
 }
 
+// 10. Legacy menu pattern (p.popup = () => menu; p.presented = () => p.popup(); p.menuOpen = () => true)
+//     preserves typing over uncovered app while still respecting an underlying modal barrier
+for (const platform of ['ios', 'android']) {
+  const env = boot(platform);
+  const bgInput = env.makeFiber(platform === 'ios' ? 'RCTSinglelineTextInputView' : 'AndroidTextInput', 940, {accessible: true, text: ''});
+  const menu = env.makeFiber('RCTView', 941, {}, [env.makeFiber('RCTView', 942, {accessible: true, accessibilityLabel: 'Legacy Menu'})]);
+  const modalContent = env.makeFiber('RCTView', 943, {}, [menu]);
+  const modal = env.makeFiber(platform === 'ios' ? 'RCTModalHostView' : 'ModalHostView', 944, {visible: false}, [modalContent]);
+  const rootFiber = env.makeFiber('RCTView', 1, {}, [bgInput, modal]);
+  env.commit(rootFiber);
+
+  assert.equal(env.call('perform', {id: '940', kind: 'focus'}).ok, true);
+  env.p.popup = () => menu;
+  env.p.presented = () => env.p.popup();
+  env.p.menuOpen = () => true;
+
+  // Uncovered app + legacy menu: typing must succeed
+  assert.equal(env.call('type', {text: 'k'}).ok, true, `${platform}: legacy menu must not block typing over uncovered app`);
+  assert.ok(env.dispatched.some(e => e.type === 'change' && e.payload.text === 'k'));
+
+  // Modal open underneath legacy menu: typing into covered background input must fail closed
+  modal.stateNode.canonical.currentProps = {visible: true};
+  env.commit(rootFiber);
+  env.call('advance', {ms: 16});
+  const blocked = env.call('type', {text: 'm'});
+  assert.equal(blocked.ok, false, `${platform}: underlying modal must still block typing under legacy menu`);
+  assert.equal(blocked.code, 'NOT_ACTIONABLE');
+}
+
 console.log('ok  plugin-registry');
