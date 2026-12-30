@@ -1,58 +1,16 @@
-// The native half of react-native-safe-area-context's provider and views, and of react-native-screens' stack.
+// The native half of react-native-screens' stack.
 // ponytail: every transition takes the same time.
 (() => {
-  const p = globalThis.__petasos, {device, view, views, covers, draws} = p;
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const p = globalThis.__petasos, {device, view, views, covers, draws} = p, {layout} = p.safeArea;
 
   // Screens and the rest draw nothing themselves. The new stack, split views, form sheets, footers and search bars are missing.
   for (const name of ['Screen', 'ScreenContainer', 'ScreenNavigationContainer', 'ScreenContentWrapper', 'ScreenStackHeaderConfig', 'ScreenStackHeaderSubview', 'ModalScreen', 'ScrollToTopGuard', 'ScrollViewMarker']) p.plain.add('RNS' + name);
   if (p.skipDescribe) p.skipDescribe.RNSScreenStackHeaderConfig = f => !!view.props(f).hidden;
-  const insetsOf = f => {
-    const {x, y, width, height} = view.rect(f);
-    return {
-      top: Math.max(0, device.insets.top - y),
-      left: Math.max(0, (device.insets.left ?? 0) - x),
-      right: Math.max(0, x + width - (device.width - (device.insets.right ?? 0))),
-      bottom: Math.max(0, y + height - p.safeBottom(f)),
-    };
-  };
-  const measured = new Map(); // provider tag -> what it was told last
-  views.RNCSafeAreaProvider = f => {
-    const {x, y, width, height} = view.rect(f), tag = view.tag(f);
-    if (!width) return false;
-    const insets = insetsOf(f);
-    const payload = {insets, verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets, frame: {x, y, width, height}};
-    if (same(measured.get(tag), payload)) return false;
-    measured.set(tag, payload);
-    view.emit(f, 'insetsChange', payload);
-    return true;
-  };
 
   const ios = globalThis.__petasosConfig.platform === 'ios';
   const IOS_BAR = 54; // UINavigationBar on iOS 26+ (44 before 26). The host models iOS 27.
   const ANDROID_BAR = 56; // AppCompat actionBarSize in portrait, used by ScreenDummyLayoutHelper.
-  // Supply the native measurements to Fabric so Yoga also lays out descendants and hit targets.
   const dismissed = new WeakSet();
-  const applied = new WeakMap();
-  function layout(f, props) {
-    if (same(applied.get(f.stateNode), props)) return;
-    globalThis.nativeFabricUIManager.setNativeProps(f.stateNode.node, props);
-    applied.set(f.stateNode, props);
-  }
-  // RNCSafeAreaViewShadowNode: the insets of the nearest provider go on top of the view's own padding or margin.
-  views.RNCSafeAreaView = f => {
-    const {edges = {}, mode = 'padding'} = view.props(f), style = view.style(view.props(f)), side = {top: 'Vertical', bottom: 'Vertical', left: 'Horizontal', right: 'Horizontal'}, props = {};
-    let provider = f.return;
-    while (provider && provider.type !== 'RNCSafeAreaProvider') provider = provider.return;
-    for (const [edge, inset] of Object.entries(insetsOf(provider ?? f))) {
-      const name = mode + edge[0].toUpperCase() + edge.slice(1), own = Number(style[name] ?? style[mode + side[edge]] ?? style[mode]) || 0;
-      props[name] = edges[edge] === 'off' ? own : edges[edge] === 'maximum' ? Math.max(inset, own) : inset + own;
-    }
-    layout(f, props);
-    return false;
-  };
-  // React Native's own takes the insets at its place on the screen instead of its padding. On Android it is a plain view.
-  if (ios) views.SafeAreaView = views.RCTSafeAreaView = f => { const {top, left, right, bottom} = insetsOf(f); layout(f, {paddingTop: top, paddingLeft: left, paddingRight: right, paddingBottom: bottom}); return false; };
   const configOf = screen => view.children(screen).find(c => c.type === 'RNSScreenStackHeaderConfig');
   const heights = new WeakMap();
   const items = p.headerItems;
