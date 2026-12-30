@@ -1164,7 +1164,10 @@
   petasos.imageSize = uri => { if (!assets[uri]) return null; host.registerAsset(uri, '?'); const [width, height] = globalThis.__petasosImageSize; return width ? {width, height} : null; };
   petasos.addImage = (uri, base64, file) => { assets[uri] = file ?? 'data:;base64,' + base64; host.registerAsset(uri, assets[uri]); return petasos.imageSize(uri); };
   // Loads a font file of the app under the family name that the app uses for it.
-  petasos.loadFont = (family, uri) => { if (assets[uri]) host.registerFont(`${family}\n${assets[uri]}`); };
+  petasos.loadFont = (family, uri) => {
+    const file = assets[uri] ?? (typeof uri === 'string' && uri.startsWith('/') ? uri : null);
+    if (file && family) host.registerFont(`${family}\n${file}`);
+  };
   // --- Permission dialogs. They stay open for the permissions that a test names. Nobody answers the others, so they are refused. ---
   const dialogs = [], touches = ['perform', 'fill', 'tapAt', 'swipe', 'type', 'press', 'dismissKeyboard', 'back'];
   function setPermissions(states) {

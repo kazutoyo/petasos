@@ -6,6 +6,7 @@ import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {appVersions, requireHost} from './host.mjs';
+import {discoverAppFonts} from './app-fonts.mjs';
 import {resolveModules} from './resolve-modules.mjs';
 
 const usage = 'usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]';
@@ -70,6 +71,12 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
 } else if (existsSync(android)) {
   fonts.unshift(join(android, 'Roboto-Regular.ttf'));
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
+}
+if (appDir) {
+  const appFonts = discoverAppFonts(appDir, /** @type {'ios' | 'android'} */ (platform));
+  for (const entry of appFonts.entries) {
+    if (!fonts.includes(entry)) fonts.push(entry);
+  }
 }
 const prelude = [...resolvedModules.files.map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
