@@ -43,7 +43,7 @@ try {
   assert.equal(compat.version, 1);
   assert.ok(compat.packages['react-native-worklets']);
   const fakeApp = join(dir, 'app');
-  write('app/package.json', JSON.stringify({private: true, dependencies: {'react-native': '0.89.1', expo: '59.0.2'}}));
+  write('app/package.json', JSON.stringify({private: true, dependencies: {'react-native': '0.89.1', expo: '59.0.2', 'react-native-device-info': '14.0.0'}}));
   write('app/node_modules/react-native/package.json', JSON.stringify({version: '0.89.1'}));
   write('app/node_modules/expo/package.json', JSON.stringify({version: '59.0.2'}));
   write('app/node_modules/react-native-screens/package.json', JSON.stringify({version: '4.12.0'}));

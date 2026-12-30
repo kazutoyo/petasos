@@ -1,6 +1,11 @@
 // react-native-svg. What is left out below is only a difference in the picture.
 (() => {
-  const p = globalThis.__petasos, {view, draws, box} = p, ios = globalThis.__petasosConfig.platform === 'ios';
+  const p = globalThis.__petasos, {modules, view, draws, box} = p, ios = globalThis.__petasosConfig.platform === 'ios';
+  const nothing = names => Object.fromEntries(names.map(name => [name, () => {}]));
+  const unsupported = (module, names) => Object.fromEntries(names.map(name => [name, () => p.unsupported(`${module}.${name}`)]));
+  modules.RNSVGSoundModule = nothing(['playTouchSound']);
+  modules.RNSVGSvgViewModule = unsupported('RNSVGSvgViewModule', ['toDataURL']);
+  modules.RNSVGRenderableModule = unsupported('RNSVGRenderableModule', ['isPointInFill', 'isPointInStroke', 'getTotalLength', 'getPointAtLength', 'getBBox', 'getCTM', 'getScreenCTM', 'getRawResource']);
   const size = f => { const {width, height} = view.rect(f); return {width, height, rect: [0, 0, width, height]}; };
 
   for (const name of ['SvgView', 'SvgViewAndroid', 'Circle', 'ClipPath', 'Defs', 'Ellipse', 'FeBlend', 'FeColorMatrix', 'FeComposite', 'FeFlood', 'FeGaussianBlur', 'FeMerge', 'FeOffset', 'Filter', 'Group', 'Image', 'Line', 'LinearGradient', 'Marker', 'Mask', 'Path', 'Pattern', 'RadialGradient', 'Rect', 'Symbol', 'TSpan', 'Text', 'TextPath', 'Use']) p.plain.add('RNSVG' + name);

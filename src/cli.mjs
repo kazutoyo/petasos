@@ -3,19 +3,20 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fetchHost, installed, isTestedReactNative, pinned, resolveHost, system, systemProblem, testedReactNativeVersions} from './host.mjs';
+import {resolveModules} from './resolve-modules.mjs';
 
 const usage = `usage: petasos <command>
 
   init                     in the directory of an app: write petasos/, open the app once, and draft mocks for the native
                            modules that petasos lacks. Keeps files that exist
-  open [link] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--json] [--allow-mismatch]
+  open [link] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]
                            bundle the app, open it, print what is on screen, and save a screenshot
-  build [--platform ios|android] [--optimize] [--allow-mismatch]
+  build [--platform ios|android] [--modules <spec>] [--optimize] [--allow-mismatch]
                            bundle and pack the app into petasos/build, for tests. e2e does this itself
   doctor [app directory] [--json]
                            check whether petasos can run the app on this computer. Downloads nothing
   fetch [app directory]    download the compiled host, about 60 MB, and print where it is
-  pack <ios|android> <bundle.js> <out.hbc> [--app=<directory>] [--assets=<directory>] [--optimize] [--allow-mismatch] [mocks.js ...]
+  pack <ios|android> <bundle.js> <out.hbc> [--app=<directory>] [--assets=<directory>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]
                            put petasos in front of an app bundle and compile it. --optimize takes about six times as
                            long and makes long test runs about a fifth faster
   draft <app directory> [module ...]
@@ -61,6 +62,19 @@ const commands = {
         if (!info.problem) console.log(`ok    the host is in ${info.dir}`); else console.log(`      the host is not downloaded yet. petasos fetch does it (${pinned.tag})`);
       }
     }
+    /** @type {{mode: string, ids: string[], expoPrelude: boolean, error?: string}} */
+    let modulesInfo;
+    try {
+      const resolvedModules = resolveModules({appDir: app});
+      modulesInfo = {mode: resolvedModules.mode, ids: resolvedModules.ids, expoPrelude: resolvedModules.expoPrelude};
+      if (!json) {
+        console.log(`ok    modules (${resolvedModules.mode}): ${resolvedModules.ids.length ? resolvedModules.ids.join(', ') : 'core only'}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      modulesInfo = {mode: 'invalid', ids: [], expoPrelude: false, error: message};
+      say(false, 'modules', message);
+    }
     if (!json && process.platform === 'linux') console.log('      On Linux only the android platform is accurate, because the fonts of iOS come with macOS.');
     if (json) {
       console.log(JSON.stringify({
@@ -68,6 +82,7 @@ const commands = {
         node: {version: process.versions.node, ok: nodeOk},
         system: {name: system, ok: !wrong, problem: wrong ?? null},
         reactNative: reactNative ? {version: reactNative.version, dir: reactNative.dir, tested: reactNativeTested, testedVersions: testedReactNativeVersions} : null,
+        modules: modulesInfo,
         host: {
           set: info.set,
           dir: info.dir,

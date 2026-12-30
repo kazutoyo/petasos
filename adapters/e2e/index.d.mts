@@ -17,6 +17,8 @@ export interface PetasosOptions {
   clock?: string | number
   /** Bypass C++ host version/feature-flag mismatch refusal for investigation. */
   allowMismatch?: boolean
+  /** Runtime modules to pack (e.g. `'core'`, `'all'`, `'expo,screens'`, `'-expo-ui'`). Defaults to auto-detection from `package.json`. */
+  modules?: string
   /** Answers the app's requests. Unless set, `petasos/network.mts` does, or `'none'` if `bundle` is set. `'device'` sends them from this computer. */
   network?: Network
   /** The name that the app registered, if it registers more than one. */

@@ -11,7 +11,7 @@ import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
 import { requireHost, testerIn } from '../../src/host.mjs'
 import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
-import { defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
+import { bundlePathOf, defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
 import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {
@@ -24,6 +24,7 @@ export interface PetasosOptions {
   colorScheme?: 'light' | 'dark'
   clock?: string | number
   allowMismatch?: boolean
+  modules?: string
   appKey?: string
   initialProps?: Record<string, unknown>
   env?: Record<string, string>
@@ -348,7 +349,14 @@ export function petasos(options: PetasosOptions = {}) {
     // Once per run, before the first test: Metro alone knows whether the app has changed.
     async prepare({ projectRoot, env, signal }) {
       if (options.bundle) return
-      const args = ['build', '--platform', platform, ...(options.optimize ? ['--optimize'] : []), ...(allowMismatch ? ['--allow-mismatch'] : [])]
+      const outPath = options.modules !== undefined ? bundlePathOf(findProject(projectRoot), platform, options.modules) : undefined
+      const args = [
+        'build', '--platform', platform,
+        ...(options.modules !== undefined ? ['--modules', options.modules] : []),
+        ...(outPath ? ['--out', outPath] : []),
+        ...(options.optimize ? ['--optimize'] : []),
+        ...(allowMismatch ? ['--allow-mismatch'] : []),
+      ]
       await promisify(execFile)(process.execPath, [cli, ...args], { cwd: projectRoot, env, signal, maxBuffer: 1 << 28 })
         .catch(error => { throw new EngineError('ENGINE_FAILURE', (error.stderr || error.message).trim(), { retryable: false }) })
     },
@@ -357,7 +365,7 @@ export function petasos(options: PetasosOptions = {}) {
       permissions = app?.allPermissions ? permissionStates('all', '', badConfig) : app?.permissions
       if (!options.bundle) {
         const project = findProject(projectRoot)
-        bundle = join(project, 'build', platform + '.hbc')
+        bundle = bundlePathOf(project, platform, options.modules)
         network ??= await networkOf(project)
       }
       if (!tester) tester = testerIn(requireHost(appRoot, { checkCompatibility: true, allowMismatch }))

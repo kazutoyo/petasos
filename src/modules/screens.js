@@ -2,6 +2,7 @@
 // ponytail: every transition takes the same time.
 (() => {
   const p = globalThis.__petasos, {device, view, views, covers, draws} = p, {layout} = p.safeArea;
+  p.modules.RNSModule = {};
 
   // Screens and the rest draw nothing themselves. The new stack, split views, form sheets, footers and search bars are missing.
   for (const name of ['Screen', 'ScreenContainer', 'ScreenNavigationContainer', 'ScreenContentWrapper', 'ScreenStackHeaderConfig', 'ScreenStackHeaderSubview', 'ModalScreen', 'ScrollToTopGuard', 'ScrollViewMarker']) p.plain.add('RNS' + name);
@@ -111,22 +112,12 @@
   const screensOf = f => view.children(f).filter(c => c.type === 'RNSScreen' || c.type === 'RNSModalScreen');
   // --- Sheets. The sizes on iOS were measured on an iPhone 17 simulator with iOS 27.2: the sheet is laid out as wide as the screen and
   // then scaled down to leave 8 points around it, and a detent is a share of the safe area's height. ---
-  // The keyboard lifts a sheet that fits above it, and makes a taller one as large as the screen allows.
-  // ponytail: a sheet stays at its first detent and cannot be dragged. On Android the keyboard does not move it.
-  const GAP = 8, isSheet = f => view.props(f).stackPresentation === 'formSheet';
-  function sheetFrame(width, height, detent, content) {
-    const {top, bottom} = device.insets, keyboard = ios ? p.keyboard() : 0, lift = keyboard && keyboard - 13;
-    const large = lift > 0 && detent > 0 && (detent * (height - top - bottom) + bottom) * (width - 2 * GAP) / width > height - GAP - lift - top;
-    const full = ios && (detent === 1 || large), scale = ios && !full ? (width - 2 * GAP) / width : 1;
-    const own = detent < 0 ? content / scale : full ? height - top - bottom : detent * (height - top - (ios ? bottom : 0)), tall = own + (ios ? bottom : 0);
-    return {full, scale, tall, keyboard, y: height - (full || !ios ? 0 : GAP + lift) - tall * (1 + scale) / 2};
-  }
-  p.sheetFrame = sheetFrame;
+  const isSheet = f => view.props(f).stackPresentation === 'formSheet';
   function sheet(stack, screen) {
     const props = view.props(screen), {width, height} = view.rect(stack), detents = props.sheetAllowedDetents ?? [1];
     const last = props.sheetInitialDetent === -1, detent = detents.at(last ? -1 : props.sheetInitialDetent ?? 0) ?? 1;
     const content = view.children(screen).reduce((most, c) => Math.max(most, view.rect(c).height), 0);
-    const {full, scale, tall, y, keyboard} = sheetFrame(width, height, detent, content);
+    const {full, scale, tall, y, keyboard} = p.sheetFrame(width, height, detent, content);
     const corner = props.sheetCornerRadius >= 0 ? props.sheetCornerRadius : ios ? 38 : 0, below = !ios || full ? 0 : 47 / scale;
     layout(screen, {top: y, bottom: 'auto', ...(detent >= 0 && {height: tall}), overflow: 'hidden', transform: [{scale}],
       borderTopLeftRadius: corner, borderTopRightRadius: corner, borderBottomLeftRadius: below, borderBottomRightRadius: below});
