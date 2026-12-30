@@ -437,6 +437,54 @@
     if (petasos.plain.has(type.replace(/^RCT/, '')) || [behaviors, draws, covers, viewCommands].some(known => type in known)) return;
     if (petasos.empty.has(type)) emptied.add(type); else lacking.add('native view ' + type);
   }
+  // React Native's <Modal> (ModalHostView / RCTModalHostView): size its content container to the device viewport,
+  // raise it above the app in screenshots, isolate hit-testing & tree observation, and dispatch onShow/onDismiss/onRequestClose.
+  const modals = [], modalShown = new WeakSet(), modalDismissed = new WeakSet(), modalLayout = new WeakMap();
+  const modalKey = f => f.stateNode.canonical ?? f.stateNode;
+  function activeModal() {
+    for (let i = modals.length - 1; i >= 0; i--) {
+      const f = find(modals[i]);
+      if (f && propsOf(f).visible !== false && !petasos.hidden(f)) return f;
+      if (!f || propsOf(f).visible === false) modals.splice(i, 1);
+    }
+    return null;
+  }
+  const activeModalContent = () => { const m = activeModal(); return m ? [...children(m)][0] ?? null : null; };
+  const topPresented = () => petasos.popup?.() ?? activeModalContent() ?? petasos.presented?.();
+  const handleModal = f => {
+    const tag = tagOf(f), key = modalKey(f), p = propsOf(f), content = [...children(f)][0];
+    if (p.visible === false) {
+      const idx = modals.indexOf(tag);
+      if (idx >= 0) modals.splice(idx, 1);
+      modalShown.delete(key);
+      if (modalDismissed.has(key)) return false;
+      modalDismissed.add(key);
+      host.enqueueNativeEvent(f.stateNode.node, 'dismiss', {target: tag}, DISCRETE);
+      return true;
+    }
+    modalDismissed.delete(key);
+    if (!modals.includes(tag)) modals.push(tag);
+    let changed = false;
+    if (content) {
+      const {width, height} = device;
+      const sig = `${width},${height}`;
+      if (modalLayout.get(content.stateNode) !== sig) {
+        modalLayout.set(content.stateNode, sig);
+        fabric.setNativeProps(content.stateNode.node, {position: 'absolute', left: 0, top: 0, width, height});
+        changed = true;
+      }
+    }
+    if (!modalShown.has(key)) {
+      modalShown.add(key);
+      host.enqueueNativeEvent(f.stateNode.node, 'show', {target: tag}, DISCRETE);
+      changed = true;
+    }
+    return changed;
+  };
+  behaviors.ModalHostView = behaviors.RCTModalHostView = handleModal;
+  covers.ModalHostView = covers.RCTModalHostView = f => (propsOf(f).visible === false ? new Set([...children(f)].map(tagOf)) : null);
+  draws.ModalHostView = draws.RCTModalHostView = f => (propsOf(f).visible !== false ? [{scrim: 0, raise: 1, screen: 1}] : null);
+
   petasos.now = () => now;
   // What users see and press although React has no view for it: id -> {config, screen, node, press}. Header titles, back
   // buttons and tabs. `node` belongs to the view `config` and is on screen where `screen` is.
@@ -504,7 +552,7 @@
   const screen = () => ({x: 0, y: 0, width: device.width, height: device.height});
   function visibleRect(f) {
     let r = intersect(rectOf(f), screen());
-    const top = petasos.popup?.();
+    const top = topPresented();
     for (let p = parentView(f); p; p = parentView(p)) {
       if (clips(p)) r = intersect(r, rectOf(p));
       if (p === top) break;
@@ -622,9 +670,11 @@
   // be found or touched then. petasos.outside handles a touch next to a sheet and answers true when it did.
   function hit(point, tops) {
     if (!tops) {
-      const sheet = petasos.presented?.();
+      const modalContent = activeModalContent();
+      const sheet = topPresented();
       tops = sheet ? [sheet] : [...children(fiberRoot?.current)];
-      if (sheet) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
+      // ModalHostView is a Fabric RootNodeKind, so its child is already laid out in screen coordinates (0, 0).
+      if (sheet && sheet !== modalContent) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
     }
     let found = null;
     for (const top of tops.reverse()) {
@@ -747,7 +797,7 @@
   // iOS hides the keyboard while an alert, a popover or a sheet is above the field, and shows it again afterwards. The field
   // keeps the focus. A menu leaves the keyboard. Seen on an iOS 27.2 simulator.
   function wantsKeyboard() {
-    const f = focused != null && find(focused), above = petasos.presented?.();
+    const f = focused != null && find(focused), above = topPresented();
     return !!f && !windows.length && (!above || petasos.menuOpen?.() || within(f, above));
   }
   function sendBlur(f) {
@@ -1044,7 +1094,7 @@
   function seen() {
     const nodes = w => w.render().items.map(item => ({...petasos.node(item), id: idIn(w, item)}));
     if (topWindow()?.modal) return nodes(topWindow());
-    return describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()], windows.flatMap(nodes));
+    return describe(topPresented() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()], windows.flatMap(nodes));
   }
   const commands = {
     alert({action}) {
@@ -1135,6 +1185,18 @@
         return;
       }
       if (petasos.dismissPopup?.()) { committed = true; flush(); advance(FRAME); return; }
+      const modal = activeModal();
+      if (modal) {
+        const mp = propsOf(modal);
+        if (!ios || mp.allowSwipeDismissal === true || ['pageSheet', 'formSheet'].includes(mp.presentationStyle)) {
+          host.enqueueNativeEvent(modal.stateNode.node, 'requestClose', {target: tagOf(modal)}, DISCRETE);
+          committed = true;
+          flush();
+          advance(FRAME);
+          return;
+        }
+        fail('NOT_ACTIONABLE', 'there is no screen to go back to');
+      }
       if (ios) {
         if (!petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');
         committed = true;
