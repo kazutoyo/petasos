@@ -20,8 +20,37 @@
   };
   const INHERITED = ['fill', 'fillOpacity', 'fillRule', 'stroke', 'strokeOpacity', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin', 'strokeDasharray', 'strokeDashoffset', 'strokeMiterlimit', 'color'];
   const multiply = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  const NAMED_COLORS = {
+    black: 0xff000000, white: 0xffffffff, red: 0xffff0000, green: 0xff008000, blue: 0xff0000ff,
+    yellow: 0xffffff00, cyan: 0xff00ffff, magenta: 0xffff00ff, gray: 0xff808080, grey: 0xff808080,
+    orange: 0xffffa500, purple: 0xff800080, silver: 0xffc0c0c0, transparent: 0,
+  };
+  function parseColor(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value >>> 0;
+    if (typeof value !== 'string') return null;
+    const s = value.trim().toLowerCase();
+    if (!s || s === 'none') return null;
+    if (s in NAMED_COLORS) return NAMED_COLORS[s];
+    const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.exec(s)?.[1];
+    if (hex) {
+      const rgba = hex.length < 5 ? hex.replace(/./g, '$&$&') : hex;
+      return parseInt((rgba.slice(6) || 'ff') + rgba.slice(0, 6), 16) >>> 0;
+    }
+    const rgb = /^rgba?\(\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(s);
+    if (rgb) {
+      const ch = v => Math.max(0, Math.min(255, Math.round(v.endsWith('%') ? parseFloat(v) * 2.55 : parseFloat(v))));
+      const a = rgb[4] === undefined ? 255 : Math.max(0, Math.min(255, Math.round((rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4])) * 255)));
+      return (((a << 24) | (ch(rgb[1]) << 16) | (ch(rgb[2]) << 8) | ch(rgb[3])) >>> 0);
+    }
+    return null;
+  }
   // ponytail: fills with gradients and patterns, clip paths, masks, text and filters are left out.
-  const paint = (brush, color) => (typeof brush === 'number' ? brush : brush?.type === 2 ? color : brush?.type === 0 && typeof brush.payload === 'number' ? brush.payload : null);
+  const paint = (brush, color) => {
+    if (typeof brush === 'number' || typeof brush === 'string') return parseColor(brush);
+    if (brush?.type === 2) return parseColor(color);
+    if (brush?.type === 0) return parseColor(brush.payload);
+    return null;
+  };
   function shape(f, inherited, matrix, alpha, w, h, out) {
     const props = view.props(f), own = {...inherited};
     if (props.display === 'none') return;
@@ -32,9 +61,9 @@
     if (path) {
       const fill = paint(own.fill, own.color), stroke = paint(own.stroke, own.color), {strokeDasharray: dash} = own;
       const op = {path, matrix, alpha, evenOdd: Number(own.fillRule === 0)};
-      if (fill != null) Object.assign(op, {fill, fillOpacity: own.fillOpacity ?? 1});
-      if (stroke != null) Object.assign(op, {stroke, strokeOpacity: own.strokeOpacity ?? 1, width: number(own.strokeWidth ?? 1, w), cap: own.strokeLinecap ?? 0, join: own.strokeLinejoin ?? 0, miter: own.strokeMiterlimit ?? 4});
-      if (dash?.length) Object.assign(op, {dash: dash.map(d => number(d, w)), dashOffset: own.strokeDashoffset ?? 0});
+      if (fill != null) Object.assign(op, {fill, fillOpacity: Number(own.fillOpacity ?? 1)});
+      if (stroke != null) Object.assign(op, {stroke, strokeOpacity: Number(own.strokeOpacity ?? 1), width: number(own.strokeWidth ?? 1, w), cap: own.strokeLinecap ?? 0, join: own.strokeLinejoin ?? 0, miter: own.strokeMiterlimit ?? 4});
+      if (dash?.length) Object.assign(op, {dash: dash.map(d => number(d, w)), dashOffset: Number(own.strokeDashoffset ?? 0)});
       if (fill != null || stroke != null) out.push(op);
     }
     if (f.type === 'RNSVGGroup') for (const child of view.children(f)) shape(child, own, matrix, alpha, w, h, out);
@@ -50,7 +79,7 @@
       const place = (at, room) => (at === 'Min' ? 0 : at === 'Max' ? room : room / 2);
       matrix = [sx, 0, 0, sy, place(align.slice(1, 4), width - w * sx) - minX * sx, place(align.slice(5, 8), height - h * sy) - minY * sy];
     }
-    const start = {fill: 0xff000000, color: props.color ?? 0xff000000};
+    const start = {fill: 0xff000000, color: parseColor(props.color) ?? 0xff000000};
     for (const child of view.children(f)) shape(child, start, matrix, 1, w, h, out);
     return out;
   };
