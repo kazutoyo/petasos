@@ -457,7 +457,13 @@
     return null;
   }
   const activeModalContent = () => { const m = activeModal(); return m ? [...children(m)][0] ?? null : null; };
-  const topPresented = () => petasos.popup?.() ?? activeModalContent() ?? petasos.presented?.();
+  const topPresented = () => {
+    const popup = petasos.popup?.();
+    if (popup) return popup;
+    const modal = activeModalContent(), screen = petasos.presented?.();
+    if (modal && screen && within(screen, modal)) return screen;
+    return modal ?? screen;
+  };
   const handleModal = f => {
     const tag = tagOf(f), key = modalKey(f), p = propsOf(f), content = [...children(f)][0];
     if (p.visible === false) {
@@ -759,7 +765,7 @@
   function tapAt(point, ms = 48) {
     if (topWindow()) return tapWindow(topWindow(), point);
     let f = hit(point);
-    if ((petasos.popup?.() || !activeModalContent()) && petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
+    if ((!activeModalContent() || topPresented() !== activeModalContent()) && petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
     const item = headerAt(f, point);
     if (item) return pressItem({...item, states: item.node.states}, point);
@@ -1231,6 +1237,7 @@
           advance(FRAME);
           return;
         }
+        if (petasos.swipeBack?.(modal)) { committed = true; flush(); advance(FRAME); return; }
         fail('NOT_ACTIONABLE', 'there is no screen to go back to');
       }
       if (ios) {

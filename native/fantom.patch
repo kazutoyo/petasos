@@ -1241,7 +1241,7 @@ index ade18f3..e4795e2 100644
  SkBitmap renderSurface(
      const StubViewTree& tree,
      const AssetPathMap& assetPaths) {
-@@ -437,9 +465,33 @@ SkBitmap renderSurface(
+@@ -437,9 +465,34 @@ SkBitmap renderSurface(
    surface.eraseColor(SK_ColorTRANSPARENT);
    SkCanvas canvas(surface);
    canvas.scale(scale, scale);
