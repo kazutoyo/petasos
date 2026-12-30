@@ -200,4 +200,123 @@ for (const order of [['popup-first', 'screen-second'], ['screen-first', 'popup-s
   unregister();
 }
 
+// 3. Legacy petasos.popup + petasos.outside backward compatibility
+{
+  const env = boot('ios');
+  const legacyPopup = env.makeFiber('RCTView', 500, {accessible: true, accessibilityLabel: 'Legacy Popup'});
+  const bg = env.makeFiber('RCTView', 501, {accessible: true, accessibilityLabel: 'BG'});
+  env.commit(env.makeFiber('RCTView', 1, {}, [bg, legacyPopup]));
+
+  let legacyOutside = 0, screenOutside = 0;
+  env.p.popup = () => legacyPopup;
+  env.p.outside = () => { legacyOutside++; return true; };
+  env.p.registerPresentation({
+    id: 'test.covered-screen',
+    layer: 'screen',
+    current: () => null,
+    outside: () => { screenOutside++; return true; },
+  });
+
+  env.setHit(bg);
+  assert.equal(env.call('tapAt', {x: 5, y: 5}).ok, true);
+  assert.equal(legacyOutside, 1, 'legacy popup outside handler must still be invoked');
+  assert.equal(screenOutside, 0, 'covered registered screen must not intercept legacy popup outside tap');
+}
+
+// 4. Simultaneous same-layer screens: observation and back() agree on newest, and later bg screen does not displace modal descendant
+{
+  const env = boot('ios');
+  const s1Btn = env.makeFiber('RCTView', 601, {accessible: true, accessibilityLabel: 'Screen 1'});
+  const s1 = env.makeFiber('RCTView', 600, {}, [s1Btn]);
+  const s2Btn = env.makeFiber('RCTView', 611, {accessible: true, accessibilityLabel: 'Screen 2'});
+  const s2 = env.makeFiber('RCTView', 610, {}, [s2Btn]);
+  const modalInnerBtn = env.makeFiber('RCTView', 621, {accessible: true, accessibilityLabel: 'Modal Inner'});
+  const modalInner = env.makeFiber('RCTView', 620, {}, [modalInnerBtn]);
+  const modalContent = env.makeFiber('RCTView', 622, {}, [modalInner]);
+  const modal = env.makeFiber('RCTModalHostView', 623, {visible: false, presentationStyle: 'fullScreen'}, [modalContent]);
+  env.commit(env.makeFiber('RCTView', 1, {}, [s1, s2, modal]));
+
+  let s1Open = true, s2Open = true, innerOpen = true;
+  const backOrder = [];
+  env.p.registerPresentation({
+    id: 'screen.inner', layer: 'screen', current: () => (innerOpen ? modalInner : null),
+    back: ({root}) => {
+      if (!innerOpen || (root && !env.p.view.within(modalInner, root))) return 'pass';
+      backOrder.push('inner'); innerOpen = false; return 'handled';
+    },
+  });
+  env.p.registerPresentation({
+    id: 'screen.1', layer: 'screen', current: () => (s1Open ? s1 : null),
+    back: ({root}) => {
+      if (!s1Open || (root && !env.p.view.within(s1, root))) return 'pass';
+      backOrder.push('s1'); s1Open = false; return 'handled';
+    },
+  });
+  env.p.registerPresentation({
+    id: 'screen.2', layer: 'screen', current: () => (s2Open ? s2 : null),
+    back: ({root}) => {
+      if (!s2Open || (root && !env.p.view.within(s2, root))) return 'pass';
+      backOrder.push('s2'); s2Open = false; return 'handled';
+    },
+  });
+
+  // With modal closed, newest active screen (s2) wins both observation and back()
+  assert.deepEqual(collectLabels(env.call('observe', {}).value.root), ['Screen 2']);
+  assert.equal(env.call('back', {}).ok, true);
+  assert.deepEqual(backOrder, ['s2']);
+
+  // With modal open, modal descendant (inner) wins even though screen.1 was registered later
+  modal.stateNode.canonical.currentProps = {visible: true, presentationStyle: 'fullScreen'};
+  env.commit(env.makeFiber('RCTView', 1, {}, [s1, s2, modal]));
+  env.call('advance', {ms: 16});
+  assert.deepEqual(collectLabels(env.call('observe', {}).value.root), ['Modal Inner']);
+  assert.equal(env.call('back', {}).ok, true);
+  assert.deepEqual(backOrder, ['s2', 'inner']);
+}
+
+// 5. Menu (keepsKeyboard) inside a modal must NOT permit typing into a covered background TextInput
+for (const platform of ['ios', 'android']) {
+  const env = boot(platform);
+  const bgInput = env.makeFiber(platform === 'ios' ? 'RCTSinglelineTextInputView' : 'AndroidTextInput', 700, {accessible: true, text: ''});
+  const menuBtn = env.makeFiber('RCTView', 701, {accessible: true, accessibilityLabel: 'Menu Item'});
+  const menuView = env.makeFiber('RCTView', 702, {}, [menuBtn]);
+  const modalContent = env.makeFiber('RCTView', 703, {}, [menuView]);
+  const modal = env.makeFiber(platform === 'ios' ? 'RCTModalHostView' : 'ModalHostView', 704, {visible: false}, [modalContent]);
+  const rootFiber = env.makeFiber('RCTView', 1, {}, [bgInput, modal]);
+  env.commit(rootFiber);
+
+  // Focus background input
+  assert.equal(env.call('perform', {id: '700', kind: 'focus'}).ok, true);
+  let menuOpen = true;
+  env.p.registerPresentation({
+    id: 'test.menu', layer: 'popup', current: () => (menuOpen ? menuView : null), keepsKeyboard: () => true,
+  });
+  // Menu directly over uncovered app allows typing into focused input
+  assert.equal(env.call('type', {text: 'a'}).ok, true);
+  assert.ok(env.dispatched.some(e => e.type === 'change' && e.payload.text === 'a'));
+
+  // Now open modal over the background input while menu stays open -> typing MUST fail closed
+  modal.stateNode.canonical.currentProps = {visible: true};
+  env.commit(rootFiber);
+  env.call('advance', {ms: 16});
+  const blocked = env.call('type', {text: 'b'});
+  assert.equal(blocked.ok, false, `${platform}: menu inside modal must not allow typing into covered bg input`);
+  assert.equal(blocked.code, 'NOT_ACTIONABLE');
+}
+
+// 6. Stale unregister handle must NOT remove a replacement registration with the same id
+{
+  const env = boot('ios');
+  const v1 = env.makeFiber('RCTView', 801, {}, [env.makeFiber('RCTView', 811, {accessible: true, accessibilityLabel: 'V1'})]);
+  const v2 = env.makeFiber('RCTView', 802, {}, [env.makeFiber('RCTView', 812, {accessible: true, accessibilityLabel: 'V2'})]);
+  env.commit(env.makeFiber('RCTView', 1, {}, [v1, v2]));
+
+  const unreg1 = env.p.registerPresentation({id: 'dup', layer: 'popup', current: () => v1});
+  const unreg2 = env.p.registerPresentation({id: 'dup', layer: 'popup', current: () => v2});
+  unreg1(); // stale cleanup must NOT remove v2
+  assert.deepEqual(collectLabels(env.call('observe', {}).value.root), ['V2']);
+  unreg2(); // active cleanup removes v2
+  assert.deepEqual(collectLabels(env.call('observe', {}).value.root), ['V1', 'V2']);
+}
+
 console.log('ok  plugin-registry');
