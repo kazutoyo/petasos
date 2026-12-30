@@ -437,6 +437,14 @@
     if (petasos.plain.has(type.replace(/^RCT/, '')) || [behaviors, draws, covers, viewCommands].some(known => type in known)) return;
     if (petasos.empty.has(type)) emptied.add(type); else lacking.add('native view ' + type);
   }
+  // Unified presentation registry so modules (Expo UI popups, RN Modal, react-native-screens) compose
+  // without depending on module load order or mutating shared hook pointers.
+  const presentations = new Map(); // id -> {id, layer, current, keepsKeyboard?, screenOrigin?, outside?, back?}
+  petasos.registerPresentation = entry => {
+    presentations.set(entry.id, entry);
+    return () => presentations.delete(entry.id);
+  };
+
   // React Native's <Modal> (ModalHostView / RCTModalHostView): size its content container to the device viewport,
   // raise it above the app in screenshots, isolate hit-testing & tree observation, and dispatch onShow/onDismiss/onRequestClose.
   const modals = [], modalShown = new WeakSet(), modalDismissed = new WeakSet(), modalLayout = new WeakMap();
@@ -457,13 +465,40 @@
     return null;
   }
   const activeModalContent = () => { const m = activeModal(); return m ? [...children(m)][0] ?? null : null; };
-  const topPresented = () => {
-    const popup = petasos.popup?.();
-    if (popup) return popup;
-    const modal = activeModalContent(), screen = petasos.presented?.();
-    if (modal && screen && within(screen, modal)) return screen;
+  petasos.registerPresentation({
+    id: 'rn.modal',
+    layer: 'modal',
+    current: activeModalContent,
+    screenOrigin: true,
+  });
+  function activePresentation() {
+    let modal = null, screen = null;
+    for (const entry of presentations.values()) {
+      const view = entry.current?.();
+      if (!view) continue;
+      if (entry.layer === 'popup') return {entry, view};
+      if (entry.layer === 'modal') modal = {entry, view};
+      else if (entry.layer === 'screen') screen = {entry, view};
+    }
+    if (petasos.popup?.()) return {entry: null, view: petasos.popup()};
+    const legacyScreen = petasos.presented?.();
+    if (!screen && legacyScreen) screen = {entry: null, view: legacyScreen};
+    if (modal && screen && within(screen.view, modal.view)) return screen;
     return modal ?? screen;
-  };
+  }
+  const topPresented = () => activePresentation()?.view ?? null;
+  const keepsKeyboard = () => !!(activePresentation()?.entry?.keepsKeyboard?.() || petasos.menuOpen?.());
+  function handleOutside(target, point) {
+    const active = activePresentation();
+    if (active?.entry?.outside?.({target, point, root: null})) return true;
+    if (active?.entry?.layer === 'popup' || petasos.popup?.()) return false;
+    const modalRoot = activeModalContent();
+    for (const entry of presentations.values()) {
+      if (entry === active?.entry || entry.layer !== 'screen' || !entry.outside) continue;
+      if (entry.outside({target, point, root: modalRoot})) return true;
+    }
+    return !!petasos.outside?.(target, point, modalRoot);
+  }
   const handleModal = f => {
     const tag = tagOf(f), key = modalKey(f), p = propsOf(f), content = [...children(f)][0];
     if (p.visible === false) {
@@ -693,11 +728,11 @@
   // be found or touched then. petasos.outside handles a touch next to a sheet and answers true when it did.
   function hit(point, tops) {
     if (!tops) {
-      const modalContent = activeModalContent();
-      const sheet = topPresented();
+      const active = activePresentation();
+      const sheet = active?.view ?? null;
       tops = sheet ? [sheet] : [...children(fiberRoot?.current)];
-      // ModalHostView is a Fabric RootNodeKind, so its child is already laid out in screen coordinates (0, 0).
-      if (sheet && sheet !== modalContent) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
+      // ModalHostView is a Fabric RootNodeKind (screenOrigin: true), so its child is already in screen coordinates (0, 0).
+      if (sheet && !active?.entry?.screenOrigin) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
     }
     let found = null;
     for (const top of tops.reverse()) {
@@ -765,7 +800,7 @@
   function tapAt(point, ms = 48) {
     if (topWindow()) return tapWindow(topWindow(), point);
     let f = hit(point);
-    if (petasos.outside?.(f, point, activeModalContent())) { committed = true; flush(); advance(FRAME); return; }
+    if (handleOutside(f, point)) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
     const item = headerAt(f, point);
     if (item) return pressItem({...item, states: item.node.states}, point);
@@ -821,7 +856,7 @@
   // keeps the focus. A menu leaves the keyboard. Seen on an iOS 27.2 simulator.
   function wantsKeyboard() {
     const f = focused != null && find(focused), above = topPresented();
-    return !!f && !windows.length && (!above || petasos.menuOpen?.() || within(f, above));
+    return !!f && !windows.length && (!above || keepsKeyboard() || within(f, above));
   }
   function sendBlur(f) {
     if (!f) return;
@@ -866,7 +901,7 @@
     const f = focused != null && find(focused);
     if (!f) fail('NOT_ACTIONABLE', 'no text input has focus');
     const above = topPresented();
-    if (above && !petasos.menuOpen?.() && !within(f, above)) fail('NOT_ACTIONABLE', 'the focused text input is covered by a presented view');
+    if (above && !keepsKeyboard() && !within(f, above)) fail('NOT_ACTIONABLE', 'the focused text input is covered by a presented view');
     return f;
   };
   function press(key) {
@@ -1239,6 +1274,8 @@
         advance(FRAME);
         return;
       }
+      const active = activePresentation();
+      if (active?.entry?.layer === 'popup' && active.entry.back?.({root: null}) === 'handled') { committed = true; flush(); advance(FRAME); return; }
       if (petasos.dismissPopup?.()) { committed = true; flush(); advance(FRAME); return; }
       const modal = activeModal();
       if (modal) {
@@ -1250,11 +1287,18 @@
           advance(FRAME);
           return;
         }
+        for (const entry of presentations.values()) {
+          if (entry.layer === 'screen' && entry.back?.({root: modal}) === 'handled') { committed = true; flush(); advance(FRAME); return; }
+        }
         if (petasos.swipeBack?.(modal)) { committed = true; flush(); advance(FRAME); return; }
         fail('NOT_ACTIONABLE', 'there is no screen to go back to');
       }
       if (ios) {
-        if (!petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');
+        let popped = false;
+        for (const entry of presentations.values()) {
+          if (entry.layer === 'screen' && entry.back?.({root: null}) === 'handled') { popped = true; break; }
+        }
+        if (!popped && !petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');
         committed = true;
       } else globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => emit('hardwareBackPress'));
       flush();

@@ -393,12 +393,18 @@ function edgeFixture() {
       commit();
 
       // Simulate a covered navigation header button and a covered screens outside-tap handler.
-      const prevOutside = __petasos.outside;
-      __petasos.outside = (f, pt, root) => {
-        if (root && !__petasos.view.within(scroller, root)) return false;
-        state.outsideTapped++;
-        return prevOutside ? prevOutside(f, pt, root) : true;
-      };
+      __petasos.registerPresentation({
+        id: 'test.covered-sheet',
+        layer: 'screen',
+        current: () => null,
+        outside({root}) {
+          if (root && !__petasos.view.within(scroller, root)) return false;
+          // Only simulate a covered sheet while a modal is open, not during normal uncovered taps.
+          if (!root) return false;
+          state.outsideTapped++;
+          return true;
+        },
+      });
       __petasos.views[SCROLL] = () => {
         __petasos.headerItems.set('bg-back', {
           screen: scroller,
