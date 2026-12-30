@@ -1241,7 +1241,7 @@ index ade18f3..e4795e2 100644
  SkBitmap renderSurface(
      const StubViewTree& tree,
      const AssetPathMap& assetPaths) {
-@@ -437,9 +465,20 @@ SkBitmap renderSurface(
+@@ -437,9 +465,33 @@ SkBitmap renderSurface(
    surface.eraseColor(SK_ColorTRANSPARENT);
    SkCanvas canvas(surface);
    canvas.scale(scale, scale);
@@ -1249,6 +1249,20 @@ index ade18f3..e4795e2 100644
    for (const auto& child : root.children) {
      paintView(canvas, *child, assetPaths);
    }
++  // petasos: order presented views by presentation order (stable for equal order).
++  for (size_t i = 1; i < raised.size(); i++) {
++    auto cur = raised[i];
++    const auto* pc = presentation(cur.first->tag);
++    double ord = pc ? number(*pc, "order") : 0.0;
++    size_t j = i;
++    while (j > 0) {
++      const auto* pp = presentation(raised[j - 1].first->tag);
++      if ((pp ? number(*pp, "order") : 0.0) <= ord) break;
++      raised[j] = raised[j - 1];
++      j--;
++    }
++    raised[j] = cur;
++  }
 +  // petasos: by index, because a presented view can present another one.
 +  for (size_t i = 0; i < raised.size(); i++) {
 +    const auto [view, matrix] = raised[i];

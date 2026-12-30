@@ -317,3 +317,213 @@ async function runPlatform(platform) {
 
 await runPlatform('ios');
 await runPlatform('android');
+
+// --- Regression tests for isolation & stacking edge cases (Codex review findings) ---
+function edgeFixture() {
+  const m = nativeFabricUIManager;
+  const ios = __petasosConfig.platform === 'ios';
+  const MODAL = ios ? 'RCTModalHostView' : 'ModalHostView';
+  const VIEW = ios ? 'RCTView' : 'View';
+  const SCROLL = ios ? 'RCTScrollView' : 'RCTScrollView';
+  const SCROLL_CONTENT = ios ? 'RCTScrollContentView' : 'RCTScrollContentView';
+  const INPUT = ios ? 'RCTSinglelineTextInputView' : 'AndroidTextInput';
+  globalThis.RN$stopSurface = () => {};
+  const state = (__petasos.expo = {
+    taps: [], headerTapped: 0, outsideTapped: 0, scrollEvents: 0, textChanges: [], shows: [],
+  });
+  globalThis.RN$AppRegistry = {
+    getAppKeys: () => ['main'],
+    runApplication(_, {rootTag}) {
+      let nextTag = 0;
+      const makeNode = (type, props, children = []) => {
+        const tag = (nextTag += 2);
+        const f = {type, tag: 5, stateNode: {canonical: {currentProps: props, nativeTag: tag}}};
+        const style = props.style ?? {};
+        f.stateNode.node = m.createNode(tag, type, rootTag, {collapsable: false, ...style}, f);
+        if (children.length) {
+          const set = m.createChildSet(rootTag);
+          for (let i = 0; i < children.length; i++) {
+            children[i].return = f;
+            if (i + 1 < children.length) children[i].sibling = children[i + 1];
+            m.appendChildToSet(set, children[i].stateNode.node);
+          }
+          f.child = children[0];
+          f.stateNode.node = m.cloneNodeWithNewChildren(f.stateNode.node, set);
+        }
+        return f;
+      };
+
+      // Persistent modal fibers so visibility transitions preserve instances (like React).
+      const modalABtn = makeNode(VIEW, {
+        testID: 'modal-a-btn', accessible: true, accessibilityLabel: 'Modal A',
+        style: {position: 'absolute', left: 20, top: 60, width: 160, height: 50, backgroundColor: 0xff22c55e},
+      });
+      const modalAContent = makeNode(VIEW, {style: {flex: 1, backgroundColor: 0xffff8800}}, [modalABtn]);
+      const modalA = makeNode(MODAL, {visible: false, testID: 'modal-a', style: {position: 'absolute'}}, [modalAContent]);
+
+      const modalBBtn = makeNode(VIEW, {
+        testID: 'modal-b-btn', accessible: true, accessibilityLabel: 'Modal B',
+        style: {position: 'absolute', left: 20, top: 60, width: 160, height: 50, backgroundColor: 0xff3b82f6},
+      });
+      const modalBContent = makeNode(VIEW, {style: {flex: 1, backgroundColor: 0xfffef08a}}, [modalBBtn]);
+      const modalB = makeNode(MODAL, {visible: false, testID: 'modal-b', style: {position: 'absolute'}}, [modalBContent]);
+
+      const hiddenModalContent = makeNode(VIEW, {style: {flex: 1, backgroundColor: 0xffef4444}}, [
+        makeNode(VIEW, {testID: 'hidden-modal-btn', accessible: true, accessibilityLabel: 'Hidden modal', style: {width: 100, height: 40}}),
+      ]);
+      const hiddenModal = makeNode(MODAL, {visible: true, testID: 'hidden-modal', style: {position: 'absolute'}}, [hiddenModalContent]);
+      const hiddenBranch = makeNode(VIEW, {style: {display: 'none'}}, [hiddenModal]);
+
+      const bgInput = makeNode(INPUT, {
+        testID: 'bg-input', accessible: true, text: '', style: {width: 200, height: 40},
+      });
+      const bgFiller = makeNode(VIEW, {
+        testID: 'bg-visible', accessible: true, accessibilityLabel: 'Bg visible',
+        style: {width: 200, height: 1800, backgroundColor: 0xffffffff},
+      });
+      const scrollContent = makeNode(SCROLL_CONTENT, {style: {width: 390, height: 2000}}, [
+        bgInput, bgFiller, modalA, modalB, hiddenBranch,
+      ]);
+      const scroller = makeNode(SCROLL, {style: {width: 390, height: 600}}, [scrollContent]);
+
+      const rs = m.createChildSet(rootTag);
+      m.appendChildToSet(rs, scroller.stateNode.node);
+      m.completeRoot(rootTag, rs);
+      const commit = () => __REACT_DEVTOOLS_GLOBAL_HOOK__.onCommitFiberRoot(1, {containerInfo: rootTag, current: {child: scroller}});
+      commit();
+
+      // Simulate a covered navigation header button and a covered screens outside-tap handler.
+      const prevOutside = __petasos.outside;
+      __petasos.outside = (f, pt) => { state.outsideTapped++; return prevOutside ? prevOutside(f, pt) : true; };
+      __petasos.views[SCROLL] = () => {
+        __petasos.headerItems.set('bg-back', {
+          screen: scroller,
+          node: {rect: {x: 0, y: 40, width: 200, height: 100}, states: {}},
+          press: () => { state.headerTapped++; },
+        });
+        return false;
+      };
+
+      m.registerEventHandler((f, type, payload) => {
+        if (type === 'topShow') state.shows.push(f.stateNode.canonical.currentProps.testID);
+        else if (type === 'topTouchEnd') {
+          const tid = f.stateNode?.canonical?.currentProps?.testID;
+          if (tid) state.taps.push(tid);
+        } else if (type === 'topScroll') state.scrollEvents++;
+        else if (type === 'topChange') state.textChanges.push(payload.text);
+      });
+
+      globalThis.__edgeTest = {
+        setVisible(which, visible) {
+          const target = which === 'a' ? modalA : modalB;
+          target.stateNode.canonical.currentProps = {...target.stateNode.canonical.currentProps, visible};
+          commit();
+        },
+        orders() {
+          const draw = __petasos.draws[MODAL];
+          return {a: draw(modalA)?.[0]?.order ?? null, b: draw(modalB)?.[0]?.order ?? null};
+        },
+      };
+    },
+  };
+}
+
+async function runEdgeCases(platform) {
+  const dir = mkdtempSync(join(tmpdir(), `petasos-modal-edge-${platform}-`));
+  try {
+    const js = join(dir, 'app.js');
+    const hbc = join(dir, 'app.hbc');
+    writeFileSync(js, `(${edgeFixture})();\n`);
+    execFileSync(process.execPath, ['src/pack.mjs', platform, js, hbc], {stdio: 'inherit'});
+
+    const rnDir = requireHost('.');
+    const tester = testerIn(rnDir);
+    const hostTag = execFileSync('bash', ['scripts/host-name.sh'], {encoding: 'utf8'}).trim();
+    const prebuiltPath = join(rnDir, 'prebuilt.json');
+    const hasOrderRaise = !existsSync(prebuiltPath)
+      || JSON.parse(readFileSync(prebuiltPath, 'utf8')).name?.startsWith(hostTag + '-');
+    const child = spawn(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const rl = createInterface({input: child.stdout});
+    const waitReply = () => new Promise((resolve, reject) => {
+      const onExit = code => { rl.off('line', onLine); reject(new Error(`host exited ${code}`)); };
+      const onLine = line => {
+        if (!line.startsWith('{')) return;
+        const msg = JSON.parse(line);
+        if (msg.type === 'lc') { rl.off('line', onLine); child.off('exit', onExit); resolve(msg); }
+      };
+      rl.on('line', onLine);
+      child.once('exit', onExit);
+    });
+    const sendRaw = expr => {
+      const p = waitReply();
+      child.stdin.write(Buffer.byteLength(expr) + '\n' + expr);
+      return p;
+    };
+    const cmd = (name, arg) => sendRaw(`$$petasos(${JSON.stringify(name)},${JSON.stringify(arg)})`);
+
+    try {
+      assert.equal((await cmd('launch', {})).ok, true);
+
+      // 1. Modal inside display:'none' ancestor must NOT activate, fire onShow, or hide background.
+      const obs0 = await cmd('observe', {});
+      const labels0 = walkTexts(obs0.value.root);
+      assert.ok(labels0.includes('Bg visible'), `${platform}: display:none modal must not hide app: ${labels0}`);
+      assert.ok(!labels0.includes('Hidden modal'), `${platform}: display:none modal must not be visible`);
+      const rep0 = await cmd('report', {});
+      assert.deepEqual(rep0.value.expo.shows, [], `${platform}: display:none modal must not fire onShow`);
+
+      // 2. Focus background input, then open Modal B followed by Modal A (A is earlier in tree, later in presentation).
+      const bgInput = findNode(obs0.value.root, n => n.testId === 'bg-input');
+      assert.ok(bgInput, `${platform}: bg-input should exist`);
+      assert.equal((await cmd('perform', {id: bgInput.id, kind: 'focus'})).ok, true);
+
+      await sendRaw(`__edgeTest.setVisible("b", true); $$petasos("advance", {ms: 16})`);
+      await sendRaw(`__edgeTest.setVisible("a", true); $$petasos("advance", {ms: 16})`);
+
+      // 3. Typing into covered background input must fail closed with NOT_ACTIONABLE.
+      const typed = await cmd('type', {text: 'x'});
+      assert.equal(typed.ok, false, `${platform}: typing behind modal must fail`);
+      assert.equal(typed.code, 'NOT_ACTIONABLE');
+
+      // 4. Tapping Modal A button (overlapping bg header + bg screens outside + inside bg ScrollView):
+      //    must hit modal-a-btn, must NOT trigger header or outside handler, must NOT scroll background ScrollView.
+      const obsA = await cmd('observe', {});
+      const btnA = findNode(obsA.value.root, n => n.testId === 'modal-a-btn');
+      assert.ok(btnA, `${platform}: Modal A (opened after B) must be on top`);
+      assert.equal((await cmd('perform', {id: btnA.id, kind: 'tap'})).ok, true);
+
+      // 5. Swiping inside Modal A must NOT scroll the enclosing background ScrollView.
+      assert.equal((await cmd('swipe', {from: {x: 150, y: 400}, to: {x: 150, y: 120}, ms: 200, momentum: false})).ok, true);
+
+      const rep1 = await cmd('report', {});
+      assert.deepEqual(rep1.value.expo.taps, ['modal-a-btn'], `${platform}: tap must reach modal-a-btn`);
+      assert.equal(rep1.value.expo.headerTapped, 0, `${platform}: covered header button must not fire`);
+      assert.equal(rep1.value.expo.outsideTapped, 0, `${platform}: covered outside handler must not fire`);
+      assert.equal(rep1.value.expo.scrollEvents, 0, `${platform}: background ScrollView must not scroll`);
+      assert.deepEqual(rep1.value.expo.textChanges, [], `${platform}: covered TextInput must not receive text`);
+
+      // 6. Presentation order: Modal A was opened after Modal B, so A's draw order > B's.
+      const orderReply = await sendRaw(`__petasos.expo.orders = __edgeTest.orders(); $$petasos("report", {})`);
+      assert.ok(orderReply.value.expo.orders.a > orderReply.value.expo.orders.b,
+        `${platform}: expected Modal A draw order > Modal B, got ${JSON.stringify(orderReply.value.expo.orders)}`);
+      if (hasOrderRaise) {
+        const shot = join(dir, 'order.png');
+        assert.equal((await cmd('screenshot', shot)).ok, true);
+        const px = pngPixel(shot, 10, 10);
+        // Modal A is orange (#ff8800), Modal B is yellow (#fef08a).
+        assert.ok(px[0] > 230 && px[1] > 110 && px[1] < 160 && px[2] < 30,
+          `${platform}: expected Modal A orange on top at (10,10), got rgba(${px})`);
+      }
+    } finally {
+      child.kill();
+    }
+    console.log(`ok    modal-edge (${platform})`);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+await runEdgeCases('ios');
+await runEdgeCases('android');
