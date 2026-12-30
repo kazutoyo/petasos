@@ -96,9 +96,11 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const resolvedModules = resolveModules({appDir: app, modulesSpec: modules});
   const out = join(project, 'build');
   const hbc = outPath ? resolve(outPath) : join(out, platform + '.hbc');
-  // Keep all intermediate files (JS bundle, cache key, assets) strictly under petasos/build/ so --out never overwrites or deletes sibling app files.
-  const outTag = outPath ? `-${createHash('sha256').update(hbc).digest('hex').slice(0, 12)}` : '';
-  const js = join(out, `${platform}${outTag}.js`), stamp = join(out, `${platform}${outTag}.key`), assets = join(out, `assets-${platform}${outTag}`);
+  // One cache stamp per resolved output path (independent of platform or explicit --out) so reusing an output path never serves stale bytecode,
+  // while keeping all intermediates strictly under petasos/build/.
+  const defaultIos = resolve(join(out, 'ios.hbc')), defaultAndroid = resolve(join(out, 'android.hbc'));
+  const slot = hbc === defaultIos ? 'ios' : hbc === defaultAndroid ? 'android' : `out-${createHash('sha256').update(hbc).digest('hex').slice(0, 12)}`;
+  const js = join(out, `${slot}.js`), stamp = join(out, `${slot}.key`), assets = join(out, `assets-${slot}`);
   mkdirSync(out, {recursive: true});
   mkdirSync(dirname(hbc), {recursive: true});
   let start = performance.now();

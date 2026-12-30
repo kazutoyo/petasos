@@ -416,6 +416,29 @@ try {
     assert.equal(readFileSync(siblingJs, 'utf8'), '// app entry\n');
     assert.equal(readFileSync(siblingKey, 'utf8'), 'keep-key\n');
     assert.equal(readFileSync(siblingHbcJs, 'utf8'), 'keep-hbc-js\n');
+
+    // Reusing the same --out across platforms must invalidate the cache instead of returning stale bytecode
+    const readPlatform = hbcPath => {
+      const probeCmds = ['print("PLAT:" + globalThis.__petasosConfig.platform)'].map(c => c.length + '\n' + c).join('');
+      const res = spawnSync(tester, ['--bundlePath', hbcPath, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: probeCmds});
+      assert.equal(res.status, 0, res.stderr || res.stdout);
+      const m = /PLAT:(ios|android)/.exec(res.stdout);
+      assert.ok(m, `missing PLAT in ${res.stdout}`);
+      return m[1];
+    };
+    assert.equal(readPlatform(customOut), 'android');
+    assert.equal(runCli(['build', '--platform', 'ios', '--modules', 'core', '--out', customOut]).status, 0);
+    assert.equal(readPlatform(customOut), 'ios');
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'core', '--out', customOut]).status, 0);
+    assert.equal(readPlatform(customOut), 'android');
+
+    // Alternating default output and explicit --out pointing to the same default .hbc must share one cache stamp
+    const defaultAndroidHbc = join(appDir, 'petasos/build/android.hbc');
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'core']).status, 0);
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'expo', '--out', defaultAndroidHbc]).status, 0);
+    const backToCore = runCli(['build', '--platform', 'android', '--modules', 'core']);
+    assert.equal(backToCore.status, 0, backToCore.stdout + backToCore.stderr);
+    assert.match(backToCore.stdout, /packed in/);
   }
 
   // 6. pack.mjs strict CLI flag validation
