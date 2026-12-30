@@ -40,6 +40,15 @@
   module('ExpoStoreReview', {isAvailableAsync: later(false), requestReview: later()});
   module('ExpoTrackingTransparency', {getAdvertisingId: () => null, ...permissions('tracking')});
   module('ExponentImagePicker', {...permissions('camera', 'Camera'), ...permissions('photos', 'MediaLibrary'), getPendingResultAsync: later([])});
+  module('ExpoCamera', {
+    ...permissions('camera', 'Camera'),
+    ...permissions('microphone', 'Microphone'),
+    isModernBarcodeScannerAvailable: false,
+    isDocumentScannerAvailable: false,
+    toggleRecordingAsyncAvailable: false,
+    dismissScanner: later(),
+    ...(ios && {getAvailableVideoCodecsAsync: later([])}),
+  });
   module('ExpoImage', {prefetch: later(true), clearDiskCache: later(true), clearMemoryCache: later(true), configureCache() {}, getCachePathAsync: later(null)});
 
   // Media never loads, as without a network, so nothing plays.

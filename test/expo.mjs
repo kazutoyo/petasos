@@ -35,6 +35,11 @@ try {
     check(requireOptionalNativeModule('Absent') === null, 'optional module');
     check(requireOptionalNativeModule('Absent') === null, 'repeat lookup');
     check(Array.isArray(expo.modules.ExpoFontLoader.getLoadedFonts()), 'sync fonts');
+    check(expo.modules.ExpoCamera.isModernBarcodeScannerAvailable === false, 'ExpoCamera scanner availability');
+    check(expo.modules.ExpoCamera.isDocumentScannerAvailable === false, 'ExpoCamera document scanner availability');
+    check(expo.modules.ExpoCamera.toggleRecordingAsyncAvailable === false, 'ExpoCamera toggleRecording availability');
+    check(expo.modules.ExpoCamera.getCameraPermissionsAsync() instanceof Promise, 'ExpoCamera camera permissions');
+    check(expo.modules.ExpoCamera.getMicrophonePermissionsAsync() instanceof Promise, 'ExpoCamera microphone permissions');
     // The colors of Theme.Material3.Light in Material Components for Android 1.13.0, as ExpoRouterModule.kt writes them.
     const {Material3Color, Material3DynamicColor} = expo.modules.ExpoRouter;
     check(['primary', 'onPrimaryContainer', 'surfaceInverse', 'onSurfaceInverse', 'primaryInverse', 'inverseSurface', 'scrim'].map(n => Material3Color(n, 'light')).join() === '#6750a4,#21005d,#322f35,#f5eff7,#d0bcff,,', 'material colors');
