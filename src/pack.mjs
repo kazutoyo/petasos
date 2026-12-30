@@ -31,8 +31,10 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
   fonts.unshift(join(android, 'Roboto-Regular.ttf'));
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
 }
+const core = ['core/device-state.js', 'core/react-native.js', 'core/network.js', 'core/drawing.js', 'core/dialogs.js', 'core/safe-area.js'];
+const bridges = ['bridges/gestures.js', 'bridges/nitro.js'];
 const modules = existsSync(join(src, 'modules')) ? readdirSync(join(src, 'modules')).filter(f => f.endsWith('.js')).sort().map(f => 'modules/' + f) : [];
-const prelude = [...['driver.js', 'expo/prelude.js', ...modules].map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
+const prelude = [...['driver.js', ...core, ...bridges, 'expo/prelude.js', ...modules].map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
 const assetsDir = assetsFlag ? resolve(assetsFlag.slice('--assets='.length)) : null;
 const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true, encoding: 'utf8'}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir ?? '', f)]));

@@ -198,9 +198,9 @@ for await (const chunk of process.stdin) {
   console.log('ok    app-scoped host resolution, staticFeatureFlags, host-manifest.json');
 
   // --- 3. Device state backend without MMKV/Nitro (VM test) ---
-  const preludeCode = readFileSync(join(root, 'src/expo/prelude.js'), 'utf8');
-  const deviceStateCode = readFileSync(join(root, 'src/modules/device-state.js'), 'utf8');
-  const networkCode = readFileSync(join(root, 'src/modules/network.js'), 'utf8');
+  const deviceStateCode = readFileSync(join(root, 'src/core/device-state.js'), 'utf8');
+  const networkCode = readFileSync(join(root, 'src/core/network.js'), 'utf8');
+  const nitroCode = readFileSync(join(root, 'src/bridges/nitro.js'), 'utf8');
   const runVM = native => {
     const store = new Map();
     const petasosObj = {
@@ -222,7 +222,7 @@ for await (const chunk of process.stdin) {
       Date, Math, Number, String, Boolean,
     };
     ctxObj.globalThis = ctxObj;
-    vm.runInNewContext(preludeCode + '\n' + deviceStateCode + '\n' + networkCode, ctxObj);
+    vm.runInNewContext(deviceStateCode + '\n' + networkCode + '\n' + nitroCode, ctxObj);
     return {ctxObj, store};
   };
 
