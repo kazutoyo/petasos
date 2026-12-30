@@ -96,8 +96,10 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const resolvedModules = resolveModules({appDir: app, modulesSpec: modules});
   const out = join(project, 'build');
   const hbc = outPath ? resolve(outPath) : join(out, platform + '.hbc');
-  const stem = hbc.endsWith('.hbc') ? hbc.slice(0, -4) : hbc;
-  const js = stem + '.js', stamp = stem + '.key', assets = outPath ? stem + '-assets' : join(out, 'assets-' + platform);
+  // Keep all intermediate files (JS bundle, cache key, assets) strictly under petasos/build/ so --out never overwrites or deletes sibling app files.
+  const outTag = outPath ? `-${createHash('sha256').update(hbc).digest('hex').slice(0, 12)}` : '';
+  const js = join(out, `${platform}${outTag}.js`), stamp = join(out, `${platform}${outTag}.key`), assets = join(out, `assets-${platform}${outTag}`);
+  mkdirSync(out, {recursive: true});
   mkdirSync(dirname(hbc), {recursive: true});
   let start = performance.now();
   const times = [], mocks = mockFilesOf(project);

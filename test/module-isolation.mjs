@@ -402,6 +402,20 @@ try {
       assert.equal(res.status, 0, res.stderr || res.stdout);
       assert.match(res.stdout, new RegExp(`HAS_EXPO:${expectExpo}`));
     }
+
+    // --out pointing beside existing app source files must NOT delete or overwrite sibling .js / .key / .hbc.js files
+    const siblingJs = join(appDir, 'index.js');
+    const siblingKey = join(appDir, 'index.key');
+    const siblingHbcJs = join(appDir, 'index.hbc.js');
+    writeFileSync(siblingJs, '// app entry\n');
+    writeFileSync(siblingKey, 'keep-key\n');
+    writeFileSync(siblingHbcJs, 'keep-hbc-js\n');
+    const customOut = join(appDir, 'index.hbc');
+    const outBuild = runCli(['build', '--platform', 'android', '--modules', 'core', '--out', customOut]);
+    assert.equal(outBuild.status, 0, outBuild.stdout + outBuild.stderr);
+    assert.equal(readFileSync(siblingJs, 'utf8'), '// app entry\n');
+    assert.equal(readFileSync(siblingKey, 'utf8'), 'keep-key\n');
+    assert.equal(readFileSync(siblingHbcJs, 'utf8'), 'keep-hbc-js\n');
   }
 
   // 6. pack.mjs strict CLI flag validation
@@ -418,6 +432,8 @@ try {
       [['--modules=   '], /--modules needs a value/],
       [['--modules', 'core'], /use --modules=<value>/],
       [['--modules=core', '--modules=expo'], /--modules may only be passed once/],
+      [['--optimize', '--optimize'], /--optimize may only be passed once/],
+      [['--allow-mismatch', '--allow-mismatch'], /--allow-mismatch may only be passed once/],
       [['--unknown-flag'], /unknown option --unknown-flag/],
     ]) {
       const res = pack(args);

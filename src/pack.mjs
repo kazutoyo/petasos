@@ -2,7 +2,8 @@
 // usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<the bundler's assets directory>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]
 // Hermes takes 6 s to optimize a bundle of 10 MB and 1 s without that, and the app then does the same, a little slower.
 import {execFileSync} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {appVersions, requireHost} from './host.mjs';
 import {resolveModules} from './resolve-modules.mjs';
@@ -21,9 +22,13 @@ const positional = [];
 const fail = msg => { console.error(msg); process.exit(2); };
 for (let i = 0; i < process.argv.length - 2; i++) {
   const arg = process.argv[i + 2];
-  if (arg === '--optimize') optimize = true;
-  else if (arg === '--allow-mismatch') allowMismatch = true;
-  else if (arg.startsWith('--assets=')) {
+  if (arg === '--optimize') {
+    if (optimize) fail('petasos: --optimize may only be passed once');
+    optimize = true;
+  } else if (arg === '--allow-mismatch') {
+    if (allowMismatch) fail('petasos: --allow-mismatch may only be passed once');
+    allowMismatch = true;
+  } else if (arg.startsWith('--assets=')) {
     if (assetsDirRaw !== null) fail('petasos: --assets may only be passed once');
     assetsDirRaw = arg.slice('--assets='.length);
     if (!assetsDirRaw.trim()) fail('petasos: --assets needs a value');
@@ -88,7 +93,11 @@ const minified = looksMinified(bundleSource);
 if (minified) {
   console.error(`petasos: warning: ${bundle} looks minified. Caught lookups of missing native modules (getEnforcing / requireNativeModule) cannot be detected reliably in minified bundles; bundle with --minify false.`);
 }
-const js = out + '.js';
-writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
-execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', optimize ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
-rmSync(js);
+const scratch = mkdtempSync(join(tmpdir(), 'petasos-pack-'));
+const js = join(scratch, 'bundle.js');
+try {
+  writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
+  execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', optimize ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
+} finally {
+  rmSync(scratch, {recursive: true, force: true});
+}
