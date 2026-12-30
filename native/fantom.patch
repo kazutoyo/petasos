@@ -108,27 +108,11 @@ index ae79e5f..5868b70 100644
  void TesterMountingManager::executeMount(
      SurfaceId surfaceId,
      MountingTransaction&& mountingTransaction) {
-+  revision++; // petasos
    const auto& mutations = mountingTransaction.getMutations();
++  if (!mutations.empty()) revision++; // petasos
    LOG(INFO) << "executeMount: surfaceId = " << surfaceId;
  
-@@ -61,6 +62,7 @@ void TesterMountingManager::dispatchCommand(
- void TesterMountingManager::synchronouslyUpdateViewOnUIThread(
-     Tag reactTag,
-     const folly::dynamic& changedProps) {
-+  revision++; // petasos
-   if (viewDirectManipulationProps_.contains(reactTag)) {
-     auto& currentProps = viewDirectManipulationProps_[reactTag];
-     currentProps = mergeDynamicProps(
-@@ -72,6 +74,7 @@ void TesterMountingManager::synchronouslyUpdateViewOnUIThread(
- 
- void TesterMountingManager::onUpdateShadowTree(
-     const std::unordered_map<Tag, folly::dynamic>& tagToProps) {
-+  revision++; // petasos
-   for (const auto& [tag, props] : tagToProps) {
-     if (viewFabricUpdateProps_.contains(tag)) {
-       auto& currentProps = viewFabricUpdateProps_[tag];
-@@ -100,21 +103,18 @@ folly::dynamic TesterMountingManager::getViewDirectManipulationProps(
+@@ -100,21 +101,18 @@ folly::dynamic TesterMountingManager::getViewDirectManipulationProps(
      Tag reactTag) const {
    if (viewDirectManipulationProps_.contains(reactTag)) {
      return viewDirectManipulationProps_.at(reactTag);
