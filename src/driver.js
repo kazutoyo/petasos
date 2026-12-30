@@ -1215,6 +1215,7 @@
       const above = topPresented();
       if (above && !within(f, above)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
       if (focused !== Number(id)) { scrollIntoView(id); tapAt(actionable(id)); }
+      if (dialogs.length) fail('NOT_ACTIONABLE', `the permission dialog for ${dialogs[0].name} covers the app. Answer it with device.alert('accept') or device.alert('dismiss')`);
       if (topWindow()) covered();
       const target = get(id), nowAbove = topPresented();
       if (nowAbove && !within(target, nowAbove)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
