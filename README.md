@@ -187,7 +187,7 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 | Your app uses | What you do |
 |---|---|
 | Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV, Unistyles | Nothing, if `doctor` accepts the versions. Their own C++ code runs |
-| A module in the list below | Usually nothing. petasos has a mock for common use, not for every function |
+| A module in the list below | Usually nothing. petasos automatically loads only the runtime modules matching your app's `package.json` (override with `--modules <spec>` or `PETASOS_MODULES`, e.g. `core`, `all`, `expo,screens`, `-expo-ui`) |
 | Another module, or your own | Add a mock for the functions that the app uses |
 
 <details>

@@ -187,7 +187,7 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 | アプリが使うもの | 必要な作業 |
 |---|---|
 | Reanimated、Worklets、Gesture Handler、Nitro Modules、MMKV、Unistyles | `doctor` でバージョンに問題がなければ、作業は必要ありません。ライブラリ自身の C++ コードが動きます |
-| 下の一覧にあるモジュール | たいていは必要ありません。よくある使い方に対応したモックが付属しています。ただし、すべての関数に対応しているわけではありません |
+| 下の一覧にあるモジュール | たいていは必要ありません。アプリの `package.json` に合わせて必要なランタイムモジュールだけが自動で読み込まれます（`--modules <spec>` または `PETASOS_MODULES` で `core` / `all` / `expo,screens` / `-expo-ui` のように上書き可能） |
 | そのほかのモジュールや自作のモジュール | アプリが使う関数の分だけ、モックを書きます |
 
 <details>

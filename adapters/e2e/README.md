@@ -56,6 +56,7 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 | `device` | The screen, such as `{ width: 411, height: 923, scale: 2.625 }` |
 | `network` | A function that answers the app's requests, `'none'` or `'device'`. By default the function in `petasos/network.mts`. See [Networking](#networking) |
 | `optimize` | `true` lets Hermes optimize the bundle. Packing then takes about six times as long and long test runs get about a fifth faster |
+| `modules` | Runtime modules to pack (e.g. `'core'`, `'all'`, `'expo,screens'`, `'-expo-ui'`). By default auto-detected from `package.json` |
 | `bundle` | A bundle that is packed already. Then the run does not bundle the app, and `network` is `'none'` unless you set it. See [Your own bundle](#your-own-bundle) |
 | `env` | Environment variables for the host |
 | `appKey` | The name that the app registered, if it registers more than one |
