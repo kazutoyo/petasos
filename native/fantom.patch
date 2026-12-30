@@ -1100,7 +1100,7 @@ index ade18f3..e4795e2 100644
    const double width = image->width();
    const double height = image->height();
    double sx = size.width / width;
-@@ -261,17 +213,38 @@ void paintImage(
+@@ -261,17 +213,39 @@ void paintImage(
    canvas.restore();
  }
  
@@ -1125,7 +1125,8 @@ index ade18f3..e4795e2 100644
      return;
    }
 +  // petasos
-+  if (const auto* presented = presentation(view.tag)) {
++  const auto* presented = presentation(view.tag);
++  if (presented) {
 +    if (pass != Pass::Raised && number(*presented, "raise") != 0) {
 +      if (!inShape) raised.emplace_back(&view, canvas.getTotalMatrix());
 +      return;
@@ -1135,13 +1136,13 @@ index ade18f3..e4795e2 100644
    const auto* props = dynamic_cast<const ViewProps*>(view.props.get());
    canvas.save();
 -  canvas.translate(metrics.frame.origin.x, metrics.frame.origin.y);
-+  if (pass != Pass::Shape) {
++  if (pass != Pass::Shape && !(pass == Pass::Raised && presented && number(*presented, "screen") != 0)) {
 +    canvas.translate(metrics.frame.origin.x, metrics.frame.origin.y);
 +  }
    if (props) {
      const auto& matrix = props->resolveTransform(metrics).matrix;
      const auto determinant = static_cast<long double>(matrix[0]) * matrix[5] -
-@@ -291,18 +264,34 @@ void paintView(
+@@ -291,18 +265,34 @@ void paintView(
          0,
          0,
          1);
@@ -1178,7 +1179,7 @@ index ade18f3..e4795e2 100644
      if (props->backgroundColor) {
        canvas.drawRRect(
            roundedRect(metrics.frame.size, border.borderRadii),
-@@ -312,6 +301,7 @@ void paintView(
+@@ -312,6 +302,7 @@ void paintView(
        canvas.clipRRect(
            roundedRect(metrics.frame.size, border.borderRadii), true);
      }
@@ -1186,7 +1187,7 @@ index ade18f3..e4795e2 100644
    }
  
    const std::string_view name(view.componentName ? view.componentName : "");
-@@ -402,15 +392,52 @@ void paintView(
+@@ -402,15 +393,52 @@ void paintView(
    canvas.restore();
  
    if (props) {
@@ -1240,7 +1241,7 @@ index ade18f3..e4795e2 100644
  SkBitmap renderSurface(
      const StubViewTree& tree,
      const AssetPathMap& assetPaths) {
-@@ -437,9 +464,19 @@ SkBitmap renderSurface(
+@@ -437,9 +465,33 @@ SkBitmap renderSurface(
    surface.eraseColor(SK_ColorTRANSPARENT);
    SkCanvas canvas(surface);
    canvas.scale(scale, scale);
@@ -1248,10 +1249,24 @@ index ade18f3..e4795e2 100644
    for (const auto& child : root.children) {
      paintView(canvas, *child, assetPaths);
    }
-+  // petasos: by index, because a presented view can present another one.
++  // petasos: pick the next lowest presentation order each step, because painting a raised view can append another.
 +  for (size_t i = 0; i < raised.size(); i++) {
++    size_t best = i;
++    const auto* pb = presentation(raised[i].first->tag);
++    double bestOrd = pb ? number(*pb, "order") : 0.0;
++    for (size_t j = i + 1; j < raised.size(); j++) {
++      const auto* pj = presentation(raised[j].first->tag);
++      double ord = pj ? number(*pj, "order") : 0.0;
++      if (ord < bestOrd) { best = j; bestOrd = ord; }
++    }
++    if (best != i) {
++      auto cur = raised[best];
++      for (size_t j = best; j > i; j--) raised[j] = raised[j - 1];
++      raised[i] = cur;
++    }
 +    const auto [view, matrix] = raised[i];
-+    canvas.setMatrix(matrix);
++    const auto* presented = presentation(view->tag);
++    canvas.setMatrix(presented && number(*presented, "screen") != 0 ? SkMatrix::Scale(scale, scale) : matrix);
 +    paintView(canvas, *view, assetPaths, Pass::Raised);
 +  }
 +  // petasos: the windows of the operating system, above the whole app. No view has the tag 0.

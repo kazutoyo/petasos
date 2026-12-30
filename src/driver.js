@@ -437,6 +437,77 @@
     if (petasos.plain.has(type.replace(/^RCT/, '')) || [behaviors, draws, covers, viewCommands].some(known => type in known)) return;
     if (petasos.empty.has(type)) emptied.add(type); else lacking.add('native view ' + type);
   }
+  // React Native's <Modal> (ModalHostView / RCTModalHostView): size its content container to the device viewport,
+  // raise it above the app in screenshots, isolate hit-testing & tree observation, and dispatch onShow/onDismiss/onRequestClose.
+  const modals = [], modalShown = new WeakSet(), modalDismissed = new WeakSet(), modalLayout = new WeakMap();
+  const modalKey = f => f.stateNode.canonical ?? f.stateNode;
+  function isModalHidden(f) {
+    if (hidden(f)) return true;
+    for (let p = parentView(f); p; p = parentView(p)) {
+      if (hidden(p) || styleOf(propsOf(p)).display === 'none') return true;
+    }
+    return false;
+  }
+  function activeModal() {
+    for (let i = modals.length - 1; i >= 0; i--) {
+      const f = find(modals[i]);
+      if (f && propsOf(f).visible !== false && !isModalHidden(f)) return f;
+      if (!f || propsOf(f).visible === false) modals.splice(i, 1);
+    }
+    return null;
+  }
+  const activeModalContent = () => { const m = activeModal(); return m ? [...children(m)][0] ?? null : null; };
+  const topPresented = () => {
+    const popup = petasos.popup?.();
+    if (popup) return popup;
+    const modal = activeModalContent(), screen = petasos.presented?.();
+    if (modal && screen && within(screen, modal)) return screen;
+    return modal ?? screen;
+  };
+  const handleModal = f => {
+    const tag = tagOf(f), key = modalKey(f), p = propsOf(f), content = [...children(f)][0];
+    if (p.visible === false) {
+      const idx = modals.indexOf(tag);
+      if (idx >= 0) modals.splice(idx, 1);
+      modalShown.delete(key);
+      if (modalDismissed.has(key)) return false;
+      modalDismissed.add(key);
+      host.enqueueNativeEvent(f.stateNode.node, 'dismiss', {target: tag}, DISCRETE);
+      return true;
+    }
+    if (isModalHidden(f)) {
+      const idx = modals.indexOf(tag);
+      if (idx >= 0) modals.splice(idx, 1);
+      return false;
+    }
+    modalDismissed.delete(key);
+    if (!modals.includes(tag)) modals.push(tag);
+    let changed = false;
+    if (content) {
+      const {width, height} = device;
+      const sig = `${width},${height}`;
+      if (modalLayout.get(content.stateNode) !== sig) {
+        modalLayout.set(content.stateNode, sig);
+        fabric.setNativeProps(content.stateNode.node, {position: 'absolute', left: 0, top: 0, width, height});
+        changed = true;
+      }
+    }
+    if (!modalShown.has(key)) {
+      modalShown.add(key);
+      host.enqueueNativeEvent(f.stateNode.node, 'show', {target: tag}, DISCRETE);
+      changed = true;
+    }
+    return changed;
+  };
+  behaviors.ModalHostView = behaviors.RCTModalHostView = handleModal;
+  covers.ModalHostView = covers.RCTModalHostView = f => (propsOf(f).visible === false ? new Set([...children(f)].map(tagOf)) : null);
+  draws.ModalHostView = draws.RCTModalHostView = f => {
+    const idx = modals.indexOf(tagOf(f));
+    return propsOf(f).visible !== false && !isModalHidden(f) && idx >= 0
+      ? [{scrim: 0, raise: 1, screen: 1, order: idx + 1}]
+      : null;
+  };
+
   petasos.now = () => now;
   // What users see and press although React has no view for it: id -> {config, screen, node, press}. Header titles, back
   // buttons and tabs. `node` belongs to the view `config` and is on screen where `screen` is.
@@ -504,7 +575,7 @@
   const screen = () => ({x: 0, y: 0, width: device.width, height: device.height});
   function visibleRect(f) {
     let r = intersect(rectOf(f), screen());
-    const top = petasos.popup?.();
+    const top = topPresented();
     for (let p = parentView(f); p; p = parentView(p)) {
       if (clips(p)) r = intersect(r, rectOf(p));
       if (p === top) break;
@@ -622,9 +693,11 @@
   // be found or touched then. petasos.outside handles a touch next to a sheet and answers true when it did.
   function hit(point, tops) {
     if (!tops) {
-      const sheet = petasos.presented?.();
+      const modalContent = activeModalContent();
+      const sheet = topPresented();
       tops = sheet ? [sheet] : [...children(fiberRoot?.current)];
-      if (sheet) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
+      // ModalHostView is a Fabric RootNodeKind, so its child is already laid out in screen coordinates (0, 0).
+      if (sheet && sheet !== modalContent) { const r = rectOf(parentView(sheet)); point = {x: point.x - r.x, y: point.y - r.y}; }
     }
     let found = null;
     for (const top of tops.reverse()) {
@@ -686,13 +759,13 @@
   }
   // The header item that a touch at this point of the view `f` reaches.
   function headerAt(f, point) {
-    const top = petasos.popup?.();
+    const top = topPresented();
     return [...headerItems.values()].findLast(item => item.press && !(top && !within(item.screen, top)) && within(f, item.screen) && contains(item.node.rect, point));
   }
   function tapAt(point, ms = 48) {
     if (topWindow()) return tapWindow(topWindow(), point);
     let f = hit(point);
-    if (petasos.outside?.(f, point)) { committed = true; flush(); advance(FRAME); return; }
+    if (petasos.outside?.(f, point, activeModalContent())) { committed = true; flush(); advance(FRAME); return; }
     if (!f) return;
     const item = headerAt(f, point);
     if (item) return pressItem({...item, states: item.node.states}, point);
@@ -747,7 +820,7 @@
   // iOS hides the keyboard while an alert, a popover or a sheet is above the field, and shows it again afterwards. The field
   // keeps the focus. A menu leaves the keyboard. Seen on an iOS 27.2 simulator.
   function wantsKeyboard() {
-    const f = focused != null && find(focused), above = petasos.presented?.();
+    const f = focused != null && find(focused), above = topPresented();
     return !!f && !windows.length && (!above || petasos.menuOpen?.() || within(f, above));
   }
   function sendBlur(f) {
@@ -789,7 +862,13 @@
     f = send(f, 'change', {text, eventCount: s.count});
     if (f) send(f, 'selectionChange', {selection: {start: text.length, end: text.length}});
   }
-  const focusedInput = () => (focused != null && find(focused)) || fail('NOT_ACTIONABLE', 'no text input has focus');
+  const focusedInput = () => {
+    const f = focused != null && find(focused);
+    if (!f) fail('NOT_ACTIONABLE', 'no text input has focus');
+    const above = topPresented();
+    if (above && !petasos.menuOpen?.() && !within(f, above)) fail('NOT_ACTIONABLE', 'the focused text input is covered by a presented view');
+    return f;
+  };
   function press(key) {
     let f = focusedInput();
     const input = controls.get(f)?.input;
@@ -879,7 +958,14 @@
   function stopScrolls(f) {
     for (const tag of touchedTags(f)) if (isScroll(find(tag)) && moving.delete(tag)) glided(tag);
   }
-  const touchedTags = f => { const tags = []; for (; f; f = parentView(f)) tags.push(tagOf(f)); return tags; };
+  const touchedTags = f => {
+    const tags = [], boundary = topPresented();
+    for (; f; f = parentView(f)) {
+      tags.push(tagOf(f));
+      if (f === boundary) break;
+    }
+    return tags;
+  };
   function animateScroll(tag, to, ms = 300) {
     const start = now, s = scrollInfo(find(tag));
     move(tag, f => {
@@ -908,11 +994,14 @@
     if (!target) return;
     const dx = to.x - from.x, dy = to.y - from.y, axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', delta = axis === 'x' ? dx : dy;
     let scroller = target, pan = null;
+    const boundary = topPresented();
     for (; scroller; scroller = parentView(scroller)) {
       if (pans[scroller.type]?.accepts(scroller, axis, delta)) { pan = pans[scroller.type]; break; }
-      if (!isScroll(scroller) || propsOf(scroller).scrollEnabled === false) continue;
-      const s = scrollInfo(scroller);
-      if (s && (axis === 'x' ? s.maxX : s.maxY - s.minY) > 0) break;
+      if (isScroll(scroller) && propsOf(scroller).scrollEnabled !== false) {
+        const s = scrollInfo(scroller);
+        if (s && (axis === 'x' ? s.maxX : s.maxY - s.minY) > 0) break;
+      }
+      if (scroller === boundary) { scroller = null; break; }
     }
     const SLOP = 10; // a scroll view takes over after about 10 points
     const tag = scroller && tagOf(scroller), start = scroller && !pan && scrollInfo(scroller), t0 = now;
@@ -1008,13 +1097,17 @@
   }
   function scrollIntoView(id) {
     settle(id);
-    for (let p = parentView(holder(id)); p; p = parentView(p)) {
+    const target = holder(id), boundary = topPresented();
+    if (boundary && !within(target, boundary)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+    for (let p = parentView(target); p; p = parentView(p)) {
       const s = isScroll(p) && scrollInfo(p);
-      if (!s) continue;
-      const r = headerItems.get(id)?.node.rect ?? rectOf(get(id));
-      const move = (a, size, start, length) => (a < start || a + size > start + length ? a + size / 2 - (start + length / 2) : 0);
-      const x = move(r.x, r.width, s.frame.x, s.frame.width), y = move(r.y, r.height, s.frame.y + s.inset.top, s.frame.height - s.inset.top - s.inset.bottom);
-      if (x || y) { scrollTo(p, s.x + x, s.y + y); advance(FRAME); }
+      if (s) {
+        const r = headerItems.get(id)?.node.rect ?? rectOf(get(id));
+        const move = (a, size, start, length) => (a < start || a + size > start + length ? a + size / 2 - (start + length / 2) : 0);
+        const x = move(r.x, r.width, s.frame.x, s.frame.width), y = move(r.y, r.height, s.frame.y + s.inset.top, s.frame.height - s.inset.top - s.inset.bottom);
+        if (x || y) { scrollTo(p, s.x + x, s.y + y); advance(FRAME); }
+      }
+      if (p === boundary) break;
     }
   }
   const assets = config.assets ?? {};
@@ -1044,7 +1137,7 @@
   function seen() {
     const nodes = w => w.render().items.map(item => ({...petasos.node(item), id: idIn(w, item)}));
     if (topWindow()?.modal) return nodes(topWindow());
-    return describe(petasos.presented?.() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()], windows.flatMap(nodes));
+    return describe(topPresented() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()], windows.flatMap(nodes));
   }
   const commands = {
     alert({action}) {
@@ -1103,7 +1196,12 @@
       if (kind === 'scrollIntoView') return scrollIntoView(id);
       if (kind === 'blur') return blur(f);
       if (kind === 'clear') return commands.fill({id, text: ''});
-      if (kind === 'focus') { if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} cannot take focus`); return focus(f); }
+      if (kind === 'focus') {
+        if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} cannot take focus`);
+        const above = topPresented();
+        if (above && !within(f, above)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+        return focus(f);
+      }
       if (!['tap', 'doubleTap', 'longPress'].includes(kind)) fail('UNSUPPORTED', kind);
       scrollIntoView(id);
       const point = actionable(id);
@@ -1112,9 +1210,16 @@
     },
     fill({id, text}) {
       if (topWindow()) covered();
-      if (!isInput(get(id))) fail('NOT_ACTIONABLE', `view ${id} is not a text input`);
+      const f = get(id);
+      if (!isInput(f)) fail('NOT_ACTIONABLE', `view ${id} is not a text input`);
+      const above = topPresented();
+      if (above && !within(f, above)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
       if (focused !== Number(id)) { scrollIntoView(id); tapAt(actionable(id)); }
-      change(get(id), text);
+      if (dialogs.length) fail('NOT_ACTIONABLE', `the permission dialog for ${dialogs[0].name} covers the app. Answer it with device.alert('accept') or device.alert('dismiss')`);
+      if (topWindow()) covered();
+      const target = get(id), nowAbove = topPresented();
+      if (nowAbove && !within(target, nowAbove)) fail('NOT_ACTIONABLE', `view ${id} is covered by another view`);
+      change(target, text);
       advance(FRAME);
     },
     tapAt,
@@ -1135,6 +1240,19 @@
         return;
       }
       if (petasos.dismissPopup?.()) { committed = true; flush(); advance(FRAME); return; }
+      const modal = activeModal();
+      if (modal) {
+        const mp = propsOf(modal);
+        if (!ios || mp.allowSwipeDismissal === true || ['pageSheet', 'formSheet'].includes(mp.presentationStyle)) {
+          host.enqueueNativeEvent(modal.stateNode.node, 'requestClose', {target: tagOf(modal)}, DISCRETE);
+          committed = true;
+          flush();
+          advance(FRAME);
+          return;
+        }
+        if (petasos.swipeBack?.(modal)) { committed = true; flush(); advance(FRAME); return; }
+        fail('NOT_ACTIONABLE', 'there is no screen to go back to');
+      }
       if (ios) {
         if (!petasos.swipeBack?.()) fail('NOT_ACTIONABLE', 'there is no screen to go back to');
         committed = true;

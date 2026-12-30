@@ -138,9 +138,9 @@
     else if (ios && props.preventNativeDismiss) view.emit(screen, 'nativeDismissCancelled', {dismissCount: 1});
     else dismiss(screen);
   }
-  // iOS: a swipe from the left edge pops the innermost stack on screen. Answers false when nothing can be popped.
-  p.swipeBack = () => {
-    const f = [...stacks.keys()].map(view.find).filter(s => s && !p.hidden(s) && screensOf(s).filter(c => !dismissed.has(c.stateNode)).length > 1).at(-1);
+  // iOS: a swipe from the left edge pops the innermost stack on screen (optionally scoped to a presented modal).
+  p.swipeBack = root => {
+    const f = [...stacks.keys()].map(view.find).filter(s => s && !p.hidden(s) && (!root || view.within(s, root)) && screensOf(s).filter(c => !dismissed.has(c.stateNode)).length > 1).at(-1);
     if (!f) return false;
     const screen = screensOf(f).filter(c => !dismissed.has(c.stateNode)).at(-1), props = view.props(screen);
     if (props.gestureEnabled === false) return false;
@@ -195,8 +195,8 @@
   const MODAL = ['formSheet', 'pageSheet', 'modal', 'fullScreenModal'];
   const tops = () => [...stacks.keys()].map(view.find).filter(s => s && !p.hidden(s)).map(s => [s, screensOf(s).filter(c => !dismissed.has(c.stateNode)).at(-1)]).filter(([, top]) => top);
   if (ios) p.presented = () => tops().map(([, top]) => top).filter(top => MODAL.includes(view.props(top).stackPresentation)).at(-1);
-  p.outside = (f, {x, y}) => {
-    const [stack, top] = tops().filter(([, top]) => isSheet(top)).at(-1) ?? [];
+  p.outside = (f, {x, y}, root) => {
+    const [stack, top] = tops().filter(([s, top]) => isSheet(top) && (!root || view.within(s, root))).at(-1) ?? [];
     if (!top || (ios ? p.presented() !== top : !f || !view.within(f, stack))) return false;
     const r = view.rect(top);
     if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) return false;

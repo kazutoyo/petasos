@@ -71,6 +71,7 @@ function bootDriver({platform = 'ios', versions = {}, featureFlags = {commonTest
         if (hitFiber) cb(hitFiber);
       },
       dispatchCommand() {},
+      setNativeProps() {},
     },
     nativeRuntimeScheduler: {
       unstable_scheduleCallback(_prio, fn) { fn(); },
@@ -185,20 +186,24 @@ function bootDriver({platform = 'ios', versions = {}, featureFlags = {commonTest
   assert.equal(ff2.cxxNativeAnimatedEnabled(), false);
 }
 
-// --- 3. #11: ModalHostView fails closed (not silently in petasos.plain) ---
+// --- 3. #11: ModalHostView is handled by driver behaviors (not silently in petasos.plain) ---
 {
   for (const [platform, viewName] of [['ios', 'RCTModalHostView'], ['android', 'ModalHostView']]) {
     const env = bootDriver({platform});
     assert.equal(env.sandbox.__petasos.plain.has('ModalHostView'), false);
-    const modal = env.makeHostFiber(viewName, 20, {});
+    assert.equal(typeof env.sandbox.__petasos.views[viewName], 'function');
+    const content = env.makeHostFiber(platform === 'ios' ? 'RCTView' : 'View', 21, {});
+    const modal = env.makeHostFiber(viewName, 20, {visible: true}, content);
     const root = env.makeHostFiber('View', 1, {}, modal);
     env.commitTree(root);
     env.call('advance', {ms: 16});
     const rep = env.call('report');
-    assert.ok(
+    assert.equal(
       rep.value.unsupported.includes('native view ' + viewName),
-      `expected ${viewName} to be reported unsupported, got ${JSON.stringify(rep.value.unsupported)}`,
+      false,
+      `expected ${viewName} to be supported, got ${JSON.stringify(rep.value.unsupported)}`,
     );
+    assert.ok(env.dispatched.some(e => e.type === 'show'), `expected show event for ${viewName}`);
   }
 }
 
