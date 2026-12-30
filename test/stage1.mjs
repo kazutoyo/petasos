@@ -250,10 +250,10 @@ for await (const chunk of process.stdin) {
     ctxObj.__petasos.permission('camera', 'granted');
     assert.equal(ctxObj.__petasos.permission('camera').granted, true);
   }
-  // Case 3b: Neither PetasosState nor native Nitro/MMKV -> explicit clear error (not TypeError from network.js proxy).
+  // Case 3b: Neither PetasosState nor native Nitro/MMKV -> explicit clear error (not TypeError from nitro.js proxy).
   {
     const {ctxObj} = runVM({});
-    ctxObj.__petasos.modules.NitroModules.install(); // network.js installs JS proxy even without native Nitro
+    ctxObj.__petasos.modules.NitroModules.install(); // nitro.js installs JS proxy even without native Nitro
     assert.throws(
       () => ctxObj.__petasos.persistentMap('async').get('k'),
       /no persistent device state backend \(PetasosState or MMKV\)/,

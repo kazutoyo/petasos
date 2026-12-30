@@ -10,7 +10,7 @@ Some files in this repository contain or follow code from the projects below. Al
 | [Nitro Modules](https://github.com/mrousavy/nitro) | Copyright (c) 2024 Marc Rousavy | `native/Host.cpp` |
 | [React Native Unistyles](https://github.com/jpudysz/react-native-unistyles) | Jacek Pudysz | `native/NativeProps.h`, `native/Unistyles.cpp` |
 | [Reanimated and Worklets](https://github.com/software-mansion/react-native-reanimated) | Copyright (c) 2016 Software Mansion <swmansion.com> | `native/Worklets.cpp` |
-| [Gesture Handler](https://github.com/software-mansion/react-native-gesture-handler) | Copyright (c) 2016 Software Mansion <swmansion.com> | `native/Gestures.cpp`, `src/modules/gestures.js` |
+| [Gesture Handler](https://github.com/software-mansion/react-native-gesture-handler) | Copyright (c) 2016 Software Mansion <swmansion.com> | `native/Gestures.cpp`, `src/bridges/gestures.js` |
 | [Screens](https://github.com/software-mansion/react-native-screens) | Copyright (c) 2018 Software Mansion <swmansion.com> | `src/modules/screens.js`, `src/modules/tabs.js` |
 | [Pager View](https://github.com/callstack/react-native-pager-view) | Copyright (c) 2021 Callstack | `src/modules/pager.js` |
 
