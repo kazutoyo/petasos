@@ -5,6 +5,7 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {MODULES} from '../src/module-manifest.mjs';
+import {bundlePathOf} from '../src/project.mjs';
 import {resolveModules, validateManifest} from '../src/resolve-modules.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -141,11 +142,20 @@ try {
     assert.deepEqual(rnResolved.ids, []);
     assert.equal(rnResolved.expoPrelude, false);
 
-    // Direct local node_modules package IS detected, while hoisted parent expo is NOT.
+    // Direct local node_modules package IS detected (both exact and prefixed), while hoisted parent expo is NOT.
     writeJson(join(rnApp, 'node_modules/react-native-svg/package.json'), {name: 'react-native-svg', version: '15.0.0'});
     const rnWithLocalSvg = resolveModules({appDir: rnApp, modulesSpec: ''});
     assert.deepEqual(rnWithLocalSvg.ids, ['svg']);
     assert.equal(rnWithLocalSvg.reasons.svg, 'installed:react-native-svg');
+
+    const localPrefixApp = join(monoRoot, 'apps/local-prefix');
+    writeJson(join(localPrefixApp, 'package.json'), {name: 'local-prefix', dependencies: {'react-native': '0.88.0'}});
+    writeJson(join(localPrefixApp, 'node_modules/expo-updates/package.json'), {name: 'expo-updates', version: '58.0.0'});
+    writeJson(join(localPrefixApp, 'node_modules/@react-native-firebase/storage/package.json'), {name: '@react-native-firebase/storage', version: '27.0.0'});
+    const localPrefixResolved = resolveModules({appDir: localPrefixApp, modulesSpec: ''});
+    assert.deepEqual(localPrefixResolved.ids, ['expo', 'firebase']);
+    assert.equal(localPrefixResolved.reasons.expo, 'installed:expo-updates');
+    assert.equal(localPrefixResolved.reasons.firebase, 'installed:@react-native-firebase/storage');
 
     const expoUiApp = join(dir, 'apps/expo-ui-app');
     writeJson(join(expoUiApp, 'package.json'), {name: 'expo-ui-app', dependencies: {'react-native': '0.88.0', '@expo/ui': '58.2.1'}});
@@ -225,6 +235,7 @@ try {
           hasRNSModule: !!get('RNSModule'),
           hasNetInfo: !!get('RNCNetInfo'),
           hasExpoUI: !!__petasos.viewConfigs?.ExpoUI,
+          hasExpoUIModule: 'ExpoUI' in (globalThis.expo?.modules ?? {}),
         };
       `, {modulesSpec: 'expo'});
       assert.equal(probe.ok, true, probe.error);
@@ -236,17 +247,21 @@ try {
       assert.equal(probe.value.hasRNSModule, false);
       assert.equal(probe.value.hasNetInfo, false);
       assert.equal(probe.value.hasExpoUI, false);
+      assert.equal(probe.value.hasExpoUIModule, false);
       assert.ok(unsupported.includes('native view RNSScreenStack'));
     }
 
-    // C: Core + Expo UI (auto-pulls expo, runs without screens)
+    // C: Core + Expo UI (auto-pulls expo, runs without screens, exposes ExpoUI native module & sheetFrame)
     {
       const {probe} = runOnFantom(platform, `
+        const frame = __petasos.sheetFrame(390, 844, -1, 180);
         return {
           modulesConfig: globalThis.__petasosConfig.modules,
           hasExpo: typeof globalThis.expo === 'object',
           hasExpoUIConfig: typeof __petasos.viewConfigs?.ExpoUI === 'function',
           hasExpoUIHost: typeof __petasos.views.ViewManagerAdapter_ExpoUI_HostView === 'function',
+          hasExpoUIModule: typeof globalThis.expo?.modules?.ExpoUI?.getMaterialColors === 'function',
+          sheetFrameValid: typeof frame?.y === 'number' && typeof frame?.tall === 'number',
           hasScreensView: typeof __petasos.views.RNSScreenStack === 'function',
         };
       `, {modulesSpec: 'expo-ui'});
@@ -255,6 +270,8 @@ try {
       assert.equal(probe.value.hasExpo, true);
       assert.equal(probe.value.hasExpoUIConfig, true);
       assert.equal(probe.value.hasExpoUIHost, true);
+      assert.equal(probe.value.hasExpoUIModule, true);
+      assert.equal(probe.value.sheetFrameValid, true);
       assert.equal(probe.value.hasScreensView, false);
     }
 
@@ -360,6 +377,63 @@ try {
     const bad = runCli(['build', '--platform', 'android', '--modules', 'does-not-exist']);
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /Unknown petasos module "does-not-exist"/);
+
+    // doctor --json with invalid PETASOS_MODULES still emits valid JSON with the error in problems
+    const badDoc = runCli(['doctor', appDir, '--json'], {PETASOS_MODULES: 'bogus'});
+    assert.equal(badDoc.status, 1);
+    const badDocJson = JSON.parse(badDoc.stdout);
+    assert.equal(badDocJson.ok, false);
+    assert.equal(badDocJson.modules.mode, 'invalid');
+    assert.ok(badDocJson.problems.some(p => /Unknown petasos module "bogus"/.test(p)));
+
+    // Same-platform multi-target bundle isolation via bundlePathOf + --out
+    const projectDir = join(appDir, 'petasos');
+    const coreOut = bundlePathOf(projectDir, 'android', 'core');
+    const expoOut = bundlePathOf(projectDir, 'android', 'expo');
+    const defaultOut = bundlePathOf(projectDir, 'android', undefined);
+    assert.notEqual(coreOut, expoOut);
+    assert.notEqual(coreOut, defaultOut);
+    assert.notEqual(expoOut, defaultOut);
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'core', '--out', coreOut]).status, 0);
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'expo', '--out', expoOut]).status, 0);
+    for (const [hbcPath, expectExpo] of [[coreOut, false], [expoOut, true]]) {
+      const probeCmds = ['print("HAS_EXPO:" + (typeof globalThis.expo !== "undefined"))'].map(c => c.length + '\n' + c).join('');
+      const res = spawnSync(tester, ['--bundlePath', hbcPath, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: probeCmds});
+      assert.equal(res.status, 0, res.stderr || res.stdout);
+      assert.match(res.stdout, new RegExp(`HAS_EXPO:${expectExpo}`));
+    }
+  }
+
+  // 6. pack.mjs strict CLI flag validation
+  {
+    const dummyJs = join(dir, 'dummy.js'), dummyHbc = join(dir, 'dummy.hbc');
+    writeFileSync(dummyJs, '');
+    const pack = extra => spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'android', dummyJs, dummyHbc, ...extra], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''},
+    });
+    for (const [args, pattern] of [
+      [['--modules='], /--modules needs a value/],
+      [['--modules=   '], /--modules needs a value/],
+      [['--modules', 'core'], /use --modules=<value>/],
+      [['--modules=core', '--modules=expo'], /--modules may only be passed once/],
+      [['--unknown-flag'], /unknown option --unknown-flag/],
+    ]) {
+      const res = pack(args);
+      assert.equal(res.status, 2, `expected exit 2 for ${args.join(' ')}, got ${res.status}: ${res.stderr}`);
+      assert.match(res.stderr, pattern);
+    }
+  }
+
+  // 7. Full Expo UI suite (including bottom sheets) runs cleanly without Screens (PETASOS_MODULES=expo-ui)
+  {
+    const res = spawnSync(process.execPath, [join(root, 'test/expo-ui.mjs')], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: 'expo-ui'},
+    });
+    assert.equal(res.status, 0, `expo-ui without screens failed:\n${res.stdout}\n${res.stderr}`);
   }
 
   console.log('PASS');

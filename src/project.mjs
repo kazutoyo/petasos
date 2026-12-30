@@ -47,6 +47,13 @@ export function mockFilesOf(project) {
   return list;
 }
 export const defaultPlatform = process.platform === 'darwin' ? 'ios' : 'android';
+/** Deterministic bundle path for a platform and optional explicit module selection (isolates multi-target e2e runs). */
+export function bundlePathOf(project, platform, modulesSpec) {
+  if (modulesSpec === undefined) return join(project, 'build', platform + '.hbc');
+  const resolved = resolveModules({appDir: dirname(project), modulesSpec});
+  const tag = createHash('sha256').update(resolved.ids.join(',') || 'core').digest('hex').slice(0, 8);
+  return join(project, 'build', `${platform}-${tag}.hbc`);
+}
 /** How the app's requests are answered: by the function in network.mts, or not at all. */
 export async function networkOf(project) {
   const file = join(project, 'network.mts');
@@ -83,12 +90,15 @@ async function host(app, {allowMismatch} = {}) {
 
 // Metro runs unless told not to, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
 // packed again when it, a mock, embedded assets, host or petasos is another one.
-/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean, quiet?: boolean, modules?: string}} [opts] */
-async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch, quiet, modules} = {}) {
+/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean, quiet?: boolean, modules?: string, outPath?: string}} [opts] */
+async function bundle(project, platform, hostInfo, {optimize, bundled, allowMismatch, quiet, modules, outPath} = {}) {
   const app = dirname(project);
   const resolvedModules = resolveModules({appDir: app, modulesSpec: modules});
-  const out = join(project, 'build'), js = join(out, platform + '.js'), hbc = join(out, platform + '.hbc'), assets = join(out, 'assets-' + platform), stamp = join(out, platform + '.key');
-  mkdirSync(out, {recursive: true});
+  const out = join(project, 'build');
+  const hbc = outPath ? resolve(outPath) : join(out, platform + '.hbc');
+  const stem = hbc.endsWith('.hbc') ? hbc.slice(0, -4) : hbc;
+  const js = stem + '.js', stamp = stem + '.key', assets = outPath ? stem + '-assets' : join(out, 'assets-' + platform);
+  mkdirSync(dirname(hbc), {recursive: true});
   let start = performance.now();
   const times = [], mocks = mockFilesOf(project);
   if (!bundled) {
@@ -126,12 +136,13 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   return hbc;
 }
 export async function build(...args) {
-  const {rest, optimize, 'allow-mismatch': allowMismatch, modules, ...found} = options(args, ['--optimize', '--allow-mismatch'], ['--platform', '--modules']), project = findProject(process.cwd());
+  const {rest, optimize, 'allow-mismatch': allowMismatch, modules, out: outPath, ...found} = options(args, ['--optimize', '--allow-mismatch'], ['--platform', '--modules', '--out']), project = findProject(process.cwd());
   if (rest.length) throw new Error(`petasos build does not take ${rest[0]}`);
   const platforms = found.platform ? [platformOf(found)] : process.platform === 'darwin' ? ['ios', 'android'] : ['android'];
+  if (outPath && platforms.length > 1) throw new Error('--out requires --platform');
   const hostInfo = await host(dirname(project), {allowMismatch});
-  if (availableParallelism() > 4) await Promise.all(platforms.map(p => bundle(project, p, hostInfo, {optimize, allowMismatch, modules})));
-  else for (const p of platforms) await bundle(project, p, hostInfo, {optimize, allowMismatch, modules}); // two Metros need twice the memory
+  if (availableParallelism() > 4) await Promise.all(platforms.map(p => bundle(project, p, hostInfo, {optimize, allowMismatch, modules, outPath})));
+  else for (const p of platforms) await bundle(project, p, hostInfo, {optimize, allowMismatch, modules, outPath}); // two Metros need twice the memory
 }
 
 // Opens the app, and goes on where a test would fail.

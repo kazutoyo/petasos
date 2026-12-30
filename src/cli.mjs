@@ -62,9 +62,18 @@ const commands = {
         if (!info.problem) console.log(`ok    the host is in ${info.dir}`); else console.log(`      the host is not downloaded yet. petasos fetch does it (${pinned.tag})`);
       }
     }
-    const resolvedModules = resolveModules({appDir: app});
-    if (!json) {
-      console.log(`ok    modules (${resolvedModules.mode}): ${resolvedModules.ids.length ? resolvedModules.ids.join(', ') : 'core only'}`);
+    /** @type {{mode: string, ids: string[], expoPrelude: boolean, error?: string}} */
+    let modulesInfo;
+    try {
+      const resolvedModules = resolveModules({appDir: app});
+      modulesInfo = {mode: resolvedModules.mode, ids: resolvedModules.ids, expoPrelude: resolvedModules.expoPrelude};
+      if (!json) {
+        console.log(`ok    modules (${resolvedModules.mode}): ${resolvedModules.ids.length ? resolvedModules.ids.join(', ') : 'core only'}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      modulesInfo = {mode: 'invalid', ids: [], expoPrelude: false, error: message};
+      say(false, 'modules', message);
     }
     if (!json && process.platform === 'linux') console.log('      On Linux only the android platform is accurate, because the fonts of iOS come with macOS.');
     if (json) {
@@ -73,7 +82,7 @@ const commands = {
         node: {version: process.versions.node, ok: nodeOk},
         system: {name: system, ok: !wrong, problem: wrong ?? null},
         reactNative: reactNative ? {version: reactNative.version, dir: reactNative.dir, tested: reactNativeTested, testedVersions: testedReactNativeVersions} : null,
-        modules: {mode: resolvedModules.mode, ids: resolvedModules.ids, expoPrelude: resolvedModules.expoPrelude},
+        modules: modulesInfo,
         host: {
           set: info.set,
           dir: info.dir,

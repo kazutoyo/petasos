@@ -7,16 +7,44 @@ import {join, resolve} from 'node:path';
 import {appVersions, requireHost} from './host.mjs';
 import {resolveModules} from './resolve-modules.mjs';
 
-const args = process.argv.slice(2);
-const assetsFlag = args.find(a => a.startsWith('--assets='));
-const appFlag = args.find(a => a.startsWith('--app='));
-const modulesFlag = args.find(a => a.startsWith('--modules='));
-const allowMismatch = args.includes('--allow-mismatch') || undefined;
-const [platform, bundle, out, ...mocks] = args.filter(a => a !== assetsFlag && a !== appFlag && a !== modulesFlag && a !== '--optimize' && a !== '--allow-mismatch');
-if (!['ios', 'android'].includes(platform) || !bundle || !out) { console.error('usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]'); process.exit(2); }
-if (modulesFlag === '--modules=') { console.error('petasos: --modules needs a value'); process.exit(2); }
-const appDir = appFlag ? appFlag.slice('--app='.length) : null;
-const modulesSpec = modulesFlag ? modulesFlag.slice('--modules='.length) : undefined;
+const usage = 'usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]';
+/** @type {string | null} */
+let assetsDirRaw = null;
+/** @type {string | null} */
+let appDir = null;
+/** @type {string | undefined} */
+let modulesSpec;
+let optimize = false;
+let allowMismatch;
+/** @type {string[]} */
+const positional = [];
+const fail = msg => { console.error(msg); process.exit(2); };
+for (let i = 0; i < process.argv.length - 2; i++) {
+  const arg = process.argv[i + 2];
+  if (arg === '--optimize') optimize = true;
+  else if (arg === '--allow-mismatch') allowMismatch = true;
+  else if (arg.startsWith('--assets=')) {
+    if (assetsDirRaw !== null) fail('petasos: --assets may only be passed once');
+    assetsDirRaw = arg.slice('--assets='.length);
+    if (!assetsDirRaw.trim()) fail('petasos: --assets needs a value');
+  } else if (arg.startsWith('--app=')) {
+    if (appDir !== null) fail('petasos: --app may only be passed once');
+    appDir = arg.slice('--app='.length);
+    if (!appDir.trim()) fail('petasos: --app needs a value');
+  } else if (arg.startsWith('--modules=')) {
+    if (modulesSpec !== undefined) fail('petasos: --modules may only be passed once');
+    modulesSpec = arg.slice('--modules='.length);
+    if (!modulesSpec.trim()) fail('petasos: --modules needs a value');
+  } else if (arg === '--modules' || arg === '--app' || arg === '--assets') {
+    fail(`petasos: use ${arg}=<value>`);
+  } else if (arg.startsWith('-')) {
+    fail(`petasos: unknown option ${arg}`);
+  } else {
+    positional.push(arg);
+  }
+}
+const [platform, bundle, out, ...mocks] = positional;
+if (!['ios', 'android'].includes(platform) || !bundle || !out) fail(usage);
 const resolvedModules = resolveModules({appDir, modulesSpec});
 const src = import.meta.dirname, rn = requireHost(appDir ?? '.', {checkCompatibility: !!appDir, allowMismatch});
 const versions = appDir ? appVersions(appDir) : {};
@@ -40,7 +68,7 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
 }
 const prelude = [...resolvedModules.files.map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
-const assetsDir = assetsFlag ? resolve(assetsFlag.slice('--assets='.length)) : null;
+const assetsDir = assetsDirRaw ? resolve(assetsDirRaw) : null;
 const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true, encoding: 'utf8'}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir ?? '', f)]));
 // Skia decodes bitmaps. Keep vector drawable XML available to the JS icon renderer on demand.
 if (platform === 'android') {
@@ -62,5 +90,5 @@ if (minified) {
 }
 const js = out + '.js';
 writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
-execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', args.includes('--optimize') ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
+execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', optimize ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
 rmSync(js);

@@ -20,6 +20,38 @@ function detectAppModules(appDir) {
     ...Object.keys(pkg.peerDependencies ?? {}),
   ]);
   const hasLocalNodeModule = name => existsSync(join(root, 'node_modules', name, 'package.json'));
+  const localModulesDir = join(root, 'node_modules');
+  /** @type {string[] | null} */
+  let localEntries = null;
+  const getLocalEntries = () => {
+    if (localEntries) return localEntries;
+    localEntries = existsSync(localModulesDir) ? readdirSync(localModulesDir).sort() : [];
+    return localEntries;
+  };
+  /** @param {string[]} prefixes */
+  const findLocalPrefixed = prefixes => {
+    for (const prefix of prefixes) {
+      if (prefix.startsWith('@') && prefix.includes('/')) {
+        const slash = prefix.indexOf('/');
+        const scope = prefix.slice(0, slash);
+        const rest = prefix.slice(slash + 1);
+        const scopeDir = join(localModulesDir, scope);
+        if (!existsSync(scopeDir)) continue;
+        for (const name of readdirSync(scopeDir).sort()) {
+          if (name.startsWith(rest) && existsSync(join(scopeDir, name, 'package.json'))) {
+            return `${scope}/${name}`;
+          }
+        }
+      } else {
+        for (const name of getLocalEntries()) {
+          if (name.startsWith(prefix) && existsSync(join(localModulesDir, name, 'package.json'))) {
+            return name;
+          }
+        }
+      }
+    }
+    return undefined;
+  };
 
   /** @type {string[]} */
   const ids = [];
@@ -46,6 +78,9 @@ function detectAppModules(appDir) {
       }
     }
     matched = mod.packages.find(hasLocalNodeModule);
+    if (!matched && mod.packagePrefixes?.length) {
+      matched = findLocalPrefixed(mod.packagePrefixes);
+    }
     if (matched) {
       ids.push(mod.id);
       reasons[mod.id] = `installed:${matched}`;

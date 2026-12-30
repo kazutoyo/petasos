@@ -79,47 +79,7 @@
     })) for (const name of names.split(' ')) material[name] = `#${hex}FF`;
     return material;
   }
-  p.lazyExpoModule('ExpoUI', () => {
-    // useNativeState passes a shared object ID to the native field, not a copy of the value.
-    let nextState = 0;
-    class ObservableState extends SharedObject {
-      constructor({value}) {
-        super();
-        this.current = value;
-        this.__expo_shared_object_id__ = ++nextState;
-        (p.uiStates ??= new Map()).set(nextState, this);
-      }
-      getValue() { return this.current; }
-      setValue({value}) {
-        if (value === this.current) return;
-        this.current = value;
-        p.invalidate();
-      }
-      setOnChange(fn) { if (fn) p.unsupported('ExpoUI.ObservableState.onChange'); }
-      release() { p.uiStates.delete(this.__expo_shared_object_id__); }
-    }
-    class WorkletCallback extends SharedObject {}
-    const input = {
-      async focus() { p.focusField(this.nativeTag); },
-      async blur() { p.blurField(this.nativeTag); },
-      async clear() { p.controls.get(p.view.find(this.nativeTag))?.input?.clear(); },
-      async setSelection() { p.unsupported('ExpoUI.TextInput.setSelection'); },
-    };
-    return {ViewPrototypes: {
-      ExpoUI_SecureFieldView: input,
-      ExpoUI_BasicTextFieldView: input,
-      ExpoUI_ModalBottomSheetView: {async hide() {
-        const f = p.view.find(this.nativeTag);
-        if (f) p.controls.get(f)?.hide?.();
-      }},
-      ExpoUI_TextFieldView: ios ? input : {async setText(text) {
-        const f = p.view.find(this.nativeTag);
-        if (!f) return p.unsupported('ExpoUI.TextFieldView.setText');
-        (p.fieldLabels ??= new WeakMap()).set(f.stateNode.canonical, text);
-        p.invalidate();
-      }},
-    }, ObservableState, WorkletCallback, getMaterialColors: () => ({...palette()})};
-  });
+  p.materialPalette = palette;
   // expo-router's `Color.android`. Material Components for Android uses other names, and darker text on containers than Compose.
   // The color scheme is always light here (see `Appearance`), and a dynamic color is the baseline without a wallpaper.
   if (!ios) p.lazyExpoModule('ExpoRouter', () => {
