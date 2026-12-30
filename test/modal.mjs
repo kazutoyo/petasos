@@ -393,12 +393,18 @@ function edgeFixture() {
       commit();
 
       // Simulate a covered navigation header button and a covered screens outside-tap handler.
-      const prevOutside = __petasos.outside;
-      __petasos.outside = (f, pt, root) => {
-        if (root && !__petasos.view.within(scroller, root)) return false;
-        state.outsideTapped++;
-        return prevOutside ? prevOutside(f, pt, root) : true;
-      };
+      let coveredSheetOpen = true;
+      __petasos.registerPresentation({
+        id: 'test.covered-sheet',
+        layer: 'screen',
+        current: () => null,
+        outside({root}) {
+          if (!coveredSheetOpen) return false;
+          if (root && !__petasos.view.within(scroller, root)) return false;
+          state.outsideTapped++;
+          return true;
+        },
+      });
       __petasos.views[SCROLL] = () => {
         __petasos.headerItems.set('bg-back', {
           screen: scroller,
@@ -423,6 +429,7 @@ function edgeFixture() {
       });
 
       globalThis.__edgeTest = {
+        setCoveredSheetOpen(v) { coveredSheetOpen = v; },
         setOpenModalOnFocus(v) { openModalOnFocus = v; },
         setVisible(which, visible) {
           const target = which === 'a' ? modalA : modalB;
@@ -539,7 +546,7 @@ async function runEdgeCases(platform) {
       }
 
       // 7. If onFocus opens a modal during fill(), fill() must NOT edit the newly covered input.
-      await sendRaw(`__edgeTest.setVisible("a", false); __edgeTest.setVisible("b", false); $$petasos("advance", {ms: 16})`);
+      await sendRaw(`__edgeTest.setCoveredSheetOpen(false); __edgeTest.setVisible("a", false); __edgeTest.setVisible("b", false); $$petasos("advance", {ms: 16})`);
       assert.equal((await cmd('dismissKeyboard', {})).ok, true);
       const showsBefore = (await cmd('report', {})).value.expo.shows.length;
       await sendRaw(`__edgeTest.setOpenModalOnFocus(true); $$petasos("advance", {ms: 16})`);

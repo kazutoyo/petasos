@@ -4,22 +4,25 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
   const sheet = ios ? 'BottomSheetView' : 'ModalBottomSheetView';
   const selections = new WeakMap();
   let popup, sent = false;
-  const presented = p.presented, outside = p.outside;
-  const current = p.popup = () => popup && view.find(popup.tag);
-  p.presented = () => current() ?? presented?.();
-  p.menuOpen = () => !!(current() && popup.menu);
-  p.outside = (f, point, root) => {
-    const top = current();
-    if (!top) return outside?.(f, point, root);
-    if (f && view.within(f, top)) return false;
-    popup.dismiss();
-    return true;
-  };
-  p.dismissPopup = () => {
-    if (!current()) return false;
-    popup.dismiss(true);
-    return true;
-  };
+  const current = () => popup && view.find(popup.tag);
+  p.registerPresentation({
+    id: 'expo-ui.popup',
+    layer: 'popup',
+    current,
+    keepsKeyboard: () => !!(current() && popup.menu),
+    outside({target}) {
+      const top = current();
+      if (!top) return false;
+      if (target && view.within(target, top)) return false;
+      popup.dismiss();
+      return true;
+    },
+    back() {
+      if (!current()) return 'pass';
+      popup.dismiss(true);
+      return 'handled';
+    },
+  });
   if (ios) {
     events.BottomSheetView = ['IsPresentedChange', 'Dismiss'];
     allowed.BottomSheetView = 'isPresented fitToContents onIsPresentedChange onDismiss';
