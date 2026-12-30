@@ -6,6 +6,7 @@ import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {appVersions, requireHost} from './host.mjs';
+import {discoverAppFonts} from './app-fonts.mjs';
 import {resolveModules} from './resolve-modules.mjs';
 
 const usage = 'usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]';
@@ -71,6 +72,7 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
   fonts.unshift(join(android, 'Roboto-Regular.ttf'));
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
 }
+const appFonts = appDir ? discoverAppFonts(appDir, /** @type {'ios' | 'android'} */ (platform)).entries : [];
 const prelude = [...resolvedModules.files.map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
 const assetsDir = assetsDirRaw ? resolve(assetsDirRaw) : null;
@@ -96,7 +98,7 @@ if (minified) {
 const scratch = mkdtempSync(join(tmpdir(), 'petasos-pack-'));
 const js = join(scratch, 'bundle.js');
 try {
-  writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
+  writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), appFonts: appFonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
   execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', optimize ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
 } finally {
   rmSync(scratch, {recursive: true, force: true});

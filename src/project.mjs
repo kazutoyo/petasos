@@ -6,6 +6,7 @@ import {availableParallelism} from 'node:os';
 import {basename, dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
+import {discoverAppFonts} from './app-fonts.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
 import {resolveModules} from './resolve-modules.mjs';
 
@@ -116,9 +117,10 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   start = performance.now();
   const files = d => readdirSync(d, {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name)).sort();
   const assetFiles = existsSync(assets) ? files(assets) : [];
+  const appFonts = discoverAppFonts(app, /** @type {'ios' | 'android'} */ (platform));
   const compilerStat = statSync(hostInfo.compiler);
   const hash = createHash('sha256').update(JSON.stringify([
-    platform, hostInfo.dir, pinned.tag, hostInfo.manifest, compilerStat.size, compilerStat.mtimeMs, !!optimize, appVersions(app), resolvedModules.ids, resolvedModules.expoPrelude, assetFiles,
+    platform, hostInfo.dir, pinned.tag, hostInfo.manifest, compilerStat.size, compilerStat.mtimeMs, !!optimize, appVersions(app), resolvedModules.ids, resolvedModules.expoPrelude, assetFiles, appFonts.entries,
   ]));
   const embeddedAssets = platform === 'android' ? assetFiles.filter(f => /\/drawable[^/]*\/.*\.xml$/.test(f.replaceAll('\\', '/'))) : [];
   for (const file of [js, ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
