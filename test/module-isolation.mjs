@@ -1,7 +1,7 @@
 // Verifies the module manifest, dependency-based resolution, runtime isolation combinations on Hermes/Fantom, and build cache invalidation.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {MODULES} from '../src/module-manifest.mjs';
@@ -432,13 +432,20 @@ try {
     assert.equal(runCli(['build', '--platform', 'android', '--modules', 'core', '--out', customOut]).status, 0);
     assert.equal(readPlatform(customOut), 'android');
 
-    // Alternating default output and explicit --out pointing to the same default .hbc must share one cache stamp
+    // Alternating default output and explicit --out (including via a symlinked directory) pointing to the same .hbc must share one cache stamp
     const defaultAndroidHbc = join(appDir, 'petasos/build/android.hbc');
+    const buildLink = join(dir, 'build-symlink');
+    symlinkSync(join(appDir, 'petasos/build'), buildLink);
+    const symlinkedAndroidHbc = join(buildLink, 'android.hbc');
     assert.equal(runCli(['build', '--platform', 'android', '--modules', 'core']).status, 0);
-    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'expo', '--out', defaultAndroidHbc]).status, 0);
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'expo', '--out', symlinkedAndroidHbc]).status, 0);
     const backToCore = runCli(['build', '--platform', 'android', '--modules', 'core']);
     assert.equal(backToCore.status, 0, backToCore.stdout + backToCore.stderr);
     assert.match(backToCore.stdout, /packed in/);
+    assert.equal(runCli(['build', '--platform', 'android', '--modules', 'expo', '--out', defaultAndroidHbc]).status, 0);
+    const backToCore2 = runCli(['build', '--platform', 'android', '--modules', 'core']);
+    assert.equal(backToCore2.status, 0, backToCore2.stdout + backToCore2.stderr);
+    assert.match(backToCore2.stdout, /packed in/);
   }
 
   // 6. pack.mjs strict CLI flag validation

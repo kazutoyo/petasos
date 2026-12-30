@@ -1,9 +1,9 @@
 // petasos init, build and open: the files that an app needs, its bundle, and what petasos lacks for it.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {availableParallelism} from 'node:os';
-import {dirname, join, relative, resolve, sep} from 'node:path';
+import {basename, dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
@@ -96,13 +96,15 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const resolvedModules = resolveModules({appDir: app, modulesSpec: modules});
   const out = join(project, 'build');
   const hbc = outPath ? resolve(outPath) : join(out, platform + '.hbc');
-  // One cache stamp per resolved output path (independent of platform or explicit --out) so reusing an output path never serves stale bytecode,
-  // while keeping all intermediates strictly under petasos/build/.
-  const defaultIos = resolve(join(out, 'ios.hbc')), defaultAndroid = resolve(join(out, 'android.hbc'));
-  const slot = hbc === defaultIos ? 'ios' : hbc === defaultAndroid ? 'android' : `out-${createHash('sha256').update(hbc).digest('hex').slice(0, 12)}`;
-  const js = join(out, `${slot}.js`), stamp = join(out, `${slot}.key`), assets = join(out, `assets-${slot}`);
   mkdirSync(out, {recursive: true});
   mkdirSync(dirname(hbc), {recursive: true});
+  // One cache stamp per canonical output path (independent of platform, symlinks, or explicit --out) so reusing an output path
+  // never serves stale bytecode, while keeping all intermediates strictly under petasos/build/.
+  const canonicalOut = realpathSync(out);
+  const canonicalHbc = join(realpathSync(dirname(hbc)), basename(hbc));
+  const defaultIos = join(canonicalOut, 'ios.hbc'), defaultAndroid = join(canonicalOut, 'android.hbc');
+  const slot = canonicalHbc === defaultIos ? 'ios' : canonicalHbc === defaultAndroid ? 'android' : `out-${createHash('sha256').update(canonicalHbc).digest('hex').slice(0, 12)}`;
+  const js = join(out, `${slot}.js`), stamp = join(out, `${slot}.key`), assets = join(out, `assets-${slot}`);
   let start = performance.now();
   const times = [], mocks = mockFilesOf(project);
   if (!bundled) {
