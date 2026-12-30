@@ -1,6 +1,6 @@
 // Regression tests for PR 4 (#12 ImageLoader TurboModule mock on iOS & Android).
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 
@@ -145,6 +145,40 @@ try {
     assert.deepEqual(replies.at(-1).value.unsupported, []);
     console.log(`ok  image-loader (${platform})`);
   }
+
+  // Verify ExpoImage viewConfig directEventTypes & KeyboardController.viewPositionInWindow on both platforms
+  for (const platform of ['ios', 'android']) {
+    const js = join(dir, `extra-${platform}.js`), hbc = join(dir, `extra-${platform}.hbc`);
+    writeFileSync(js, `
+      (async () => {
+        const cfg = globalThis.expo.getViewConfig('ExpoImage', 'default');
+        const missingPos = await nativeModuleProxy.KeyboardController.viewPositionInWindow(99999);
+        const origFind = __petasos.view.find, origRect = __petasos.view.rect;
+        __petasos.view.find = tag => (tag === 42 ? {tag: 42} : origFind(tag));
+        __petasos.view.rect = f => (f?.tag === 42 ? {x: 10, y: 20, width: 300, height: 44} : origRect(f));
+        const foundPos = await nativeModuleProxy.KeyboardController.viewPositionInWindow(42);
+        __petasos.view.find = origFind;
+        __petasos.view.rect = origRect;
+        globalThis.__extraResult = {cfg, missingPos, foundPos};
+      })();
+    `);
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, js, hbc], {cwd: root, env: {...process.env, PETASOS_RN: process.env.PETASOS_RN ?? join(root, '.rn')}});
+    const cmds = ['$$petasos("advance", {"ms": 16})', '$$petasos("report")', 'print("EXTRA:" + JSON.stringify(globalThis.__extraResult))'].map(c => c.length + '\n' + c).join('');
+    const res = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: cmds});
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const report = res.stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.type === 'lc')[1];
+    assert.deepEqual(report.value.unsupported, []);
+    const line = res.stdout.split('\n').find(l => l.includes('EXTRA:'));
+    assert.ok(line, res.stdout);
+    const extra = JSON.parse(line.slice(line.indexOf('EXTRA:') + 6));
+    assert.equal(extra.cfg?.directEventTypes?.topLoad?.registrationName, 'onLoad');
+    assert.equal(extra.cfg?.directEventTypes?.topError?.registrationName, 'onError');
+    assert.equal(extra.cfg?.directEventTypes?.topLoadStart?.registrationName, 'onLoadStart');
+    assert.equal(extra.cfg?.directEventTypes?.topLoadEnd, undefined);
+    assert.deepEqual(extra.missingPos, {x: 0, y: 0, width: 0, height: 0});
+    assert.deepEqual(extra.foundPos, {x: 10, y: 20, width: 300, height: 44});
+  }
+  console.log('ok  ExpoImage viewConfig & KeyboardController.viewPositionInWindow');
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }
