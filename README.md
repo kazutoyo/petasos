@@ -194,12 +194,14 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 <summary><b>Modules with a mock</b></summary>
 
 - **Expo:** Apple Authentication, Application, Asset, Audio, Background Fetch, Background Task, Battery, Blur, Brightness, Calendar, Cellular, Clipboard, Constants, Contacts, Crypto, Device, Document Picker, Fetch, File System, Font, Haptics, Image, Image Picker, Intent Launcher, Keep Awake, Linear Gradient, Linking, Localization, Location, Media Library, Navigation Bar, Network, Notifications, Print, Router with native stacks and tabs, Screen Capture, Screen Orientation, Secure Store, Sensors, Sharing, Speech, Splash Screen, Status Bar, Store Review, Symbols, System UI, Task Manager, Tracking Transparency, UI, Updates, Video, Web Browser
-- **Community:** AsyncStorage, DateTimePicker, Device Info, Edge to Edge, Keyboard Controller, NetInfo, Pager View, Safe Area Context, Screens, SVG
+- **Community:** AsyncStorage, DateTimePicker, Device Info, Edge to Edge, Keyboard Controller, Lottie, NetInfo, Pager View, Safe Area Context, Screens, SVG
 - **React Native Firebase:** App, Analytics, Auth, Crashlytics, Messaging, Remote Config
 
-Not there yet, among others: Camera, Lottie, Maps, Skia, SQLite, Stripe and WebView.
+Not there yet, among others: Camera, Maps, Skia, SQLite, Stripe and WebView.
 
 There is no hardware and no user data behind these mocks. A camera, a position, contacts or photos are reported as missing when the app uses them, also with the permission. The network is always a Wi-Fi connection.
+
+Lottie follows the virtual clock and sends `onAnimationLoaded`, `onAnimationFailure` and `onAnimationFinish` with `isCancelled`; the `play`, `pause`, `resume` and `reset` commands work, including `play(-1, -1)` and reversed frame ranges. It draws object JSON sources with shape layers, groups, paths, ellipses, rectangles, transforms, keyframes, solid layers and embedded images. Gradients, trim paths, merge paths, repeaters, masks, track mattes, text, precompositions, external images and `.lottie` archives are not reproduced. When an animation uses one, the report names it without failing the test.
 
 Of Expo UI, the universal components work: `Text`, `Button`, `Switch`, `Checkbox`, `Slider`, `Picker`, `TextInput`, `List`, `ScrollView`, `BottomSheet` and others. They behave like the native ones, but only look similar. The sizes of the common ones were compared with a Pixel 9 emulator and an iPhone 17 simulator.
 

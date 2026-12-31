@@ -7,6 +7,15 @@ description: Fail-Closed モジュールプロキシ、モックファイルの�
 
 petasos は JavaScript と C++（Hermes・Fabric・Yoga・Reanimated・Worklets・Gesture Handler・Nitro Modules・MMKV・Unistyles）をそのまま実行します。一方で、Swift・Objective-C・Kotlin・Java で書かれたネイティブモジュールは軽量な JavaScript モックで補います。
 
+## 組み込み Lottie モック
+
+`lottie-react-native` がインストールされているアプリでは、`LottieAnimationView` のランタイムモジュールが自動的に読み込まれます（`--modules lottie` で明示もできます）。バージョン 7.5.3 で動作を確認しています。
+
+- `progress`、`speed`、`loop`、`autoPlay` に従って仮想時間で再生します。`play`、`pause`、`resume`、`reset` のコマンド、`play(-1, -1)`、逆方向のフレーム範囲に対応しています。
+- `onAnimationLoaded`、`onAnimationFailure`、`onAnimationFinish`（`isCancelled` 付き）を送ります。
+- オブジェクト形式の JSON について、シェイプレイヤー、グループ、パス、楕円、矩形、トランスフォーム、キーフレーム、単色レイヤー、埋め込み画像を描画します。
+- グラデーション、トリムパス、パスの結合、リピーター、マスク、トラックマット、テキスト、プリコンポジション、外部画像、`.lottie` アーカイブは対象外です。これらはアプリの不具合と区別できるよう、失敗ではなくレポートの `omissions` に名前が出ます。
+
 ## 4 状態の Fail-Closed プロキシ
 
 petasos のすべてのネイティブモジュールモックは、次の 4 つの状態を持つプロキシで保護されています。

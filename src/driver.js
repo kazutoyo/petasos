@@ -261,6 +261,9 @@
   // on a phone it would have gone on in another way, so nothing that a test sees afterwards counts.
   const lacking = new Set();
   petasos.unsupported = id => { lacking.add(id); throw Object.assign(new Error('petasos has no ' + id), {code: 'UNSUPPORTED_NATIVE'}); };
+  // Parts that a mock knowingly leaves out, while the app can still be tested. They are reported but never fail a command.
+  const omissions = new Set();
+  petasos.omit = id => omissions.add(id);
   // TurboModuleRegistry asks this function first, and `NativeModules.X` reads the proxy.
   const missing = new Set();
   // Modules that the app does not have on a phone either. ExpoGo is only in the Expo Go app.
@@ -288,6 +291,21 @@
   const ABSENT = petasos.ABSENT = Symbol('petasos.absent');
   const UNIMPLEMENTED = petasos.UNIMPLEMENTED = Symbol('petasos.unimplemented');
   petasos.viewConfigs = Object.create(null);
+  // React Native's bridgeless interop layer asks these globals for the view-manager config of a non-core component.
+  // Native mocks register theirs here, which lets codegenNativeComponent mount the same JS type as on a phone.
+  const nativeViewConfigs = Object.create(null);
+  petasos.registerNativeView = (name, config) => {
+    nativeViewConfigs[name] = config;
+    globalThis.RN$LegacyInterop_UIManager_getConstantsForViewManager = key => nativeViewConfigs[key] ?? null;
+    // The bridgeless UIManager copies entries of the constants object onto itself. Supplying this one there is
+    // what exposes it as UIManager.getDefaultEventTypes, which the view-config normalizer requires.
+    globalThis.RN$LegacyInterop_UIManager_getConstants = () => ({
+      ViewManagerNames: Object.keys(nativeViewConfigs),
+      getDefaultEventTypes: () => ({}),
+      ...nativeViewConfigs,
+    });
+    globalThis.RN$LegacyInterop_UIManager_getDefaultEventTypes ??= () => ({});
+  };
   petasos.wrapModule = (name, target, skipKeys = []) => {
     const stubs = new Map();
     const stub = key => {
@@ -1449,7 +1467,7 @@
     },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(unhandledRejections.size && {unhandledRejections: [...unhandledRejections.values()]}), ...(config.minified && {minified: true})}; },
+    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(omissions.size && {omissions: [...omissions]}), ...(unhandledRejections.size && {unhandledRejections: [...unhandledRejections.values()]}), ...(config.minified && {minified: true})}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
     record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },

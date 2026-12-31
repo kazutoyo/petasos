@@ -185,7 +185,7 @@ function summarizeLog(message) {
   const summary = parts[0].endsWith(':') && parts[1] ? `${parts[0]} ${parts[1]}` : parts[0];
   return summary.slice(0, 300);
 }
-function tell(project, platform, {out, picture, unsupported = [], empty = [], unanswered = [], logs = [], logsDropped = 0, unhandledRejections = [], failed}, {json = false} = {}) {
+function tell(project, platform, {out, picture, unsupported = [], empty = [], omissions = [], unanswered = [], logs = [], logsDropped = 0, unhandledRejections = [], failed}, {json = false} = {}) {
   const app = dirname(project);
   const screenLines = out.split('\n').filter(l => l && !l.startsWith('{'));
   if (json) {
@@ -196,6 +196,7 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
       screenshot: existsSync(picture) ? relative(app, picture) : null,
       unsupported,
       empty,
+      omissions,
       unanswered,
       logs,
       ...(logsDropped && {logsDropped}),
@@ -215,6 +216,7 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   }
   if (unanswered.length) console.log(`\nThese requests failed, because ${relative(app, join(project, 'network.mts'))} has no answer for them:\n${unanswered.map(u => '  ' + u.replace('Network request failed: ', '').slice(0, 300)).join('\n')}`);
   if (empty.length) console.log(`\nAccepted as empty boxes: ${empty.join(', ')}`);
+  if (omissions.length) console.log(`\nParts of supported libraries that petasos does not reproduce:\n${omissions.map(u => '  ' + u).join('\n')}`);
   if (unsupported.length) console.log(`\nThe app used this, and petasos has no mock for it. The screen may differ from a phone, and tests fail, until ${relative(app, join(project, 'mocks.js'))} has one:\n${unsupported.map(u => '  ' + u).join('\n')}`);
   return !failed && !unsupported.length;
 }

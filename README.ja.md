@@ -194,12 +194,14 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 <summary><b>モックのあるモジュール</b></summary>
 
 - **Expo:** Apple Authentication、Application、Asset、Audio、Background Fetch、Background Task、Battery、Blur、Brightness、Calendar、Cellular、Clipboard、Constants、Contacts、Crypto、Device、Document Picker、Fetch、File System、Font、Haptics、Image、Image Picker、Intent Launcher、Keep Awake、Linear Gradient、Linking、Localization、Location、Media Library、Navigation Bar、Network、Notifications、Print、Router（ネイティブのスタックとタブを含む）、Screen Capture、Screen Orientation、Secure Store、Sensors、Sharing、Speech、Splash Screen、Status Bar、Store Review、Symbols、System UI、Task Manager、Tracking Transparency、UI、Updates、Video、Web Browser
-- **コミュニティ:** AsyncStorage、DateTimePicker、Device Info、Edge to Edge、Keyboard Controller、NetInfo、Pager View、Safe Area Context、Screens、SVG
+- **コミュニティ:** AsyncStorage、DateTimePicker、Device Info、Edge to Edge、Keyboard Controller、Lottie、NetInfo、Pager View、Safe Area Context、Screens、SVG
 - **React Native Firebase:** App、Analytics、Auth、Crashlytics、Messaging、Remote Config
 
-Camera、Lottie、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
+Camera、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
 
 モックには、ハードウェアも利用者のデータもありません。カメラ、位置情報、連絡先、写真をアプリが使おうとすると、権限があっても、petasos にない機能として報告します。ネットワークは、常に Wi-Fi に接続した状態です。
+
+Lottie は仮想時間に合わせて進み、`onAnimationLoaded`、`onAnimationFailure`、`isCancelled` 付きの `onAnimationFinish` を送ります。`play`、`pause`、`resume`、`reset` の各コマンドは、`play(-1, -1)` と逆方向のフレーム範囲を含めて動きます。オブジェクト形式の JSON を読み、シェイプレイヤー、グループ、パス、楕円、矩形、トランスフォーム、キーフレーム、単色レイヤー、埋め込み画像を描画します。グラデーション、トリムパス、パスの結合、リピーター、マスク、トラックマット、テキスト、プリコンポジション、外部画像、`.lottie` アーカイブには対応していません。アニメーションがこれらを使うと、テストを失敗させずにレポートへ名前を出します。
 
 Expo UI は、`Text`、`Button`、`Switch`、`Checkbox`、`Slider`、`Picker`、`TextInput`、`List`、`ScrollView`、`BottomSheet` などの共通コンポーネントが動きます。動作はネイティブに合わせていますが、見た目は似せたものです。主なコンポーネントの大きさは、Pixel 9 のエミュレータと iPhone 17 のシミュレータで比べて合わせました。
 

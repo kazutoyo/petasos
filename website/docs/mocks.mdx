@@ -7,6 +7,15 @@ description: How petasos handles native modules, fail-closed proxies, multi-file
 
 petasos executes JavaScript and C++ (Hermes, Fabric, Yoga, Reanimated, Worklets, Gesture Handler, Nitro Modules, MMKV, Unistyles). Swift, Objective-C, Kotlin, and Java native modules are supplied as lightweight JavaScript mocks.
 
+## Built-in Lottie Mock
+
+When `lottie-react-native` is installed, petasos automatically loads its `LottieAnimationView` runtime module (or pass `--modules lottie`). Tested with version 7.5.3.
+
+- Playback follows virtual time for `progress`, `speed`, `loop` and `autoPlay`, and supports the imperative `play`, `pause`, `resume` and `reset` commands, including `play(-1, -1)` and reversed frame ranges.
+- `onAnimationLoaded`, `onAnimationFailure` and `onAnimationFinish` (`isCancelled`) are delivered.
+- Object JSON sources draw shape layers, groups, paths, ellipses, rectangles, transforms, keyframes, solid layers and embedded images.
+- Gradients, trim paths, merge paths, repeaters, masks, track mattes, text, precompositions, external images and `.lottie` archives are outside the subset. They are named as nonfatal `omissions` in reports instead of being mistaken for application bugs.
+
 ## Fail-Closed Module Proxies
 
 Every native module mock in petasos is wrapped in a 4-state proxy:
