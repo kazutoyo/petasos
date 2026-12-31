@@ -8,7 +8,7 @@
   const host = petasos.fantom = nativeModules.NativeFantomCxx;
   // Keep globalThis.nativeFabricUIManager as the original C++ HostObject: UIManagerBinding::getBinding(rt) reads it directly.
   const fabric = globalThis.nativeFabricUIManager;
-  const DISCRETE = 3; // NativeEventCategory in React Native's NativeFantom.js
+  const DISCRETE = 3, CONTINUOUS = 4; // NativeEventCategory in React Native's RawEvent.h
 
   // --- Package versions injected by src/pack.mjs (--app). Unknown versions never assume latest. ---
   const versions = petasos.versions = config.versions ?? {};
@@ -770,14 +770,24 @@
     if (type === 'touchCancel') return petasos.view.emit(f, type, payload);
     return send(f, type, payload);
   }
+  let activeTouches = 0;
   function finger(target, point, scroller) {
     const tag = tagOf(target), path = touchedTags(target);
+    activeTouches++;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      activeTouches--;
+      flushDeferredScrolls();
+    };
     touch(target, 'touchStart', point, true);
     stopScrolls(find(tag));
     let cancelled = false;
     const cancel = at => {
       if (!cancelled && find(tag)) touch(find(tag), 'touchCancel', at, false);
       cancelled = true;
+      finish();
     };
     const gesture = petasos.gestures?.(path, point, scroller, cancel);
     if (gesture) flush();
@@ -792,7 +802,9 @@
       end(at) {
         gesture?.end(at);
         if (gesture) flush();
-        return !cancelled && find(tag) && touch(find(tag), 'touchEnd', at, false);
+        const released = !cancelled && find(tag) && touch(find(tag), 'touchEnd', at, false);
+        finish();
+        return released;
       },
     };
   }
@@ -966,7 +978,7 @@
     if (!s?.frame.height || old === s.inset.top) return false;
     rested.set(tag, s.inset.top);
     if (Math.abs(s.y + old) > 0.5) return false;
-    host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1});
+    host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1, responderIgnoreScroll: true});
     return true;
   };
   function scrollInfo(f) {
@@ -975,10 +987,36 @@
     const frame = rectOf(f), content = children(f).at(-1); // iOS puts a RefreshControl before the content
     if (!content) return null;
     const c = rectOf(content), inset = insetOf(f, frame);
-    return {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), minY: -inset.top, maxY: Math.max(-inset.top, c.height - frame.height + inset.bottom), inset};
+    const info = {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), minY: -inset.top, maxY: Math.max(-inset.top, c.height - frame.height + inset.bottom), inset};
+    const deferred = deferredScrolls.get(tagOf(f));
+    return deferred ? {...info, x: deferred.x, y: deferred.y} : info;
   }
   const clamp = (v, max, min = 0) => Math.min(Math.max(min, v), max);
-  function scrollTo(f, x, y) {
+  // Fantom's typed enqueueScrollEvent cannot carry responderIgnoreScroll. While a finger is down, deliver
+  // programmatic scrolls as dynamic events that carry it, and defer the shadow-state update until the touch ends.
+  const deferredScrolls = new Map();
+  function flushDeferredScrolls() {
+    if (!deferredScrolls.size) return;
+    const pending = [...deferredScrolls];
+    deferredScrolls.clear();
+    const restore = [];
+    try {
+      for (const [tag, point] of pending) {
+        const f = find(tag);
+        if (!f) continue;
+        const props = f.stateNode?.canonical?.currentProps;
+        if (props && typeof props.onScroll === 'function') {
+          restore.push([props, props.onScroll]);
+          props.onScroll = undefined;
+        }
+        host.enqueueScrollEvent(f.stateNode.node, {x: point.x, y: point.y, zoomScale: 1});
+      }
+      flush();
+    } finally {
+      for (const [props, onScroll] of restore) props.onScroll = onScroll;
+    }
+  }
+  function scrollTo(f, x, y, userTriggered = false) {
     const s = scrollInfo(f);
     if (s.move) {
       s.move(clamp(x, s.maxX), clamp(y, s.maxY));
@@ -986,14 +1024,21 @@
       return;
     }
     // Fantom defaults zoomScale to 0, which makes VirtualizedList jump to the end. Devices send 1.
-    host.enqueueScrollEvent(f.stateNode.node, {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY), zoomScale: 1});
+    const to = {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY)};
+    if (userTriggered) flushDeferredScrolls();
+    if (!userTriggered && activeTouches) {
+      deferredScrolls.set(tagOf(f), to);
+      scrollEvent(f, 'scroll', undefined, {responderIgnoreScroll: true}, CONTINUOUS);
+      return;
+    }
+    host.enqueueScrollEvent(f.stateNode.node, {...to, zoomScale: 1, responderIgnoreScroll: !userTriggered});
     flush();
   }
-  function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra) {
+  function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra, category = DISCRETE) {
     if (!f) return;
     const s = scrollInfo(f);
     if (s.move) return; // Expo UI does not register RN drag and momentum events.
-    send(f, type, {contentOffset: {x: s.x, y: s.y}, contentSize: {width: s.content.width, height: s.content.height}, layoutMeasurement: {width: s.frame.width, height: s.frame.height}, contentInset: {top: 0, left: 0, bottom: 0, right: 0}, zoomScale: 1, velocity, ...extra});
+    send(f, type, {contentOffset: {x: s.x, y: s.y}, contentSize: {width: s.content.width, height: s.content.height}, layoutMeasurement: {width: s.frame.width, height: s.frame.height}, contentInset: {top: 0, left: 0, bottom: 0, right: 0}, zoomScale: 1, velocity, ...extra}, category);
   }
   // Each scroll view runs one movement at a time. A finger or a new command stops the old one.
   const moving = new Map();
@@ -1076,7 +1121,7 @@
       if (dragging && s && pan) {
         if (pan.move(s, (delta * k) / pan.size(s, axis)) === true) committed = true;
         flush();
-      } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
+      } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y, true);
     }
     contact.end(to);
     const s = tag != null && find(tag);
@@ -1095,7 +1140,7 @@
     move(tag, f => {
       const left = (end - pos) * rate ** (now - begin), done = Math.abs(left) < 0.5;
       const o = offset(done ? end : end - left);
-      scrollTo(f, o.x, o.y);
+      scrollTo(f, o.x, o.y, true);
       return done;
     });
   }
