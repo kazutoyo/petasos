@@ -31,6 +31,7 @@ var React=r(d[0]), RN=r(d[1]), h=React.createElement;
 var inputStyle={width:150,height:42,fontSize:16,margin:4,padding:4,borderWidth:1,borderColor:'#999',color:'black',backgroundColor:'white'};
 function input(id,extra){return h(RN.TextInput,Object.assign({testID:id,style:inputStyle},extra))}
 function App(){
+  var [masked,setMasked]=React.useState(true);
   var upperState=React.useState(''), upper=upperState[0], setUpper=upperState[1];
   var renderState=React.useState(0), renders=renderState[0], setRenders=renderState[1];
   var rerender=function(){setRenders(function(n){return n+1})};
@@ -39,8 +40,9 @@ function App(){
       input('uncontrolled',{defaultValue:'start',onChangeText:rerender}),
       input('reject',{value:'fixed',onChangeText:function(){}}),
       input('transform',{value:upper,onChangeText:function(text){setUpper(text.toUpperCase())}}),
-      input('secure',{secureTextEntry:true,defaultValue:'',onChangeText:rerender}),
-      input('secure-controlled',{secureTextEntry:true,value:'secret',onChangeText:function(){}}),
+      input('secure',{secureTextEntry:masked,defaultValue:'',onChangeText:rerender}),
+      input('secure-controlled',{secureTextEntry:masked,value:'secret',onChangeText:function(){}}),
+      h(RN.Pressable,{testID:'toggle',onPress:function(){setMasked(!masked)}},h(RN.Text,null,'Toggle')),
       h(RN.Text,{testID:'renders'},String(renders))),
     h(RN.View,null,
       input('ref-start',{value:'start',editable:false}),
@@ -215,6 +217,11 @@ async function run(platform) {
     equalCrops(png, 'secure-controlled', 'ref-bullets', 'controlled secure masking');
     const secureCrop = crop(png, node('secure').rect), plaintextCrop = crop(png, node('ref-secret').rect);
     assert.ok(!secureCrop.equals(plaintextCrop), `${platform}: secure input exposes plaintext`);
+    await send('perform', {id: node('toggle').id, kind: 'tap'});
+    tree = await observe();
+    png = await shot('revealed');
+    equalCrops(png, 'secure', 'ref-secret', 'uncontrolled reveal');
+    equalCrops(png, 'secure-controlled', 'ref-secret', 'controlled reveal');
   } finally {
     app.close();
   }

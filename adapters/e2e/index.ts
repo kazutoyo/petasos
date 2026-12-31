@@ -292,22 +292,6 @@ export function petasos(options: PetasosOptions = {}) {
     return entries.join('')
   }
 
-  function swipeFingerprint(targetId: string | undefined, box: Rect, from: ViewportPoint, to: ViewportPoint) {
-    const region = {
-      x: Math.min(from.x, to.x) - 32,
-      y: Math.min(from.y, to.y) - 32,
-      width: Math.abs(to.x - from.x) + 64,
-      height: Math.abs(to.y - from.y) + 64,
-    }
-    const x = Math.max(box.x, region.x), y = Math.max(box.y, region.y)
-    const clipped = {
-      x, y,
-      width: Math.max(0, Math.min(box.x + box.width, region.x + region.width) - x),
-      height: Math.max(0, Math.min(box.y + box.height, region.y + region.height) - y),
-    }
-    return scopedFingerprint(targetId, clipped.width && clipped.height ? clipped : undefined)
-  }
-
   function cancellableDelay(ms: number, signal: AbortSignal) {
     if (signal.aborted || ms <= 0) return Promise.resolve()
     return new Promise<void>(resolve => {
@@ -326,7 +310,8 @@ export function petasos(options: PetasosOptions = {}) {
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
     const key = `${nodeId ?? "viewport"}:${direction}:${momentum ?? "none"}:${Math.round(from.x)},${Math.round(from.y)}`
     const targetId = nodeId ?? (point ? snapshot?.root.ref.id : undefined)
-    const fingerprint = swipeFingerprint(targetId, box, from, to)
+    const fingerprint = scopedFingerprint(targetId, box)
+    const deadline = performance.now() + context.timeoutMs
     const remaining = budget(context)
     let waitMs = 0
     const fresh = { key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0 }
@@ -373,7 +358,7 @@ export function petasos(options: PetasosOptions = {}) {
       stalledSwipe.pendingSwipes++
     }
     if (waitMs > 0 && gen === hostGen && !host.failed() && !context.signal.aborted) {
-      const left = remaining().timeoutMs
+      const left = deadline - performance.now()
       if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
     }
   }

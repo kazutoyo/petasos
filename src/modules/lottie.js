@@ -81,7 +81,7 @@
       const start = from.s ?? firstValue, end = from.e ?? to.s ?? start;
       if (from.h === 1 || to.t === from.t) return start;
       const x1 = first(from.o?.x ?? 0), y1 = first(from.o?.y ?? 0);
-      const x2 = first(to.i?.x ?? 1), y2 = first(to.i?.y ?? 1);
+      const x2 = first(from.i?.x ?? 1), y2 = first(from.i?.y ?? 1);
       const linear = clamp01((frame - from.t) / (to.t - from.t));
       return mix(start, end, cubic(x1, y1, x2, y2, linear));
     }
@@ -169,7 +169,7 @@
   }
 
   const color = value => {
-    const [r = 0, g = 0, b = 0, a = 1] = vector(value, 4);
+    const [r = 0, g = 0, b = 0, a = 1] = vector(value, 4, [0, 0, 0, 1]);
     return ((Math.round(clamp01(a) * 255) << 24) | (Math.round(clamp01(r) * 255) << 16) | (Math.round(clamp01(g) * 255) << 8) | Math.round(clamp01(b) * 255)) >>> 0;
   };
   function paint(item, frame, path, matrix, alpha, out) {
@@ -194,31 +194,25 @@
   }
 
   function renderItems(items, frame, matrix, alpha, out) {
-    const transform = items.find(item => item.ty === 'tr');
+    const transform = items.find(item => !item.hd && item.ty === 'tr');
     if (transform) {
       const local = transformMatrix(transform, frame);
       matrix = multiply(matrix, local.matrix);
       alpha *= local.opacity;
     }
-    let waiting = [];
-    const flush = style => {
-      if (!style) return;
-      for (const path of waiting) paint(style, frame, path, matrix, alpha, out);
-      waiting = [];
-    };
+    const waiting = [];
     for (const item of items) {
-      if (item.ty === 'tr') continue;
+      if (item.hd || item.ty === 'tr') continue;
       if (item.ty === 'gr') {
         renderItems(item.it ?? [], frame, matrix, alpha, out);
         continue;
       }
       if (item.ty === 'fl' || item.ty === 'st') {
-        flush(item);
+        for (const path of waiting) paint(item, frame, path, matrix, alpha, out);
         continue;
       }
       if (item.ty === 'gf' || item.ty === 'gs') {
         omit('gradient fills and strokes');
-        waiting = [];
         continue;
       }
       if (item.ty === 'tm') { omit('trim paths'); continue; }
@@ -250,7 +244,7 @@
     } else if (layer.ty === 2) {
       const asset = assetOf(animation, layer.refId), uri = imageUri(asset);
       if (!uri) { omit(asset ? 'external image assets' : 'missing image layers'); return; }
-      out.push({image: uri, rect: [0, 0, finite(asset.w, 0), finite(asset.h, 0)], fit: 'none', matrix: layerMatrix, alpha});
+      out.push({image: uri, rect: [0, 0, finite(asset.w, 0), finite(asset.h, 0)], fit: 'fill', matrix: layerMatrix, alpha});
     } else if (layer.ty === 1) {
       // Solid layers are a colored rectangle in composition coordinates.
       const rgb = /^#([\da-f]{6})$/i.exec(layer.sc ?? '')?.[1];
@@ -276,6 +270,7 @@
   }
   function scan(animation) {
     for (const layer of animation.layers ?? []) {
+      if (layer.parent != null) omit('parent transforms');
       scanItems(layer.shapes);
       if (layer.ty === 0) omit('precomposition layers');
       else if (layer.ty === 2) {
@@ -335,10 +330,11 @@
     if (custom) {
       const backwards = startFrame > endFrame;
       s.range = backwards ? {lo: endFrame, hi: startFrame} : {lo: startFrame, hi: endFrame};
-      const magnitude = Math.abs(s.speed || 1);
+      const magnitude = Math.abs(s.propSpeed);
       s.speed = backwards ? -magnitude : magnitude;
       s.frame = startFrame;
     } else {
+      if (!resume) s.speed = s.propSpeed;
       if (!resume || !s.range) s.range = {lo: animation.ip ?? 0, hi: animation.op ?? 0};
       const {lo, hi} = s.range;
       if (s.speed > 0 && s.frame >= hi) s.frame = lo;
@@ -358,6 +354,7 @@
   function reset(s) {
     const wasPlaying = s.playing;
     s.playing = false;
+    s.speed = s.propSpeed;
     s.range = null;
     s.frame = s.anim?.ip ?? 0;
     s.startedAt = p.now();
@@ -386,7 +383,7 @@
         s.startedAt = p.now();
       }
     }
-    if ('loop' in props && !!props.loop !== s.loop) s.loop = !!props.loop;
+    if (!!props.loop !== s.loop) { freeze(s); s.loop = !!props.loop; }
     if ('speed' in props && props.speed !== undefined && props.speed !== s.propSpeed) {
       freeze(s);
       const next = finite(props.speed, 1);
@@ -394,28 +391,31 @@
       s.propSpeed = props.speed;
       s.speed = next;
       // iOS starts or pauses when speed changes; Android only stores it.
-      if (ios && animation) {
+      if (ios && animation && s.loaded) {
         if (next !== 0 && !wasPlaying) play(s, -1, -1, true);
         else if (next === 0 && wasPlaying) pause(s);
       }
     }
     if ('autoPlay' in props && props.autoPlay !== s.seenAutoPlay) {
       s.seenAutoPlay = props.autoPlay;
-      if (props.autoPlay && animation && !s.playing) play(s, -1, -1, true);
+      if (props.autoPlay && animation && s.loaded && !s.playing) play(s, -1, -1, true);
     }
   }
 
   function load(f, s, source) {
+    s.loaded = false;
     s.seenProgress = undefined;
     s.source = source;
     s.anim = null;
     s.error = null;
     s.playing = false;
+    s.speed = s.propSpeed;
     s.range = null;
     s.frame = 0;
     s.startedAt = p.now();
     const {animation, error} = parseSource(source);
     const generation = (s.generation = (s.generation ?? 0) + 1);
+    if (source == null) return;
     if (!animation) {
       s.error = error;
       p.after(0, () => { if (s.generation === generation && states.get(s.key) === s) emit(s, 'animationFailure', {error}); });
@@ -426,8 +426,11 @@
     s.frame = animation.ip ?? 0;
     p.after(0, () => {
       if (s.generation !== generation || states.get(s.key) !== s) return;
+      const current = view.find(s.tag);
+      if (current?.stateNode.canonical !== s.key) return;
+      s.loaded = true;
       emit(s, 'animationLoaded');
-      if (view.props(view.find(s.tag) ?? f)?.autoPlay && !s.playing) play(s, -1, -1, true);
+      if (view.props(current)?.autoPlay && !s.playing) play(s, -1, -1, true);
     });
   }
 
@@ -440,7 +443,7 @@
       states.set(key, s);
     }
     if (props.sourceJson !== s.source) load(f, s, props.sourceJson);
-    else {
+    if (!props.sourceJson) {
       if (props.sourceName) omit('sourceName');
       if (props.sourceURL) omit('sourceURL');
       if (props.sourceDotLottieURI) omit('sourceDotLottieURI');

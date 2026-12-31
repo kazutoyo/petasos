@@ -605,7 +605,11 @@
     for (const f of byTag.values()) {
       if (!checked.has(f.type)) check(f.type);
       if (behaviors[f.type]?.(f)) answered = true;
-      if (isInput(f) && propsOf(f).secureTextEntry) echoInput(f, inputState(f).text);
+      if (isInput(f)) {
+        const state = inputState(f), secure = !!propsOf(f).secureTextEntry;
+        if (secure || state.masked) echoInput(f, state.text);
+        state.masked = secure;
+      }
       if (isInput(f) && propsOf(f).autoFocus) {
         const key = f.stateNode.canonical ?? f.stateNode;
         if (autoFocused.has(key)) continue;
@@ -996,7 +1000,8 @@
     if (!s?.frame.height || old === s.inset.top) return false;
     rested.set(tag, s.inset.top);
     if (Math.abs(s.y + old) > 0.5) return false;
-    host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1, responderIgnoreScroll: true});
+    if (activeTouches) scrollTo(f, s.x, -s.inset.top);
+    else host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1});
     return true;
   };
   function scrollInfo(f) {
@@ -1024,14 +1029,16 @@
         if (!f) continue;
         const props = f.stateNode?.canonical?.currentProps;
         if (props && typeof props.onScroll === 'function') {
-          restore.push([props, props.onScroll]);
-          props.onScroll = undefined;
+          const canonical = f.stateNode.canonical;
+          const muted = {...props, onScroll: undefined};
+          restore.push([canonical, props, muted]);
+          canonical.currentProps = muted;
         }
         host.enqueueScrollEvent(f.stateNode.node, {x: point.x, y: point.y, zoomScale: 1});
       }
       flush();
     } finally {
-      for (const [props, onScroll] of restore) props.onScroll = onScroll;
+      for (const [canonical, props, muted] of restore) if (canonical.currentProps === muted) canonical.currentProps = props;
     }
   }
   function scrollTo(f, x, y, userTriggered = false) {
@@ -1488,6 +1495,8 @@
       }
       reply({ok: true, value});
     } catch (e) {
+      activeTouches = 0;
+      deferredScrolls.clear();
       reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e) + (lacking.size ? `\nNot in petasos: ${[...lacking].join(', ')}` : ''), stack: String((crash ?? e)?.stack).slice(0, 1500)});
     }
   };

@@ -76,6 +76,19 @@ try {
     assert.deepEqual(messages.filter(m => m.type === 'abort').map(m => m.id), [4, 7, 3]);
     const replies = messages.filter(m => m.type === 'lc');
     assert.deepEqual(replies.map(r => r.inFlight), [6, 5, 4, 3, 2, 1, 0, 0]);
+    assert.deepEqual(replies.map(r => r.pending), [6, 5, 4, 4, 3, 2, 0, 0]);
+    // A timeout after the transfer but before virtual delivery cancels only the delayed callback.
+    const delayedInput = [respond(3, 'b2s=', 80), ['advance', {ms: 48}], ['advance', {ms: 80}], ['report']].map(args => {
+      const source = '$$petasos(...' + JSON.stringify(args) + ')';
+      return Buffer.byteLength(source) + '\n' + source;
+    }).join('');
+    const delayed = execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'],
+      {input: delayedInput, encoding: 'utf8'}).trim().split('\n').map(line => JSON.parse(line));
+    const delayedReplies = delayed.filter(m => m.type === 'lc');
+    assert.deepEqual(delayedReplies.map(r => r.pending - r.inFlight), [1, 0, 0, 0]);
+    assert.ok(!delayed.some(m => m.type === 'abort' && m.id === 3));
+    assert.deepEqual(delayedReplies.at(-1).value.expo.filter(e => e[0] === 'didCompleteNetworkResponse' && e[1] === 3),
+      [['didCompleteNetworkResponse', 3, 'The request timed out.', true]]);
     const events = replies.at(-1).value.expo;
     for (const expected of [['text', '雪'], ['data', 'data:text/plain;base64,6Zuq'], ['didReceiveNetworkData', 2, '/w=='],
       ['didSendNetworkData', 1, 3, 3], ['didCompleteNetworkResponse', 3, 'The request timed out.', true],

@@ -33,7 +33,8 @@ var dot={
       p:{a:1,k:[{t:0,s:[20,50],i:{x:1,y:1},o:{x:0,y:0}},{t:10,s:[80,50]}]}},
     shapes:[{ty:'gr',it:[
       {ty:'el',p:still([0,0]),s:still([30,30])},
-      {ty:'fl',c:still([0,0.4,1,1]),o:still(100)},
+      {ty:'st',w:still(1),c:still([0,0,0]),o:still(100)},
+      {ty:'fl',c:still([0,0.4,1]),o:still(100)},
       {ty:'tr',p:still([0,0]),a:still([0,0]),s:still([100,100]),r:still(0),o:still(100)}
     ]}]
   },{
@@ -68,7 +69,7 @@ function App(){
       onAnimationFinish:function(e){add('finish:'+e.nativeEvent.isCancelled)},
       onAnimationFailure:function(){add('mainfailure')}
     }):null,
-    h(NativeLottie,{testID:'progress',style:{width:100,height:100},sourceJson:source,progress:0.75,autoPlay:false,loop:false}),
+    h(NativeLottie,{testID:'progress',style:{width:100,height:100},sourceJson:source,progress:0.75,speed:0.5,autoPlay:false,loop:false}),
     h(NativeLottie,{testID:'speed',style:{width:1,height:1},sourceJson:source,autoPlay:true,loop:false,speed:2,onAnimationFinish:function(){add('speedfinish')}}),
     h(NativeLottie,{testID:'loop',style:{width:1,height:1},sourceJson:source,autoPlay:true,loop:true,speed:1,onAnimationFinish:function(){add('loopfinish')}}),
     h(NativeLottie,{testID:'invalid',style:{width:1,height:1},sourceJson:'{bad',onAnimationFailure:function(){add('failure')}}),
@@ -223,6 +224,7 @@ async function run(platform) {
     events = eventsOf(tree);
     assert.equal(count(events, 'finish:false'), 1, `${platform}: autoplay did not finish once: ${events}`);
     file = await shot('finished');
+    assert.ok(nearBlue(pngPixel(file, Math.round(progressRect.x + 60), Math.round(progressRect.y + 50))), 'static progress moved');
     assert.ok(nearBlue(pngPixel(file, cx(160), cy)), `${platform}: moving dot is not near the right at finish`);
 
     // play(-1,-1) is the sentinel form. Pause does not finish, and resume completes from the frozen frame.
@@ -254,6 +256,11 @@ async function run(platform) {
     assert.equal(count(events, 'finish:false'), 3, `${platform}: reverse play did not finish: ${events}`);
     file = await shot('reverse-finished');
     assert.ok(nearBlue(pngPixel(file, cx(40), cy)), `${platform}: reverse playback did not finish near the left`);
+    await tap('sentinel-play');
+    await send('advance', {ms: 500});
+    file = await shot('forward-again');
+    assert.ok(nearBlue(pngPixel(file, cx(160), cy)), 'reverse range persisted into normal playback');
+
 
     // Unmounting cancels the virtual-time pump without emitting events or touching a stale fiber.
     await tap('sentinel-play');

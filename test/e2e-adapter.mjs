@@ -23,7 +23,7 @@ const rowsFor = () => {
   const offset = movedRows ? Math.min(moved, 3) * 24 : 0;
   return [0, 1, 2, 3, 4, 5].map(i => ({
     id: 'row' + i, role: 'text', text: 'Row ' + i, states: {},
-    rect: {x: 0, y: 120 + i * 60 - offset, width: 320, height: 60}, children: [],
+    rect: {x: 0, y: 120 + i * 60 - offset, width: 48, height: 60}, children: [],
   }));
 };
 const tree = () => ({
