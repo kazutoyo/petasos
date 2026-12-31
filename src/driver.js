@@ -587,6 +587,7 @@
     for (const f of byTag.values()) {
       if (!checked.has(f.type)) check(f.type);
       if (behaviors[f.type]?.(f)) answered = true;
+      if (isInput(f) && propsOf(f).secureTextEntry) echoInput(f, inputState(f).text);
       if (isInput(f) && propsOf(f).autoFocus) {
         const key = f.stateNode.canonical ?? f.stateNode;
         if (autoFocused.has(key)) continue;
@@ -901,6 +902,10 @@
     sendBlur(find(tag));
   }
   petasos.dismissKeyboard = () => blur();
+  function echoInput(f, text) {
+    const shown = propsOf(f).secureTextEntry ? '•'.repeat([...text].length) : text;
+    fabric.setNativeProps(f.stateNode.node, {text: shown});
+  }
   function change(f, text) {
     const s = inputState(f), max = propsOf(f).maxLength;
     if (s.change) { s.change(text); flush(); return; }
@@ -908,8 +913,8 @@
     if (text === s.text) return;
     s.text = text;
     s.count++;
-    // Uncontrolled inputs may never echo the edited text back as a React prop.
-    if (!propsOf(f).secureTextEntry) fabric.setNativeProps(f.stateNode.node, {text});
+    // Echo the edit in the native view at once. React's input synchronization may replace it below.
+    echoInput(f, text);
     f = send(f, 'change', {text, eventCount: s.count});
     if (f) send(f, 'selectionChange', {selection: {start: text.length, end: text.length}});
   }
@@ -1111,7 +1116,7 @@
         const s = inputState(f);
         if (args[0] >= s.count && args[1] != null) {
           s.text = args[1];
-          if (!s.change && !propsOf(f).secureTextEntry) fabric.setNativeProps(f.stateNode.node, {text: s.text});
+          if (!s.change) echoInput(f, s.text);
         }
       }
     } else if (isScroll(f)) {

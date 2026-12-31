@@ -455,7 +455,7 @@ export function petasos(options: PetasosOptions = {}) {
     },
     artifacts: {
       async screenshot(_label, context) {
-        // The host draws no text inside inputs, so a password cannot show up here.
+        // Secure inputs are echoed as bullets, so a password cannot show up here.
         const file = crypto.randomUUID() + '.png'
         mkdirSync(attempt.artifactsDir, { recursive: true })
         await host.request('screenshot', resolve(attempt.artifactsDir, file), context)
