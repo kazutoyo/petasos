@@ -192,6 +192,9 @@ const cli = join(root, 'src/cli.mjs');
   // Step arg redaction, fill error sanitization, and final screenshot selection (findLast + numeric order)
   assert.equal(redactStepArg('openFill', {target: 'Password', value: 'MySecret!'}), '{"target":"Password","value":"[redacted]"}');
   assert.equal(redactStepArg('fill', {id: '11', text: 'MySecret!'}), '{"id":"11","text":"[redacted]"}');
+  for (const value of ['12', 'app', '字', '']) {
+    assert.equal(sanitizeFillError(new Error(`echo: ${value}`), value).message, value ? 'echo: [redacted]' : 'echo: ');
+  }
   assert.equal(sanitizeFillError(new Error('rejected MySecret! here'), 'MySecret!').message, 'rejected [redacted] here');
   assert.equal(selectFinalScreenshot(['01-launch.png', '08-observe.png', '09-openTap.png', '10-observe.png', '11-report.png']), '10-observe.png');
   assert.equal(selectFinalScreenshot(['01-launch.png', '99-observe.png', '100-observe.png', '101-report.png']), '100-observe.png');

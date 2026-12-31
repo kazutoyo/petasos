@@ -1,5 +1,5 @@
 // Target resolution, CLI parsing, log redaction, and secure temp-file handoff for `petasos open` actions.
-import {chmodSync, closeSync, constants, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -72,14 +72,13 @@ export function parseOpenArgs(args) {
  */
 export function createOpenActionsFile(actions) {
   const dir = mkdtempSync(join(tmpdir(), 'petasos-open-'));
-  chmodSync(dir, 0o700);
   const file = join(dir, 'actions.json');
-  const flags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
-  const fd = openSync(file, flags, 0o600);
   try {
-    writeFileSync(fd, JSON.stringify(actions), 'utf8');
-  } finally {
-    closeSync(fd);
+    chmodSync(dir, 0o700);
+    writeFileSync(file, JSON.stringify(actions), {mode: 0o600, flag: 'wx'});
+  } catch (error) {
+    rmSync(dir, {recursive: true, force: true});
+    throw error;
   }
   return {
     file,
@@ -281,8 +280,6 @@ export function redactStepArg(name, arg) {
   return JSON.stringify(arg);
 }
 
-const COMMON_SHORT_WORDS = new Set(['the', 'and', 'not', 'for', 'view', 'app', 'text', 'fill', 'tap', 'code', 'error']);
-
 /**
  * Ensure a caught error during `--fill` does not echo the fill value in its message.
  * @param {unknown} error
@@ -290,7 +287,7 @@ const COMMON_SHORT_WORDS = new Set(['the', 'and', 'not', 'for', 'view', 'app', '
  */
 export function sanitizeFillError(error, value) {
   const raw = error instanceof Error ? error.message : String(error);
-  if (typeof value === 'string' && value.length >= 3 && !COMMON_SHORT_WORDS.has(value.toLowerCase()) && raw.includes(value)) {
+  if (typeof value === 'string' && value.length > 0 && raw.includes(value)) {
     return new Error(raw.replaceAll(value, '[redacted]'));
   }
   return error instanceof Error ? error : new Error(raw);
