@@ -127,7 +127,8 @@ export function petasos(options: PetasosOptions = {}) {
     // Measure from the end of the previous read so slow frame rendering (e.g. with video on) does not snowball `advance`.
     const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
     const remaining = budget(context)
-    if (advance && !process.env.PETASOS_NO_NETWORK_WAIT) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
+    const noNetworkWait = (options.env?.PETASOS_NO_NETWORK_WAIT ?? process.env.PETASOS_NO_NETWORK_WAIT) === '1'
+    if (advance && !noNetworkWait) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }
@@ -455,7 +456,7 @@ export function petasos(options: PetasosOptions = {}) {
     },
     artifacts: {
       async screenshot(_label, context) {
-        // The host draws no text inside inputs, so a password cannot show up here.
+        // Secure inputs do not echo text to native props, so passwords cannot show up here.
         const file = crypto.randomUUID() + '.png'
         mkdirSync(attempt.artifactsDir, { recursive: true })
         await host.request('screenshot', resolve(attempt.artifactsDir, file), context)

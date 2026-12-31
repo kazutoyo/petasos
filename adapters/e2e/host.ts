@@ -16,10 +16,6 @@ type Reply =
 let imageDir: string | undefined
 type NetworkResponse = { id?: number, error?: string, status?: number, body?: string | null, file?: string, [key: string]: unknown }
 const images = new Map<string, NetworkResponse>()
-const profileFile = process.env.PETASOS_PROFILE
-const profile = (entry: Record<string, unknown>) => {
-  if (profileFile) appendFileSync(profileFile, JSON.stringify({ at: performance.now(), ...entry }) + '\n')
-}
 function saveImage(response: NetworkResponse): NetworkResponse {
   if (!imageDir) {
     const dir = imageDir = mkdtempSync(join(tmpdir(), 'petasos-images-'))
@@ -40,6 +36,11 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   let reply: Reply | undefined
   const parsedHang = Number(env.PETASOS_HOST_TIMEOUT_MS)
   const hangMs = Number.isFinite(parsedHang) && parsedHang > 0 ? parsedHang : 20_000
+  const profileFile = env.PETASOS_PROFILE
+  const profile = (entry: Record<string, unknown>) => {
+    if (!profileFile) return
+    try { appendFileSync(profileFile, JSON.stringify({ at: performance.now(), ...entry }) + '\n') } catch {}
+  }
 
   const transfers = new Map<number, AbortController>()
   let idle = Promise.withResolvers<void>()
@@ -177,15 +178,15 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     if (context.signal.aborted || attempt.signal.aborted) cancel()
     const queuedAt = performance.now()
     queue = queue.then(async () => {
-      const queueMs = performance.now() - queuedAt
-      const startedAt = performance.now()
-      profile({ kind: 'command-start', command, queueMs, external })
       if (failure) return result.reject(failure)
       // Check monotonic deadline before dispatch in case synchronous work delayed the timer callback.
       if (!callerSettled && performance.now() >= callerDeadline) expireCaller()
       // Do not send a command whose caller already timed out while waiting in the queue.
       if (callerSettled) return
       if (startTimerOnSend) armCallerTimer()
+      const startedAt = performance.now()
+      const queueMs = startedAt - queuedAt
+      profile({ kind: 'command-start', command, queueMs, external })
       const answered = pending = Promise.withResolvers<unknown>()
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
@@ -194,13 +195,15 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         fail(`Petasos host timed out during ${command} after ${hangMs}ms`)
         kill()
       }, hangMs) : undefined
+      let ok = false
       try {
         await answered.promise
-        profile({ kind: 'command', command, queueMs, runMs: performance.now() - startedAt, totalMs: performance.now() - queuedAt, external })
+        ok = true
         if (command === 'launch') launched = true
       } catch {
         // Already forwarded to `result` (or `failure` if detached); keep the queue chain alive.
       } finally {
+        profile({ kind: 'command', command, queueMs, runMs: performance.now() - startedAt, totalMs: performance.now() - queuedAt, external, ok })
         if (watchdog !== undefined) clearTimeout(watchdog)
       }
     }).catch(result.reject)

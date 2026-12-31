@@ -7,10 +7,11 @@ import { join } from 'node:path'
 const dir = mkdtempSync(join(process.cwd(), 'petasos-test-'))
 const record = join(dir, 'hosts')
 const output = join(dir, 'out')
+const profileLog = join(dir, 'profile.jsonl')
 try {
   const cli = spawnSync(process.execPath, [
     '../../node_modules/e2e/dist/cli/bin.js', 'run', '--fully-parallel', '--workers', '2', '--retries', '0', '--output', output,
-  ], { env: { ...process.env, RECORD: record, PETASOS_HOST_TIMEOUT_MS: '250' }, encoding: 'utf8', timeout: 30_000 })
+  ], { env: { ...process.env, RECORD: record, PETASOS_HOST_TIMEOUT_MS: '250', PETASOS_PROFILE: profileLog }, encoding: 'utf8', timeout: 30_000 })
   if (cli.error) throw cli.error
   if (!existsSync(join(output, 'report.json'))) throw Error(cli.stdout + cli.stderr)
   const { run } = JSON.parse(readFileSync(join(output, 'report.json')))
@@ -42,11 +43,20 @@ try {
   const options = { tester: './test/host.mjs', bundle: 'fake.bundle', platform: 'ios', env: { RECORD: record } }
   const controller = new AbortController()
   const context = { signal: controller.signal, appLog() {}, artifactsDir: dir, timeoutMs: 1000 }
-  const broken = petasos({ ...options, appKey: 'broken' })
+  const brokenProfile = join(dir, 'broken-profile.jsonl')
+  const broken = petasos({ ...options, appKey: 'broken', env: { RECORD: record, PETASOS_PROFILE: brokenProfile } })
   await assert.rejects(broken.startAttempt(context), /launch failed/)
   await broken.endAttempt(context)
   await broken.dispose(context)
-  const engine = petasos(options)
+  const brokenEntries = readFileSync(brokenProfile, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(brokenEntries.some(e => e.kind === 'command-start' && e.command === 'launch'))
+  assert.ok(brokenEntries.some(e => e.kind === 'command' && e.command === 'launch' && e.ok === false))
+
+  const cliEntries = readFileSync(profileLog, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(cliEntries.some(e => e.kind === 'command-start' && e.command === 'launch'))
+  assert.ok(cliEntries.some(e => e.kind === 'command' && e.command === 'launch' && e.ok === true))
+
+  const engine = petasos({ ...options, env: { RECORD: record, PETASOS_PROFILE: join(dir, 'missing-dir', 'profile.jsonl'), PETASOS_NO_NETWORK_WAIT: '0' } })
   await engine.startAttempt(context)
   const tap = engine.perform({ id: 'Hang' }, { kind: 'tap' }, context)
   controller.abort()

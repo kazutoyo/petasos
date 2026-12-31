@@ -100,7 +100,7 @@
     if (peers.some(b => (b.state === END || b.state === ACTIVE) && !together(h, b))) return finish(h);
     if (peers.some(b => waits(h, b) && live(b))) {
       h.pending = true;
-      if (h.released && h.config.cancelsJSResponder !== false) h.cancel(h.point);
+      if (h.released && h.kind !== 'NativeView' && h.config.cancelsJSResponder !== false && (!ios || h.config.cancelsTouchesInView !== false)) h.cancel(h.point);
       return;
     }
     h.pending = false;
