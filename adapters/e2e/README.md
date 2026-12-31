@@ -40,7 +40,7 @@ test('sign in', async ({ app, screen }) => {
   await screen.getByLabel('Email').fill('alex@example.com')
   await screen.getByTestId('login').tap()
   await expect(screen.getByText('Cart: 0')).toBeVisible()
-  await app.screenshot('signed in') // the run prints where the PNG is
+  await app.screenshot('01-signed-in') // saved as 01-signed-in.png in the attempt's artifacts directory
 })
 ```
 
@@ -59,6 +59,7 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 | `modules` | Runtime modules to pack (e.g. `'core'`, `'all'`, `'expo,screens'`, `'-expo-ui'`). By default auto-detected from `package.json` |
 | `bundle` | A bundle that is packed already. Then the run does not bundle the app, and `network` is `'none'` unless you set it. See [Your own bundle](#your-own-bundle) |
 | `env` | Environment variables for the host |
+| `maxPollAdvanceMs` | Optional cap on the virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the whole gap |
 | `appKey` | The name that the app registered, if it registers more than one |
 | `tester` | Another host program |
 
@@ -71,7 +72,17 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 - A test fails with `the app crashed` on an error that ends a release build of the app on a phone, also while the bundle loads.
 - A test fails with `Not in petasos: ...` when the app used a native function or module without a mock, also when the app or the test caught the error.
 - Secure fields omit text and values. Screenshots show a password as dots.
+- `app.screenshot(label)` saves a safe, readable Unicode filename inside the attempt's artifacts directory (e.g. `app.screenshot('01-empty')` -> `01-empty.png`, `app.screenshot('01-初期画面')` -> `01-初期画面.png`). Path separators and traversal sequences are neutralized, collisions (including concurrent attempts and existing files or symlinks) get numeric suffixes such as `-2.png`, and empty or omitted labels fall back to `<uuid>.png`.
 - `npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`. The video plays in the app's time, as on a phone. Drawing every frame makes the test much slower, so record only when you want to watch.
+- Passing tests and screenshots verify JavaScript, layout, and mocked native behavior in petasos, not mock fidelity against real native SDKs or OS chrome. Keep running critical flows on a simulator, emulator, or physical device.
+
+## The end of a scrollable list
+
+A swipe in the same direction from the same point that no longer moves anything ends early instead of repeating until the timeout. After 3 seconds of virtual time in such observed swipes, the action fails with `NOT_ACTIONABLE` (`retryable: false`): `Swiping <direction> moves nothing any more ...`. Movement, a restart, a pending network transfer, and a response waiting for `x-petasos-delay` all reset this detection, so pagination can still arrive. The host reports whether the swiped scroller itself moved; for older hosts the fallback comparison is scoped to the swipe target and the strip the finger crosses. Either way, a counter elsewhere on the screen does not count as movement. Several manual swipes without an observation in between still run as on a device and do not accumulate end-detection time. Near the end the adapter also uses a small bounded backoff, so a missing row makes `scrollUntilVisible` fail quickly rather than swipe thousands of times in place.
+
+## Virtual time in polling reads
+
+A polling observation normally advances virtual time by the real time since the previous read, with a floor of 500 ms. The first observation and non-polling reads advance by zero. Interactive sessions can set `maxPollAdvanceMs` to discard the excess after a long idle gap; this trades wall-clock fidelity for a responsive read, for example when video recording would otherwise render minutes of idle frames.
 
 ## Permissions
 

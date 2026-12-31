@@ -62,11 +62,15 @@ What is on the ios screen:
 Screenshot: petasos/build/ios.png
 ```
 
-`open` は毎回アプリをバンドルするので、変更前の古いコードが表示されることはありません。リンクを渡すと、最初の画面以外も開けます。Mac では iOS、Linux では Android の画面を開きます。Apple のフォントが macOS にしか入っていないためです。どちらを開くかは次のように指定できます。
+`open` は毎回アプリをバンドルするので、変更前の古いコードが表示されることはありません。リンクを渡すと最初の画面以外も開け、`--fill <target> <value>` や `--tap <target>` を順に繰り返して入力・タップ後の画面も確認できます。Mac では iOS、Linux では Android の画面を開きます。Apple のフォントが macOS にしか入っていないためです。次のように指定できます。
 
 ```bash
 npx petasos open myapp://settings --platform android
+npx petasos open --fill 'Email' 'alex@example.com' --tap 'Log in'
+npx petasos open --fill 'タスク' '牛乳' --tap '追加'
 ```
+
+ターゲットは画面に表示されている正確なテキスト、`accessibilityLabel`、`testID`（編集可能な入力欄の `placeholder` は `--fill` のみ対象）に一致し、見つからない場合や複数候補がある場合はエラーになります。ランナーのステップ引数と捕捉したステップエラーでは `--fill` の値を秘匿しますが、アプリが出力するコンソールログや警告、スクリーンショット、シェル履歴には入力値が含まれうるため、テストデータを使用してください。また `open` はモックや `petasos/network.mts` を使ったヘッドレス実行であり、モックの再現精度やネイティブ挙動・実機表示の代わりにはならないため、最終確認はシミュレータや実機で行ってください。
 
 petasos が対応していないネイティブモジュールをアプリが使うと、`open` はその名前を表示し、エラーで終了します。[モック](#ネイティブモジュール)を用意すると解消します。
 
@@ -143,7 +147,7 @@ export default {
 npx e2e run --target petasos
 ```
 
-これで、e2e がアプリをバンドルし、petasos でテストを動かします。`petasos/network.mts` に書いたレスポンスが使われるのは petasos だけです。同じテストを実機で動かすには、同じ内容を返すテスト用のサーバーが必要です。設定の項目、動画の録画、実機との比較方法は [petasos for e2e](adapters/e2e/README.md)（英語）で説明しています。
+これで、e2e がアプリをバンドルし、petasos でテストを動かします。`app.screenshot('01-empty')` や `app.screenshot('01-初期状態')` は安全な Unicode ファイル名（例: `01-empty.png`、`01-初期状態.png`）で保存され、パストラバーサルや同名衝突を避けつつ、ラベル省略時は UUID にフォールバックします。`petasos/network.mts` に書いたレスポンスが使われるのは petasos だけです。同じテストを実機で動かすには、同じ内容を返すテスト用のサーバーが必要です。設定の項目、スクリーンショット、動画の録画、実機との比較方法は [petasos for e2e](adapters/e2e/README.md)（英語）で説明しています。
 
 e2e は実行後に匿名の利用統計を送ります。`E2E_TELEMETRY_DISABLED=1` で止められます。
 
@@ -194,12 +198,14 @@ petasos で動くのは JavaScript と C++ です。Swift、Objective-C、Kotlin
 <summary><b>モックのあるモジュール</b></summary>
 
 - **Expo:** Apple Authentication、Application、Asset、Audio、Background Fetch、Background Task、Battery、Blur、Brightness、Calendar、Cellular、Clipboard、Constants、Contacts、Crypto、Device、Document Picker、Fetch、File System、Font、Haptics、Image、Image Picker、Intent Launcher、Keep Awake、Linear Gradient、Linking、Localization、Location、Media Library、Navigation Bar、Network、Notifications、Print、Router（ネイティブのスタックとタブを含む）、Screen Capture、Screen Orientation、Secure Store、Sensors、Sharing、Speech、Splash Screen、Status Bar、Store Review、Symbols、System UI、Task Manager、Tracking Transparency、UI、Updates、Video、Web Browser
-- **コミュニティ:** AsyncStorage、DateTimePicker、Device Info、Edge to Edge、Keyboard Controller、NetInfo、Pager View、Safe Area Context、Screens、SVG
+- **コミュニティ:** AsyncStorage、DateTimePicker、Device Info、Edge to Edge、Keyboard Controller、Lottie、NetInfo、Pager View、Safe Area Context、Screens、SVG
 - **React Native Firebase:** App、Analytics、Auth、Crashlytics、Messaging、Remote Config
 
-Camera、Lottie、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
+Camera、Maps、Skia、SQLite、Stripe、WebView などのモックは、まだありません。
 
 モックには、ハードウェアも利用者のデータもありません。カメラ、位置情報、連絡先、写真をアプリが使おうとすると、権限があっても、petasos にない機能として報告します。ネットワークは、常に Wi-Fi に接続した状態です。
+
+Lottie は仮想時間に合わせて進み、`onAnimationLoaded`、`onAnimationFailure`、`isCancelled` 付きの `onAnimationFinish` を送ります。`play`、`pause`、`resume`、`reset` の各コマンドは、`play(-1, -1)` と逆方向のフレーム範囲を含めて動きます。オブジェクト形式の JSON を読み、シェイプレイヤー、グループ、パス、楕円、矩形、トランスフォーム、キーフレーム、単色レイヤー、埋め込み画像を描画します。グラデーション、トリムパス、パスの結合、リピーター、マスク、トラックマット、テキスト、プリコンポジション、外部画像、`.lottie` アーカイブには対応していません。アニメーションがこれらを使うと、テストを失敗させずにレポートへ名前を出します。
 
 Expo UI は、`Text`、`Button`、`Switch`、`Checkbox`、`Slider`、`Picker`、`TextInput`、`List`、`ScrollView`、`BottomSheet` などの共通コンポーネントが動きます。動作はネイティブに合わせていますが、見た目は似せたものです。主なコンポーネントの大きさは、Pixel 9 のエミュレータと iPhone 17 のシミュレータで比べて合わせました。
 

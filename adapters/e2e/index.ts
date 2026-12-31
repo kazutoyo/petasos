@@ -9,6 +9,7 @@ import {
 } from '@e2e-dev/core/engine'
 import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
+import { reserveScreenshotFile } from './screenshot.ts'
 import { requireHost, testerIn } from '../../src/host.mjs'
 import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
 import { bundlePathOf, defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
@@ -28,6 +29,7 @@ export interface PetasosOptions {
   appKey?: string
   initialProps?: Record<string, unknown>
   env?: Record<string, string>
+  maxPollAdvanceMs?: number
 }
 
 type HostNode = Pick<SemanticNode, 'role' | 'name' | 'text' | 'value' | 'testId' | 'states' | 'rect'> & {
@@ -66,7 +68,9 @@ const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../pac
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
-  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps } = options
+  if (options.maxPollAdvanceMs !== undefined && (!Number.isFinite(options.maxPollAdvanceMs) || options.maxPollAdvanceMs < 500))
+    throw badConfig(`petasos maxPollAdvanceMs must be a finite number of at least 500, got ${JSON.stringify(options.maxPollAdvanceMs)}`)
+  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps, maxPollAdvanceMs } = options
   const resolvedDeviceOption = (device !== undefined || colorScheme !== undefined)
     ? resolveDeviceOption(device, { platform, colorScheme })
     : undefined
@@ -81,10 +85,15 @@ export function petasos(options: PetasosOptions = {}) {
   let host: ReturnType<typeof spawnHost>
   let lastRead: number | undefined
   let video: { frames: string, startedAt: string } | undefined
+  let screenshotStageDir: string | undefined
   let snapshot: EngineSnapshot | undefined
   let observeSeq = 0
   let hostGen = 0
-  let stalledSwipe: { key: string, fingerprint: string, observedSeq: number, count: number } | undefined
+  let stalledSwipe: {
+    key: string, fingerprint: string, observedSeq: number, count: number,
+    virtualMs: number, swipeVirtualMs: number, pendingSwipes: number,
+    moved: boolean | undefined, unmeasuredSwipes: number
+  } | undefined
   let unsupported: EngineError | undefined
   let unsupportedNames: string[] = []
   const deliveredFailures = new Set<string>()
@@ -125,7 +134,8 @@ export function petasos(options: PetasosOptions = {}) {
     // Six 500ms steps reach 3s in ~400ms at e2e's 100ms cadence, with
     // six chances to see a 3s toast. Keep up with slower real-time polls.
     // Measure from the end of the previous read so slow frame rendering (e.g. with video on) does not snowball `advance`.
-    const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
+    const elapsed = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
+    const advance = elapsed && maxPollAdvanceMs !== undefined ? Math.min(elapsed, maxPollAdvanceMs) : elapsed
     const remaining = budget(context)
     const noNetworkWait = (options.env?.PETASOS_NO_NETWORK_WAIT ?? process.env.PETASOS_NO_NETWORK_WAIT) === '1'
     if (advance && !noNetworkWait) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
@@ -139,10 +149,13 @@ export function petasos(options: PetasosOptions = {}) {
     return snapshot
   }
 
-  async function act(command: string, arg: unknown, context: Context) {
+  function act(command: string, arg: unknown, context: Context): Promise<void>
+  function act(command: string, arg: unknown, context: Context, collect: true): Promise<unknown>
+  async function act(command: string, arg: unknown, context: Context, collect = false) {
     lastRead = undefined
     if (command !== 'swipe') stalledSwipe = undefined
-    await host.request(command, arg, context)
+    const result = await host.request(command, arg, context)
+    if (collect) return result
   }
 
   async function launch(context: Context, states = permissions) {
@@ -188,6 +201,8 @@ export function petasos(options: PetasosOptions = {}) {
     await host?.stop()
     if (video) rmSync(video.frames, { recursive: true, force: true })
     video = undefined
+    if (screenshotStageDir) rmSync(screenshotStageDir, { recursive: true, force: true })
+    screenshotStageDir = undefined
     if (files) rmSync(files, { recursive: true, force: true })
     files = undefined
   }
@@ -263,13 +278,27 @@ export function petasos(options: PetasosOptions = {}) {
     }
   }
 
-  function treeFingerprint() {
-    let out = ''
-    for (const [id, node] of nodes) {
+  type Rect = NonNullable<SemanticNode['rect']>
+  const intersects = (a: Rect, b: Rect) =>
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+  // Compare the ids and positions that the swipe can actually move. A live counter or clock elsewhere on
+  // the screen must not look like list movement; a row entering or leaving the swipe path must.
+  function scopedFingerprint(targetId: string | undefined, region?: Rect) {
+    const target = targetId ? nodes.get(targetId) : undefined
+    const entries: string[] = []
+    const add = (node: SemanticNode) => {
       const r = node.rect
-      out += r ? `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};` : `${id};`
+      if (r && !node.states?.hidden && (!region || intersects(r, region)))
+        entries.push(`${node.ref.id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};`)
+      for (const child of node.children ?? []) add(child)
     }
-    return out
+    if (target) add(target)
+    else for (const [id, node] of nodes) {
+      const r = node.rect
+      entries.push(r ? `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};` : `${id};`)
+    }
+    return entries.join('')
   }
 
   function cancellableDelay(ms: number, signal: AbortSignal) {
@@ -281,41 +310,73 @@ export function petasos(options: PetasosOptions = {}) {
     })
   }
 
-  async function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
+  async function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint, nodeId?: string) {
     const { direction, momentum } = action, share = { fast: 0.4, slow: 0.125, none: 0.25 }[momentum ?? 'none']
     // e2e names the scroll direction. The finger travels the other way.
     const dx = (direction === 'left' ? 1 : direction === 'right' ? -1 : 0) * box.width * share
     const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * share
     const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
-    const key = `${direction}:${Math.round(from.x)},${Math.round(from.y)}`
-    const fingerprint = treeFingerprint()
+    const key = `${nodeId ?? "viewport"}:${direction}:${momentum ?? "none"}:${Math.round(from.x)},${Math.round(from.y)}`
+    const targetId = nodeId ?? (point ? snapshot?.root.ref.id : undefined)
+    const fingerprint = scopedFingerprint(targetId, box)
+    const deadline = performance.now() + context.timeoutMs
     const remaining = budget(context)
     let waitMs = 0
-    if (
-      stalledSwipe &&
-      stalledSwipe.key === key &&
-      stalledSwipe.observedSeq !== observeSeq &&
-      stalledSwipe.fingerprint === fingerprint &&
-      !host.hasTransfers()
-    ) {
-      stalledSwipe.count++
-      stalledSwipe.observedSeq = observeSeq
-      // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
-      // without prematurely failing legitimate timer-based lazy loads.
-      if (stalledSwipe.count >= 2) {
-        waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
-      }
-    } else {
-      stalledSwipe = { key, fingerprint, observedSeq: observeSeq, count: 0 }
+    const fresh = {
+      key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0,
+      moved: undefined, unmeasuredSwipes: 0,
     }
+    if (stalledSwipe?.key === key && stalledSwipe.observedSeq !== observeSeq) {
+      const stable = (stalledSwipe.unmeasuredSwipes
+        ? stalledSwipe.moved !== true && stalledSwipe.fingerprint === fingerprint
+        : stalledSwipe.moved === false) && !host.hasPendingWork()
+      const confirmed = stalledSwipe.pendingSwipes === 1
+      if (stable) {
+        stalledSwipe.count++
+        // Only a swipe read once by itself proves that this one swipe moved nothing. A manual burst is
+        // stable enough for backoff, but its time cannot be attributed to any one swipe for end detection.
+        if (confirmed) stalledSwipe.virtualMs += stalledSwipe.swipeVirtualMs
+        if (stalledSwipe.virtualMs >= 3000)
+          throw new EngineError(
+            'NOT_ACTIONABLE',
+            `Swiping ${direction} moves nothing any more after ${Math.round(stalledSwipe.virtualMs)}ms of virtual time: this is the end, or nothing here scrolls`,
+            { retryable: false },
+          )
+        stalledSwipe.observedSeq = observeSeq
+        stalledSwipe.fingerprint = fingerprint
+        stalledSwipe.pendingSwipes = 0
+        stalledSwipe.swipeVirtualMs = 0
+        stalledSwipe.moved = undefined
+        stalledSwipe.unmeasuredSwipes = 0
+        // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
+        // without prematurely failing legitimate timer-based lazy loads.
+        if (stalledSwipe.count >= 2) waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
+      } else {
+        // Movement or a request that may still add rows resets end detection.
+        stalledSwipe = fresh
+      }
+    } else if (stalledSwipe?.key !== key) {
+      stalledSwipe = fresh
+    }
+    stalledSwipe ??= fresh
     const gen = hostGen
+    const beforeVirtualMs = host.virtualMs()
+    const nominalMs = platform === 'ios' ? 206 : 107
     // Dispatch immediately so command ordering is preserved and swipes can never cross host generations.
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
-    await act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, remaining())
+    const result = await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining(), true) as { moved?: unknown } | undefined
+    if (gen === hostGen && stalledSwipe?.key === key) {
+      const afterVirtualMs = host.virtualMs()
+      const elapsedVirtualMs = afterVirtualMs > beforeVirtualMs ? afterVirtualMs - beforeVirtualMs : nominalMs
+      stalledSwipe.swipeVirtualMs = stalledSwipe.pendingSwipes ? stalledSwipe.swipeVirtualMs + elapsedVirtualMs : elapsedVirtualMs
+      if (typeof result?.moved === 'boolean') stalledSwipe.moved = stalledSwipe.moved === true || result.moved
+      else stalledSwipe.unmeasuredSwipes++
+      stalledSwipe.pendingSwipes++
+    }
     if (waitMs > 0 && gen === hostGen && !host.failed() && !context.signal.aborted) {
-      const left = remaining().timeoutMs
+      const left = deadline - performance.now()
       if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
     }
   }
@@ -428,7 +489,7 @@ export function petasos(options: PetasosOptions = {}) {
         if (!node) throw new EngineError('NODE_STALE', 'View is gone', { retryable: true })
         if (!node.rect || node.states?.hidden || node.states?.disabled)
           throw new EngineError('NOT_ACTIONABLE', 'Cannot swipe this view', { retryable: false })
-        return swipe(action, context, node.rect)
+        return swipe(action, context, node.rect, undefined, id)
       }
       return act('perform', { id, kind, ms: action.kind === 'longPress' ? action.durationMs : undefined }, context)
     },
@@ -455,12 +516,26 @@ export function petasos(options: PetasosOptions = {}) {
       restart: context => restart(context), reset: context => restart(context, true),
     },
     artifacts: {
-      async screenshot(_label, context) {
-        // Secure inputs do not echo text to native props, so passwords cannot show up here.
-        const file = crypto.randomUUID() + '.png'
-        mkdirSync(attempt.artifactsDir, { recursive: true })
-        await host.request('screenshot', resolve(attempt.artifactsDir, file), context)
-        return file
+      async screenshot(label, context) {
+        // Capture to a unique private staging file and publish into artifactsDir only after
+        // the host finishes, so a timed-out host completing late can never overwrite another artifact.
+        screenshotStageDir ??= mkdtempSync(join(tmpdir(), 'petasos-shots-'))
+        const stagePath = join(screenshotStageDir, `${crypto.randomUUID()}.png`)
+        try {
+          await host.request('screenshot', stagePath, context)
+        } catch (error) {
+          if (!(error instanceof EngineError && error.code === 'OPERATION_TIMEOUT')) {
+            rmSync(stagePath, { force: true })
+          }
+          throw error
+        }
+        let data: Buffer
+        try {
+          data = readFileSync(stagePath)
+        } finally {
+          rmSync(stagePath, { force: true })
+        }
+        return reserveScreenshotFile(attempt.artifactsDir, label, data).file
       },
       // The video plays in the app's time, as it would look on a phone, and not in the shorter time the test took.
       async startVideo(context) {

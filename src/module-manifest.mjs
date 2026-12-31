@@ -133,6 +133,16 @@ export const MODULES = [
     requires: [],
   },
   {
+    id: 'lottie',
+    apiVersion: MODULE_API_VERSION,
+    files: ['modules/lottie.js'],
+    packages: ['lottie-react-native'],
+    requires: [],
+    tested: {
+      'lottie-react-native': ['7.5.3'],
+    },
+  },
+  {
     id: 'pager',
     apiVersion: MODULE_API_VERSION,
     files: ['modules/pager.js'],

@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
 import {discoverAppFonts} from './app-fonts.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
+import {createOpenActionsFile, parseOpenArgs, selectFinalScreenshot} from './open-actions.mjs';
 import {resolveModules} from './resolve-modules.mjs';
 
 const src = import.meta.dirname;
@@ -156,28 +157,35 @@ export async function build(...args) {
 }
 
 // Opens the app, and goes on where a test would fail.
-/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>}} [extra] */
-async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps} = {}) {
+/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>, actions?: import('./open-actions.mjs').OpenAction[]}} [extra] */
+async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps, actions = []} = {}) {
   const shots = join(project, 'build/shots'), picture = join(project, 'build', platform + '.png');
   for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
-  /** @type {NodeJS.ProcessEnv} */
-  const env = {...process.env, PETASOS_PROJECT: project, PETASOS_LINK: link};
-  if (deviceEnv && Object.keys(deviceEnv).length) env.PETASOS_DEVICE = JSON.stringify(deviceEnv);
-  if (clock !== undefined) env.PETASOS_CLOCK = clock;
-  if (initialProps !== undefined) env.PETASOS_INITIAL_PROPS = JSON.stringify(initialProps);
-  const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
-  const lines = out.split('\n');
-  const parseReport = candidate => {
-    if (!candidate) return undefined;
-    try { return JSON.parse(candidate); } catch { return undefined; }
-  };
-  const parsed = parseReport(lines.findLast(l => l.startsWith('{"__petasosReport":true,')))
-    ?? parseReport(lines.findLast(l => l.startsWith('{"unsupported"')));
-  const last = existsSync(shots) && readdirSync(shots).find(f => f.endsWith('-observe.png'));
-  if (last) renameSync(join(shots, last), picture);
-  rmSync(shots, {recursive: true, force: true});
-  if (parsed) delete parsed.__petasosReport;
-  return {out, picture, ...parsed, failed: !!code || !parsed};
+  const actionHandoff = actions.length ? createOpenActionsFile(actions) : null;
+  try {
+    /** @type {NodeJS.ProcessEnv} */
+    const env = {...process.env, PETASOS_PROJECT: project, PETASOS_LINK: link};
+    delete env.PETASOS_OPEN_ACTIONS_FILE;
+    if (deviceEnv && Object.keys(deviceEnv).length) env.PETASOS_DEVICE = JSON.stringify(deviceEnv);
+    if (clock !== undefined) env.PETASOS_CLOCK = clock;
+    if (initialProps !== undefined) env.PETASOS_INITIAL_PROPS = JSON.stringify(initialProps);
+    if (actionHandoff) env.PETASOS_OPEN_ACTIONS_FILE = actionHandoff.file;
+    const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
+    const lines = out.split('\n');
+    const parseReport = candidate => {
+      if (!candidate) return undefined;
+      try { return JSON.parse(candidate); } catch { return undefined; }
+    };
+    const parsed = parseReport(lines.findLast(l => l.startsWith('{"__petasosReport":true,')))
+      ?? parseReport(lines.findLast(l => l.startsWith('{"unsupported"')));
+    const last = existsSync(shots) ? selectFinalScreenshot(readdirSync(shots)) : undefined;
+    if (last) renameSync(join(shots, last), picture);
+    rmSync(shots, {recursive: true, force: true});
+    if (parsed) delete parsed.__petasosReport;
+    return {out, picture, ...parsed, failed: !!code || !parsed};
+  } finally {
+    actionHandoff?.cleanup();
+  }
 }
 function summarizeLog(message) {
   const parts = String(message).split('\n').map(s => s.trim()).filter(Boolean);
@@ -185,7 +193,7 @@ function summarizeLog(message) {
   const summary = parts[0].endsWith(':') && parts[1] ? `${parts[0]} ${parts[1]}` : parts[0];
   return summary.slice(0, 300);
 }
-function tell(project, platform, {out, picture, unsupported = [], empty = [], unanswered = [], logs = [], logsDropped = 0, unhandledRejections = [], failed}, {json = false} = {}) {
+function tell(project, platform, {out, picture, unsupported = [], empty = [], omissions = [], unanswered = [], logs = [], logsDropped = 0, unhandledRejections = [], failed}, {json = false, hasActions = false} = {}) {
   const app = dirname(project);
   const screenLines = out.split('\n').filter(l => l && !l.startsWith('{'));
   if (json) {
@@ -196,6 +204,7 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
       screenshot: existsSync(picture) ? relative(app, picture) : null,
       unsupported,
       empty,
+      omissions,
       unanswered,
       logs,
       ...(logsDropped && {logsDropped}),
@@ -206,7 +215,7 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   }
   console.log(`\nWhat is on the ${platform} screen:\n`);
   console.log(screenLines.slice(0, 60).map(l => '  ' + l).join('\n'));
-  if (failed) console.log('\nThe app did not open. The reason is above.');
+  if (failed) console.log(hasActions ? '\nThe open actions did not finish. The reason is above.' : '\nThe app did not open. The reason is above.');
   if (existsSync(picture)) console.log(`\nScreenshot: ${relative(app, picture)}`);
   if (logs.length) {
     const total = logs.length + logsDropped;
@@ -215,17 +224,14 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], un
   }
   if (unanswered.length) console.log(`\nThese requests failed, because ${relative(app, join(project, 'network.mts'))} has no answer for them:\n${unanswered.map(u => '  ' + u.replace('Network request failed: ', '').slice(0, 300)).join('\n')}`);
   if (empty.length) console.log(`\nAccepted as empty boxes: ${empty.join(', ')}`);
+  if (omissions.length) console.log(`\nParts of supported libraries that petasos does not reproduce:\n${omissions.map(u => '  ' + u).join('\n')}`);
   if (unsupported.length) console.log(`\nThe app used this, and petasos has no mock for it. The screen may differ from a phone, and tests fail, until ${relative(app, join(project, 'mocks.js'))} has one:\n${unsupported.map(u => '  ' + u).join('\n')}`);
   return !failed && !unsupported.length;
 }
 export async function open(...args) {
-  const {rest: [link, more], 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = options(
-    args,
-    ['--allow-mismatch', '--json'],
-    ['--platform', '--device', '--color-scheme', '--clock', '--initial-props', '--modules'],
-  );
+  const {rest: [link, more], actions, 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = parseOpenArgs(args);
   if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) {
-    throw new Error('usage: petasos open [link, such as myapp://settings] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]');
+    throw new Error('usage: petasos open [link, such as myapp://settings] [--fill <target> <value>] [--tap <target>] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]');
   }
   let initialProps;
   if (initialPropsRaw !== undefined) {
@@ -244,7 +250,7 @@ export async function open(...args) {
   const normalizedClock = resolveClockOption(clock);
   const hostInfo = await host(dirname(project), {allowMismatch});
   await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules});
-  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock, initialProps}), {json: !!json})) process.exitCode = 1;
+  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock, initialProps, actions}), {json: !!json, hasActions: actions.length > 0})) process.exitCode = 1;
 }
 
 const templates = {

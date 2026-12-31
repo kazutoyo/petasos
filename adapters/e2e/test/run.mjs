@@ -25,8 +25,16 @@ try {
   assert.equal(cases.timer.status, 'passed')
   assert.equal(cases.storage.status, 'passed')
   assert.equal(cases.permissions.status, 'passed')
-  const png = cases.storage.artifacts.find(a => a.kind === 'screenshot')
-  assert.equal(readFileSync(join(output, 'results', png.path)).toString('hex', 0, 8), '89504e470d0a1a0a')
+  const pngs = cases.storage.artifacts.filter(a => a.kind === 'screenshot')
+  assert.equal(pngs.length, 4)
+  for (const png of pngs) {
+    assert.equal(readFileSync(join(output, 'results', png.path)).toString('hex', 0, 8), '89504e470d0a1a0a')
+  }
+  const names = pngs.map(a => a.path.split('/').at(-1))
+  assert.equal(names[0], 'cleared.png')
+  assert.equal(names[1], 'cleared-2.png')
+  assert.equal(names[2], '01-初期状態.png')
+  assert.match(names[3], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i)
   assert.equal(cases.disabled.error.code, 'ACTION_FAILED')
   assert.match(cases.disabled.error.message, /disabled/)
   assert.equal(cases.unsupported.error.code, 'UNSUPPORTED_CAPABILITY')

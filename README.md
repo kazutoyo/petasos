@@ -62,11 +62,15 @@ What is on the ios screen:
 Screenshot: petasos/build/ios.png
 ```
 
-`open` bundles the app every time, so it never shows old code. Give it a link to see another screen. It opens iOS on a Mac and Android on Linux, because Apple's fonts only come with macOS. To choose:
+`open` bundles the app every time, so it never shows old code. Give it a link to see another screen, or repeat `--fill <target> <value>` and `--tap <target>` in order to inspect an interactive state. It opens iOS on a Mac and Android on Linux, because Apple's fonts only come with macOS. To choose:
 
 ```bash
 npx petasos open myapp://settings --platform android
+npx petasos open --fill 'Email' 'alex@example.com' --tap 'Log in'
+npx petasos open --fill 'タスク' '牛乳' --tap '追加'
 ```
+
+Targets match exact visible accessible text, label, `testID`, or (for `--fill` only) editable input placeholder, and fail if missing or ambiguous. Runner step arguments and caught step errors redact fill values, while app-generated console logs/warnings, screenshots, and shell history can still contain input — use test data. Because `open` runs in the headless host with mocked native modules and `petasos/network.mts`, verify real native behavior, mock fidelity, and visual appearance on a simulator or physical device before shipping.
 
 If the app uses native modules that petasos lacks, `open` names them and ends with an error, until they have [a mock](#native-modules).
 
@@ -143,7 +147,7 @@ export default {
 npx e2e run --target petasos
 ```
 
-e2e then bundles the app and runs the tests with petasos. The answers in `petasos/network.mts` only work in petasos. To run the same tests on a device, the app needs a test server that answers alike. [petasos for e2e](adapters/e2e/README.md) explains the options, videos, and comparing a run with a device.
+e2e then bundles the app and runs the tests with petasos. `app.screenshot('01-empty')` saves readable Unicode filenames such as `01-empty.png` (avoiding path traversal and collisions, with UUID fallback when unlabeled). The answers in `petasos/network.mts` only work in petasos. To run the same tests on a device, the app needs a test server that answers alike. [petasos for e2e](adapters/e2e/README.md) explains the options, screenshots, videos, and comparing a run with a device.
 
 e2e sends anonymous usage data after a run. `E2E_TELEMETRY_DISABLED=1` turns that off.
 
@@ -194,12 +198,14 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 <summary><b>Modules with a mock</b></summary>
 
 - **Expo:** Apple Authentication, Application, Asset, Audio, Background Fetch, Background Task, Battery, Blur, Brightness, Calendar, Cellular, Clipboard, Constants, Contacts, Crypto, Device, Document Picker, Fetch, File System, Font, Haptics, Image, Image Picker, Intent Launcher, Keep Awake, Linear Gradient, Linking, Localization, Location, Media Library, Navigation Bar, Network, Notifications, Print, Router with native stacks and tabs, Screen Capture, Screen Orientation, Secure Store, Sensors, Sharing, Speech, Splash Screen, Status Bar, Store Review, Symbols, System UI, Task Manager, Tracking Transparency, UI, Updates, Video, Web Browser
-- **Community:** AsyncStorage, DateTimePicker, Device Info, Edge to Edge, Keyboard Controller, NetInfo, Pager View, Safe Area Context, Screens, SVG
+- **Community:** AsyncStorage, DateTimePicker, Device Info, Edge to Edge, Keyboard Controller, Lottie, NetInfo, Pager View, Safe Area Context, Screens, SVG
 - **React Native Firebase:** App, Analytics, Auth, Crashlytics, Messaging, Remote Config
 
-Not there yet, among others: Camera, Lottie, Maps, Skia, SQLite, Stripe and WebView.
+Not there yet, among others: Camera, Maps, Skia, SQLite, Stripe and WebView.
 
 There is no hardware and no user data behind these mocks. A camera, a position, contacts or photos are reported as missing when the app uses them, also with the permission. The network is always a Wi-Fi connection.
+
+Lottie follows the virtual clock and sends `onAnimationLoaded`, `onAnimationFailure` and `onAnimationFinish` with `isCancelled`; the `play`, `pause`, `resume` and `reset` commands work, including `play(-1, -1)` and reversed frame ranges. It draws object JSON sources with shape layers, groups, paths, ellipses, rectangles, transforms, keyframes, solid layers and embedded images. Gradients, trim paths, merge paths, repeaters, masks, track mattes, text, precompositions, external images and `.lottie` archives are not reproduced. When an animation uses one, the report names it without failing the test.
 
 Of Expo UI, the universal components work: `Text`, `Button`, `Switch`, `Checkbox`, `Slider`, `Picker`, `TextInput`, `List`, `ScrollView`, `BottomSheet` and others. They behave like the native ones, but only look similar. The sizes of the common ones were compared with a Pixel 9 emulator and an iPhone 17 simulator.
 

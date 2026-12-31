@@ -28,6 +28,8 @@ export interface PetasosOptions {
   /** The host program, instead of the one that petasos finds itself. */
   tester?: string
   env?: Record<string, string>
+  /** Optional cap on virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the full gap. */
+  maxPollAdvanceMs?: number
 }
 export type { DeviceProfile, Network }
 

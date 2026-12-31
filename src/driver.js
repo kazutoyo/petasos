@@ -8,7 +8,7 @@
   const host = petasos.fantom = nativeModules.NativeFantomCxx;
   // Keep globalThis.nativeFabricUIManager as the original C++ HostObject: UIManagerBinding::getBinding(rt) reads it directly.
   const fabric = globalThis.nativeFabricUIManager;
-  const DISCRETE = 3; // NativeEventCategory in React Native's NativeFantom.js
+  const DISCRETE = 3, CONTINUOUS = 4; // NativeEventCategory in React Native's RawEvent.h
 
   // --- Package versions injected by src/pack.mjs (--app). Unknown versions never assume latest. ---
   const versions = petasos.versions = config.versions ?? {};
@@ -261,6 +261,9 @@
   // on a phone it would have gone on in another way, so nothing that a test sees afterwards counts.
   const lacking = new Set();
   petasos.unsupported = id => { lacking.add(id); throw Object.assign(new Error('petasos has no ' + id), {code: 'UNSUPPORTED_NATIVE'}); };
+  // Parts that a mock knowingly leaves out, while the app can still be tested. They are reported but never fail a command.
+  const omissions = new Set();
+  petasos.omit = id => omissions.add(id);
   // TurboModuleRegistry asks this function first, and `NativeModules.X` reads the proxy.
   const missing = new Set();
   // Modules that the app does not have on a phone either. ExpoGo is only in the Expo Go app.
@@ -288,6 +291,21 @@
   const ABSENT = petasos.ABSENT = Symbol('petasos.absent');
   const UNIMPLEMENTED = petasos.UNIMPLEMENTED = Symbol('petasos.unimplemented');
   petasos.viewConfigs = Object.create(null);
+  // React Native's bridgeless interop layer asks these globals for the view-manager config of a non-core component.
+  // Native mocks register theirs here, which lets codegenNativeComponent mount the same JS type as on a phone.
+  const nativeViewConfigs = Object.create(null);
+  petasos.registerNativeView = (name, config) => {
+    nativeViewConfigs[name] = config;
+    globalThis.RN$LegacyInterop_UIManager_getConstantsForViewManager = key => nativeViewConfigs[key] ?? null;
+    // The bridgeless UIManager copies entries of the constants object onto itself. Supplying this one there is
+    // what exposes it as UIManager.getDefaultEventTypes, which the view-config normalizer requires.
+    globalThis.RN$LegacyInterop_UIManager_getConstants = () => ({
+      ViewManagerNames: Object.keys(nativeViewConfigs),
+      getDefaultEventTypes: () => ({}),
+      ...nativeViewConfigs,
+    });
+    globalThis.RN$LegacyInterop_UIManager_getDefaultEventTypes ??= () => ({});
+  };
   petasos.wrapModule = (name, target, skipKeys = []) => {
     const stubs = new Map();
     const stub = key => {
@@ -587,6 +605,11 @@
     for (const f of byTag.values()) {
       if (!checked.has(f.type)) check(f.type);
       if (behaviors[f.type]?.(f)) answered = true;
+      if (isInput(f)) {
+        const state = inputState(f), secure = !!propsOf(f).secureTextEntry;
+        if (secure || state.masked) echoInput(f, state.text);
+        state.masked = secure;
+      }
       if (isInput(f) && propsOf(f).autoFocus) {
         const key = f.stateNode.canonical ?? f.stateNode;
         if (autoFocused.has(key)) continue;
@@ -769,14 +792,24 @@
     if (type === 'touchCancel') return petasos.view.emit(f, type, payload);
     return send(f, type, payload);
   }
+  let activeTouches = 0;
   function finger(target, point, scroller) {
     const tag = tagOf(target), path = touchedTags(target);
+    activeTouches++;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      activeTouches--;
+      flushDeferredScrolls();
+    };
     touch(target, 'touchStart', point, true);
     stopScrolls(find(tag));
     let cancelled = false;
     const cancel = at => {
       if (!cancelled && find(tag)) touch(find(tag), 'touchCancel', at, false);
       cancelled = true;
+      finish();
     };
     const gesture = petasos.gestures?.(path, point, scroller, cancel);
     if (gesture) flush();
@@ -791,7 +824,9 @@
       end(at) {
         gesture?.end(at);
         if (gesture) flush();
-        return !cancelled && find(tag) && touch(find(tag), 'touchEnd', at, false);
+        const released = !cancelled && find(tag) && touch(find(tag), 'touchEnd', at, false);
+        finish();
+        return released;
       },
     };
   }
@@ -901,6 +936,10 @@
     sendBlur(find(tag));
   }
   petasos.dismissKeyboard = () => blur();
+  function echoInput(f, text) {
+    const shown = propsOf(f).secureTextEntry ? '•'.repeat([...text].length) : text;
+    fabric.setNativeProps(f.stateNode.node, {text: shown});
+  }
   function change(f, text) {
     const s = inputState(f), max = propsOf(f).maxLength;
     if (s.change) { s.change(text); flush(); return; }
@@ -908,8 +947,8 @@
     if (text === s.text) return;
     s.text = text;
     s.count++;
-    // Uncontrolled inputs may never echo the edited text back as a React prop.
-    if (!propsOf(f).secureTextEntry) fabric.setNativeProps(f.stateNode.node, {text});
+    // Echo the edit in the native view at once. React's input synchronization may replace it below.
+    echoInput(f, text);
     f = send(f, 'change', {text, eventCount: s.count});
     if (f) send(f, 'selectionChange', {selection: {start: text.length, end: text.length}});
   }
@@ -961,7 +1000,8 @@
     if (!s?.frame.height || old === s.inset.top) return false;
     rested.set(tag, s.inset.top);
     if (Math.abs(s.y + old) > 0.5) return false;
-    host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1});
+    if (activeTouches) scrollTo(f, s.x, -s.inset.top);
+    else host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1});
     return true;
   };
   function scrollInfo(f) {
@@ -970,10 +1010,38 @@
     const frame = rectOf(f), content = children(f).at(-1); // iOS puts a RefreshControl before the content
     if (!content) return null;
     const c = rectOf(content), inset = insetOf(f, frame);
-    return {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), minY: -inset.top, maxY: Math.max(-inset.top, c.height - frame.height + inset.bottom), inset};
+    const info = {frame, content: c, x: frame.x - c.x, y: frame.y - c.y, maxX: Math.max(0, c.width - frame.width), minY: -inset.top, maxY: Math.max(-inset.top, c.height - frame.height + inset.bottom), inset};
+    const deferred = deferredScrolls.get(tagOf(f));
+    return deferred ? {...info, x: deferred.x, y: deferred.y} : info;
   }
   const clamp = (v, max, min = 0) => Math.min(Math.max(min, v), max);
-  function scrollTo(f, x, y) {
+  // Fantom's typed enqueueScrollEvent cannot carry responderIgnoreScroll. While a finger is down, deliver
+  // programmatic scrolls as dynamic events that carry it, and defer the shadow-state update until the touch ends.
+  const deferredScrolls = new Map();
+  function flushDeferredScrolls() {
+    if (!deferredScrolls.size) return;
+    const pending = [...deferredScrolls];
+    deferredScrolls.clear();
+    const restore = [];
+    try {
+      for (const [tag, point] of pending) {
+        const f = find(tag);
+        if (!f) continue;
+        const props = f.stateNode?.canonical?.currentProps;
+        if (props && typeof props.onScroll === 'function') {
+          const canonical = f.stateNode.canonical;
+          const muted = {...props, onScroll: undefined};
+          restore.push([canonical, props, muted]);
+          canonical.currentProps = muted;
+        }
+        host.enqueueScrollEvent(f.stateNode.node, {x: point.x, y: point.y, zoomScale: 1});
+      }
+      flush();
+    } finally {
+      for (const [canonical, props, muted] of restore) if (canonical.currentProps === muted) canonical.currentProps = props;
+    }
+  }
+  function scrollTo(f, x, y, userTriggered = false) {
     const s = scrollInfo(f);
     if (s.move) {
       s.move(clamp(x, s.maxX), clamp(y, s.maxY));
@@ -981,14 +1049,21 @@
       return;
     }
     // Fantom defaults zoomScale to 0, which makes VirtualizedList jump to the end. Devices send 1.
-    host.enqueueScrollEvent(f.stateNode.node, {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY), zoomScale: 1});
+    const to = {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY)};
+    if (userTriggered) flushDeferredScrolls();
+    if (!userTriggered && activeTouches) {
+      deferredScrolls.set(tagOf(f), to);
+      scrollEvent(f, 'scroll', undefined, {responderIgnoreScroll: true}, CONTINUOUS);
+      return;
+    }
+    host.enqueueScrollEvent(f.stateNode.node, {...to, zoomScale: 1, responderIgnoreScroll: !userTriggered});
     flush();
   }
-  function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra) {
+  function scrollEvent(f, type, velocity = {x: 0, y: 0}, extra, category = DISCRETE) {
     if (!f) return;
     const s = scrollInfo(f);
     if (s.move) return; // Expo UI does not register RN drag and momentum events.
-    send(f, type, {contentOffset: {x: s.x, y: s.y}, contentSize: {width: s.content.width, height: s.content.height}, layoutMeasurement: {width: s.frame.width, height: s.frame.height}, contentInset: {top: 0, left: 0, bottom: 0, right: 0}, zoomScale: 1, velocity, ...extra});
+    send(f, type, {contentOffset: {x: s.x, y: s.y}, contentSize: {width: s.content.width, height: s.content.height}, layoutMeasurement: {width: s.frame.width, height: s.frame.height}, contentInset: {top: 0, left: 0, bottom: 0, right: 0}, zoomScale: 1, velocity, ...extra}, category);
   }
   // Each scroll view runs one movement at a time. A finger or a new command stops the old one.
   const moving = new Map();
@@ -1056,7 +1131,7 @@
     }
     const SLOP = 10; // a scroll view takes over after about 10 points
     const tag = scroller && tagOf(scroller), start = scroller && !pan && scrollInfo(scroller), t0 = now;
-    let dragging = false;
+    let dragging = false, panMoved = false;
     const contact = finger(target, from, tag);
     while (now - t0 < ms) {
       advance(FRAME);
@@ -1069,30 +1144,33 @@
         s = find(tag);
       }
       if (dragging && s && pan) {
-        if (pan.move(s, (delta * k) / pan.size(s, axis)) === true) committed = true;
+        if (pan.move(s, (delta * k) / pan.size(s, axis)) === true) { committed = true; panMoved = true; }
         flush();
-      } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y);
+      } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y, true);
     }
     contact.end(to);
     const s = tag != null && find(tag);
-    if (!dragging) return;
-    if (!s) return;
-    if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return; }
+    if (!dragging) return {moved: false};
+    if (!s) return {moved: false};
+    if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return {moved: panMoved}; }
+    const track = {tag, axis, at: start[axis]};
     // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond. Android: the distance of OverScroller.java.
     // ponytail: Android glides there with the curve of iOS, which takes a different time.
     const rate = 0.998, speed = momentum ? -delta / ms : 0, info = scrollInfo(s), pos = info[axis], max = axis === 'x' ? info.maxX : info.maxY;
     const end = clamp(snap(s, axis, start[axis], pos + (ios ? speed / (1 - rate) : flingOf(speed))), max, axis === 'x' ? 0 : info.minY), velocity = {x: 0, y: 0, [axis]: speed};
     const offset = v => (axis === 'x' ? {x: v, y: info.y} : {x: info.x, y: v});
     scrollEvent(s, 'scrollEndDrag', velocity, {targetContentOffset: offset(end)});
-    if (Math.abs(end - pos) < 1) return;
-    scrollEvent(find(tag), 'momentumScrollBegin', velocity);
-    const begin = now;
-    move(tag, f => {
-      const left = (end - pos) * rate ** (now - begin), done = Math.abs(left) < 0.5;
-      const o = offset(done ? end : end - left);
-      scrollTo(f, o.x, o.y);
-      return done;
-    });
+    if (Math.abs(end - pos) >= 1) {
+      scrollEvent(find(tag), 'momentumScrollBegin', velocity);
+      const begin = now;
+      move(tag, f => {
+        const left = (end - pos) * rate ** (now - begin), done = Math.abs(left) < 0.5;
+        const o = offset(done ? end : end - left);
+        scrollTo(f, o.x, o.y, true);
+        return done;
+      });
+    }
+    return track;
   }
 
   petasos.scrollToTop = f => {
@@ -1111,7 +1189,7 @@
         const s = inputState(f);
         if (args[0] >= s.count && args[1] != null) {
           s.text = args[1];
-          if (!s.change && !propsOf(f).secureTextEntry) fabric.setNativeProps(f.stateNode.node, {text: s.text});
+          if (!s.change) echoInput(f, s.text);
         }
       }
     } else if (isScroll(f)) {
@@ -1345,7 +1423,14 @@
     },
     tapAt,
     // Device tools wait for the app to come to rest after a gesture. `settle` does so in virtual time, for at most 5 seconds.
-    swipe({settle, ...gesture}) { swipe(gesture); for (const end = now + 5000; settle && moving.size && now < end;) advance(FRAME); },
+    swipe({settle, ...gesture}) {
+      const tracked = swipe(gesture);
+      for (const end = now + 5000; settle && moving.size && now < end;) advance(FRAME);
+      if (!tracked) return {moved: false};
+      if (tracked.tag == null) return {moved: !!tracked.moved};
+      const f = find(tracked.tag), end = f && scrollInfo(f);
+      return {moved: !!end && Math.abs(end[tracked.axis] - tracked.at) > 0.5};
+    },
     type({text, replace}) { if (topWindow()?.modal) covered(); if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
     press({key}) { if (topWindow()?.modal) covered(); press(key); advance(FRAME); },
     dismissKeyboard() { blur(); advance(FRAME); },
@@ -1399,7 +1484,7 @@
     },
     advance({ms}) { advance(ms); },
     // What the app asked for and the host does not have. Many of these are optional for the app.
-    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(unhandledRejections.size && {unhandledRejections: [...unhandledRejections.values()]}), ...(config.minified && {minified: true})}; },
+    report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(omissions.size && {omissions: [...omissions]}), ...(unhandledRejections.size && {unhandledRejections: [...unhandledRejections.values()]}), ...(config.minified && {minified: true})}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
     record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },
@@ -1408,7 +1493,7 @@
     const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({
       type: 'lc', ...o,
       ...(!exploring && lacking.size && name !== 'report' && {unsupported: [...lacking]}),
-      virtualMs: now, inFlight: petasos.inFlight ?? 0,
+      virtualMs: now, inFlight: petasos.inFlight ?? 0, pending: petasos.pendingNetwork ?? petasos.inFlight ?? 0,
     }));
     try {
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
@@ -1420,6 +1505,8 @@
       }
       reply({ok: true, value});
     } catch (e) {
+      activeTouches = 0;
+      deferredScrolls.clear();
       reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e) + (lacking.size ? `\nNot in petasos: ${[...lacking].join(', ')}` : ''), stack: String((crash ?? e)?.stack).slice(0, 1500)});
     }
   };
