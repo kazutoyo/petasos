@@ -248,6 +248,34 @@ try {
     assert.equal(observes.at(-1), 0);
   }
 
+  // Only "1" lets a polling read overtake an outstanding response. Check host order, not elapsed time.
+  for (const flag of ['0', '1']) {
+    const options = baseOptions('stable');
+    const response = Promise.withResolvers();
+    const engine = petasos({
+      ...options,
+      env: {...options.env, PETASOS_NO_NETWORK_WAIT: flag},
+      network: () => response.promise,
+    });
+    await engine.startAttempt(attemptCtx());
+    try {
+      await engine.perform({id: 'fetch'}, {kind: 'tap'}, opCtx());
+      await engine.observe(opCtx()); // first read after an action never advances time
+      const poll = engine.observe(opCtx());
+      response.resolve(new Response('[]'));
+      await poll;
+      await engine.observe(opCtx());
+      const commands = readFileSync(commandLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      const reads = commands.slice(commands.findLastIndex(c => c.cmd === 'perform') + 1);
+      assert.equal(reads[0].arg.advance, 0);
+      assert.deepEqual(reads.map(c => c.cmd), flag === '1'
+        ? ['observe', 'observe', 'respond', 'observe']
+        : ['observe', 'respond', 'observe', 'observe'], 'PETASOS_NO_NETWORK_WAIT=' + flag);
+    } finally {
+      await engine.endAttempt(attemptCtx());
+    }
+  }
+
   // #42: respond may take longer than the old five-second internal deadline when the host watchdog allows it.
   {
     const engine = petasos({...baseOptions('stable'), env: {...process.env, ADAPTER_FAKE_MODE: 'stable', ADAPTER_RESPOND_BUSY: '5100', PETASOS_HOST_TIMEOUT_MS: '6000'}});

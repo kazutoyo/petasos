@@ -195,3 +195,15 @@ It lists what only one side shows, other roles, names, values and states, and vi
 ## Work on this adapter
 
 From the root of the repository, `npm test` checks the engine against a fake host, with four intentional failures, and `node test/network.mjs` checks the network protocol. With both sample bundles built, run `cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config network.config.ts`.
+
+### Screenshot timing and keyboard
+
+The adapter covers secure input fields in captured artifacts. iOS screenshots draw an
+English software keyboard while a field requests it. This is a visual approximation.
+Use `device.keyboardHeight` in points to match the reference phone. The regression
+suite uses 336 points for iPhone 16 Pro on iOS 18.6 with the password accessory.
+The default iOS profile still uses 328 points.
+
+Set `screenshotDelayMs` to advance the app's virtual clock before an explicit
+screenshot. The default is zero. The regression suite uses 100 ms to let React
+Native finish its press feedback. Timers and animations also advance during this interval.

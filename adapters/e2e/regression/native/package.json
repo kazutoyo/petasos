@@ -1,0 +1,20 @@
+{
+  "name": "petasos-regression",
+  "private": true,
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "ios": "expo run:ios --configuration Release --no-bundler --device",
+    "android": "expo run:android --variant release --no-bundler --device"
+  },
+  "dependencies": {
+    "expo": "58.1.5",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "devDependencies": {
+    "@e2e-dev/core": "0.26.1",
+    "@e2e-dev/mobile": "0.13.1",
+    "e2e": "0.26.1"
+  }
+}

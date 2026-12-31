@@ -38,6 +38,7 @@ function App(){
   return h(RN.View,{style:{flex:1,flexDirection:'row',backgroundColor:'white',paddingTop:30}},
     h(RN.View,null,
       input('uncontrolled',{defaultValue:'start',onChangeText:rerender}),
+      input('silent',{showSoftInputOnFocus:false}),
       input('reject',{value:'fixed',onChangeText:function(){}}),
       input('transform',{value:upper,onChangeText:function(text){setUpper(text.toUpperCase())}}),
       input('secure',{secureTextEntry:masked,defaultValue:'',onChangeText:rerender}),
@@ -178,7 +179,15 @@ async function run(platform) {
 
     // The default value renders before editing, and an uncontrolled edit survives the rerender caused by onChangeText.
     let png = await shot('initial');
+    const keyboardArea = image => crop(image, {x: 0, y: 546, width: 402, height: 328});
+    const emptyArea = keyboardArea(png);
     equalCrops(png, 'uncontrolled', 'ref-start', 'initial default value');
+    if (platform === 'ios') {
+      await send('fill', {id: node('silent').id, text: 'typed'});
+      tree = await observe();
+      assert.equal(node('silent').states.focused, true);
+      assert.ok(keyboardArea(await shot('silent')).equals(emptyArea));
+    }
     await send('fill', {id: node('uncontrolled').id, text: 'tea'});
     tree = await observe();
     assert.equal(node('uncontrolled').value, 'tea');
@@ -213,10 +222,13 @@ async function run(platform) {
     assert.equal(node('secure').states.secure, true);
     assert.equal(node('secure').value, undefined);
     png = await shot('secure');
+    assert.equal(keyboardArea(png).equals(emptyArea), platform !== 'ios', platform + ': software keyboard visibility');
     equalCrops(png, 'secure', 'ref-bullets', 'secure masking');
     equalCrops(png, 'secure-controlled', 'ref-bullets', 'controlled secure masking');
     const secureCrop = crop(png, node('secure').rect), plaintextCrop = crop(png, node('ref-secret').rect);
     assert.ok(!secureCrop.equals(plaintextCrop), `${platform}: secure input exposes plaintext`);
+    await send('dismissKeyboard');
+    assert.ok(keyboardArea(await shot('dismissed')).equals(emptyArea), platform + ': keyboard persisted after dismissal');
     await send('perform', {id: node('toggle').id, kind: 'tap'});
     tree = await observe();
     png = await shot('revealed');

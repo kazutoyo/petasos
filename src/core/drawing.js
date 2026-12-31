@@ -129,19 +129,36 @@
     sizes.set(key, result);
     return result;
   };
-  // Breaks at whitespace, then at code points.
-  // ponytail: no language-specific line breaking or grapheme segmentation.
+  // Keep visible characters intact on narrow lines and when removing text for an ellipsis.
+  let segmenter;
+  function clusters(text) {
+    if (/^[\x00-\x7f]*$/.test(text)) return [...text];
+    if (globalThis.Intl?.Segmenter) {
+      segmenter ??= new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+      return Array.from(segmenter.segment(text), s => s.segment);
+    }
+    // Hermes without Segmenter: preserve combining accents, kana marks and joined emoji.
+    const parts = [];
+    for (const c of text) {
+      const last = parts[parts.length - 1];
+      if (last && (/[\u0300-\u036f\u3099\u309a\ufe00-\ufe0f\u200d\u20e3]/.test(c) ||
+          last.endsWith('\u200d') || (c.codePointAt(0) >= 0x1f3fb && c.codePointAt(0) <= 0x1f3ff))) {
+        parts[parts.length - 1] += c;
+      } else parts.push(c);
+    }
+    return parts;
+  }
   p.lines = (text, size, weight, maxW, limit) => {
     const metrics = line => measure(line, size, weight);
     const lines = [], lineHeight = metrics('M').height;
     let width = 0;
     paragraphs: for (const part of text.split(/\r?\n/)) {
-      const chars = [...part];
+      const chars = clusters(part);
       let start = 0;
       do {
         if (lines.length === limit) {
           if (ios) {
-            const tail = [...lines.pop()];
+            const tail = clusters(lines.pop());
             while (tail.length && metrics(tail.join('') + '…').width > maxW) tail.pop();
             const last = tail.join('').trimEnd() + '…';
             width = Math.max(width, Math.min(maxW, metrics(last).width));

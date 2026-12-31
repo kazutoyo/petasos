@@ -30,6 +30,8 @@ export interface PetasosOptions {
   env?: Record<string, string>
   /** Optional cap on virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the full gap. */
   maxPollAdvanceMs?: number
+  /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
+  screenshotDelayMs?: number
 }
 export type { DeviceProfile, Network }
 

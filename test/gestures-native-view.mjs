@@ -108,6 +108,15 @@ for (const platform of ['ios', 'android']) {
     assert.equal(cancelled, 0, `${platform}: tap inside ViewPager must not cancel JS responder`);
     assert.ok(!events.some(e => e.event.handlerTag === 20 && e.event.state === 4), `${platform}: ViewPager NativeView must not activate on tap`);
     assert.ok(events.some(e => e.event.handlerTag === 20 && e.event.state === 1), `${platform}: ViewPager NativeView should fail on tap release`);
+
+    // A real page scroll must still claim the touch and cancel the child press.
+    events.length = 0;
+    const drag = p.gestures([2], { x: 10, y: 10 }, 2, () => { cancelled++; });
+    assert.equal(drag.scroll(), true);
+    drag.end();
+    assert.equal(cancelled, 1, platform + ': page scroll cancels the press once');
+    assert.deepEqual(events.filter(e => e.event.handlerTag === 20 && e.name === 'onGestureHandlerStateChange')
+      .map(e => e.event.state), [2, 4, 5], platform + ': ViewPager begins, activates and ends');
   }
 }
 
