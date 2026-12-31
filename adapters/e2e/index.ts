@@ -9,6 +9,7 @@ import {
 } from '@e2e-dev/core/engine'
 import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
+import { reserveScreenshotFile } from './screenshot.ts'
 import { requireHost, testerIn } from '../../src/host.mjs'
 import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
 import { bundlePathOf, defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
@@ -81,6 +82,7 @@ export function petasos(options: PetasosOptions = {}) {
   let host: ReturnType<typeof spawnHost>
   let lastRead: number | undefined
   let video: { frames: string, startedAt: string } | undefined
+  let screenshotStageDir: string | undefined
   let snapshot: EngineSnapshot | undefined
   let observeSeq = 0
   let hostGen = 0
@@ -187,6 +189,8 @@ export function petasos(options: PetasosOptions = {}) {
     await host?.stop()
     if (video) rmSync(video.frames, { recursive: true, force: true })
     video = undefined
+    if (screenshotStageDir) rmSync(screenshotStageDir, { recursive: true, force: true })
+    screenshotStageDir = undefined
     if (files) rmSync(files, { recursive: true, force: true })
     files = undefined
   }
@@ -454,12 +458,27 @@ export function petasos(options: PetasosOptions = {}) {
       restart: context => restart(context), reset: context => restart(context, true),
     },
     artifacts: {
-      async screenshot(_label, context) {
+      async screenshot(label, context) {
         // The host draws no text inside inputs, so a password cannot show up here.
-        const file = crypto.randomUUID() + '.png'
-        mkdirSync(attempt.artifactsDir, { recursive: true })
-        await host.request('screenshot', resolve(attempt.artifactsDir, file), context)
-        return file
+        // Capture to a unique private staging file and publish into artifactsDir only after
+        // the host finishes, so a timed-out host completing late can never overwrite another artifact.
+        screenshotStageDir ??= mkdtempSync(join(tmpdir(), 'petasos-shots-'))
+        const stagePath = join(screenshotStageDir, `${crypto.randomUUID()}.png`)
+        try {
+          await host.request('screenshot', stagePath, context)
+        } catch (error) {
+          if (!(error instanceof EngineError && error.code === 'OPERATION_TIMEOUT')) {
+            rmSync(stagePath, { force: true })
+          }
+          throw error
+        }
+        let data: Buffer
+        try {
+          data = readFileSync(stagePath)
+        } finally {
+          rmSync(stagePath, { force: true })
+        }
+        return reserveScreenshotFile(attempt.artifactsDir, label, data).file
       },
       // The video plays in the app's time, as it would look on a phone, and not in the shorter time the test took.
       async startVideo(context) {

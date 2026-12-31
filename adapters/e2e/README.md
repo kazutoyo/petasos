@@ -40,7 +40,7 @@ test('sign in', async ({ app, screen }) => {
   await screen.getByLabel('Email').fill('alex@example.com')
   await screen.getByTestId('login').tap()
   await expect(screen.getByText('Cart: 0')).toBeVisible()
-  await app.screenshot('signed in') // the run prints where the PNG is
+  await app.screenshot('01-signed-in') // saved as 01-signed-in.png in the attempt's artifacts directory
 })
 ```
 
@@ -71,7 +71,9 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 - A test fails with `the app crashed` on an error that ends a release build of the app on a phone, also while the bundle loads.
 - A test fails with `Not in petasos: ...` when the app used a native function or module without a mock, also when the app or the test caught the error.
 - Secure fields omit text and values. Screenshots show a password as dots.
+- `app.screenshot(label)` saves a safe, readable Unicode filename inside the attempt's artifacts directory (e.g. `app.screenshot('01-empty')` -> `01-empty.png`, `app.screenshot('01-初期画面')` -> `01-初期画面.png`). Path separators and traversal sequences are neutralized, collisions (including concurrent attempts and existing files or symlinks) get numeric suffixes such as `-2.png`, and empty or omitted labels fall back to `<uuid>.png`.
 - `npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`. The video plays in the app's time, as on a phone. Drawing every frame makes the test much slower, so record only when you want to watch.
+- Passing tests and screenshots verify JavaScript, layout, and mocked native behavior in petasos, not mock fidelity against real native SDKs or OS chrome. Keep running critical flows on a simulator, emulator, or physical device.
 
 ## Permissions
 
