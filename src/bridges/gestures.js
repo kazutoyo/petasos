@@ -109,7 +109,7 @@
       h.data.translationX = h.data.translationY = 0;
     }
     change(h, ACTIVE);
-    if (h.config.cancelsJSResponder !== false && (!ios || h.config.cancelsTouchesInView !== false)) h.cancel(h.point);
+    if (h.kind !== 'NativeView' && h.config.cancelsJSResponder !== false && (!ios || h.config.cancelsTouchesInView !== false)) h.cancel(h.point);
     for (const b of peers) if (!together(h, b)) finish(b);
     if (h.released) finish(h, END);
   }
@@ -227,7 +227,7 @@
         }
         if (!live(h)) Object.assign(h, {state: 0, taps: 0, pending: false, released: false});
         if (h.kind === 'Pan') Object.assign(data, {translationX: 0, translationY: 0, velocityX: 0, velocityY: 0});
-        Object.assign(h, {group, bounds, from, origin: from, point: from, start: p.now(), cancel, data, scroll: /ScrollView$/.test(view.type)});
+        Object.assign(h, {group, bounds, from, origin: from, point: from, start: p.now(), cancel, data, scroll: /(ScrollView|ViewPager)$/.test(view.type)});
         group.push(h);
       }
     }
