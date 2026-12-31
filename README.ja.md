@@ -62,11 +62,15 @@ What is on the ios screen:
 Screenshot: petasos/build/ios.png
 ```
 
-`open` は毎回アプリをバンドルするので、変更前の古いコードが表示されることはありません。リンクを渡すと、最初の画面以外も開けます。Mac では iOS、Linux では Android の画面を開きます。Apple のフォントが macOS にしか入っていないためです。どちらを開くかは次のように指定できます。
+`open` は毎回アプリをバンドルするので、変更前の古いコードが表示されることはありません。リンクを渡すと最初の画面以外も開け、`--fill <target> <value>` や `--tap <target>` を順に繰り返して入力・タップ後の画面も確認できます。Mac では iOS、Linux では Android の画面を開きます。Apple のフォントが macOS にしか入っていないためです。次のように指定できます。
 
 ```bash
 npx petasos open myapp://settings --platform android
+npx petasos open --fill 'Email' 'alex@example.com' --tap 'Log in'
+npx petasos open --fill 'タスク' '牛乳' --tap '追加'
 ```
+
+ターゲットは画面に表示されている正確なテキスト、`accessibilityLabel`、`testID`（編集可能な入力欄の `placeholder` は `--fill` のみ対象）に一致し、見つからない場合や複数候補がある場合はエラーになります。ランナーのステップ引数と捕捉したステップエラーでは `--fill` の値を秘匿しますが、アプリが出力するコンソールログや警告、スクリーンショット、シェル履歴には入力値が含まれうるため、テストデータを使用してください。また `open` はモックや `petasos/network.mts` を使ったヘッドレス実行であり、モックの再現精度やネイティブ挙動・実機表示の代わりにはならないため、最終確認はシミュレータや実機で行ってください。
 
 petasos が対応していないネイティブモジュールをアプリが使うと、`open` はその名前を表示し、エラーで終了します。[モック](#ネイティブモジュール)を用意すると解消します。
 
@@ -143,7 +147,7 @@ export default {
 npx e2e run --target petasos
 ```
 
-これで、e2e がアプリをバンドルし、petasos でテストを動かします。`petasos/network.mts` に書いたレスポンスが使われるのは petasos だけです。同じテストを実機で動かすには、同じ内容を返すテスト用のサーバーが必要です。設定の項目、動画の録画、実機との比較方法は [petasos for e2e](adapters/e2e/README.md)（英語）で説明しています。
+これで、e2e がアプリをバンドルし、petasos でテストを動かします。`app.screenshot('01-empty')` や `app.screenshot('01-初期状態')` は安全な Unicode ファイル名（例: `01-empty.png`、`01-初期状態.png`）で保存され、パストラバーサルや同名衝突を避けつつ、ラベル省略時は UUID にフォールバックします。`petasos/network.mts` に書いたレスポンスが使われるのは petasos だけです。同じテストを実機で動かすには、同じ内容を返すテスト用のサーバーが必要です。設定の項目、スクリーンショット、動画の録画、実機との比較方法は [petasos for e2e](adapters/e2e/README.md)（英語）で説明しています。
 
 e2e は実行後に匿名の利用統計を送ります。`E2E_TELEMETRY_DISABLED=1` で止められます。
 

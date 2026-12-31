@@ -1,6 +1,7 @@
 // Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through adapters/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
 import {answer} from './network.mjs';
+import {formatOpenTargetError, redactFillValues, redactStepArg, resolveOpenTarget, sanitizeFillError} from './open-actions.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -12,7 +13,13 @@ const quiet = flags.includes('--quiet');
 const shots = flags.find(f => f.startsWith('--shots='))?.slice(8);
 const {default: flow, network = 'none'} = await import(pathToFileURL(resolve(flowPath)).href);
 const t0 = performance.now();
-const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit']});
+const childEnv = {...process.env};
+delete childEnv.PETASOS_OPEN_ACTIONS_FILE;
+const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit'], env: childEnv});
+const hostStopped = () => child.exitCode != null || child.signalCode != null || child.stdin.destroyed;
+child.stdin.on('error', error => {
+  if (!('code' in error) || error.code !== 'EPIPE') throw error;
+});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0, logsDropped = 0;
 const MAX_LOGS = 200;
@@ -67,10 +74,45 @@ async function waitFor(sel, wanted = true, timeout = 5000) {
     if (t > timeout) throw new Error(`timeout: ${JSON.stringify(sel)} is ${wanted ? 'not ' : ''}visible`);
   }
 }
+async function waitForOpenTarget(target, kind, timeout = 3000) {
+  let ambiguousOnce = false;
+  for (let t = 0; ; t += 250) {
+    const {root} = await call('observe', {advance: t ? 250 : 0});
+    const res = resolveOpenTarget(root, target, {kind});
+    if (res.status === 'ok') return res.entry.node;
+    if (res.status === 'ambiguous') {
+      if (ambiguousOnce || t >= timeout) throw new Error(formatOpenTargetError(res, target, kind));
+      ambiguousOnce = true;
+      continue;
+    }
+    ambiguousOnce = false;
+    if (t >= timeout) throw new Error(formatOpenTargetError(res, target, kind));
+  }
+}
+const submittedFillValues = new Set();
+function rememberFillValue(name, arg) {
+  if (name === 'openFill' && typeof arg?.value === 'string' && arg.value.length > 0) {
+    submittedFillValues.add(arg.value);
+  } else if ((name === 'fill' || name === 'type') && typeof arg?.text === 'string' && arg.text.length > 0) {
+    submittedFillValues.add(arg.text);
+  } else if (name === 'inputText' && typeof arg === 'string' && arg.length > 0) {
+    submittedFillValues.add(arg);
+  }
+}
 const steps = {
   assertVisible: async sel => { await waitFor(sel); },
   assertNotVisible: async sel => { await waitFor(sel, false); },
   tapOn: async sel => call('perform', {id: (await waitFor(sel)).id, kind: 'tap'}),
+  openTap: async ({target}) => call('perform', {id: (await waitForOpenTarget(target, 'tap')).id, kind: 'tap'}),
+  openFill: async ({target, value}) => {
+    const node = await waitForOpenTarget(target, 'fill');
+    if (typeof value === 'string' && value.length > 0) submittedFillValues.add(value);
+    try {
+      return await call('fill', {id: node.id, text: value});
+    } catch (err) {
+      throw sanitizeFillError(err, value);
+    }
+  },
   // Touches the screen where the view is, like a finger, whatever lies on top of it.
   touch: async sel => { const {rect: r} = await waitFor(sel); await call('tapAt', {x: r.x + r.width / 2, y: r.y + r.height / 2}); },
   inputText: text => call('type', {text}),
@@ -84,25 +126,28 @@ const steps = {
   },
 };
 function print(n, indent = '') {
-  const {x, y, width, height} = n.rect, label = n.text ?? n.name;
+  const {x, y, width, height} = n.rect, label = n.text ?? n.name ?? n.placeholder;
   console.log(`${indent}${n.role} ${[x, y, width, height].map(Math.round)}${n.testId ? ' #' + n.testId : ''}${label ? ' ' + JSON.stringify(label.slice(0, 80)) : ''}${n.states.hidden ? ' hidden' : ''}`);
   for (const child of n.children) print(child, indent + '  ');
 }
-let failed = 0, first, shot = 0;
+let failed = 0, first, shot = 0, launched = false;
 if (shots) mkdirSync(shots, {recursive: true});
-for (const [name, arg] of flow) {
-  if (failed && name !== 'report') continue;
+for (const [name, arg, meta] of flow) {
+  if (failed && name !== 'report' && !(meta?.onFailure && launched && !hostStopped())) continue;
   const t = performance.now();
   let error;
   try {
+    if (name !== 'openFill') rememberFillValue(name, arg);
     const value = await (steps[name] ? steps[name](arg) : call(name, arg));
+    if (name === 'launch') launched = true;
     if (name === 'report') console.log(JSON.stringify({__petasosReport: true, ...value, unanswered: [...unanswered], logs, ...(logsDropped && {logsDropped})}));
     if (name === 'observe') print(value.root);
-  } catch (e) { error = e; failed++; }
+  } catch (e) { error = sanitizeFillError(e, submittedFillValues); failed++; }
   first ??= performance.now() - t0;
-  if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name} ${JSON.stringify(arg) ?? ''}${error ? '\n' + error.message : ''}`);
-  if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${e.message.split('\n')[0]}`));
-  if (error && child.exitCode != null) break;
+  const shownArg = redactStepArg(name, arg);
+  if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name}${shownArg ? ' ' + shownArg : ''}${error ? '\n' + error.message : ''}`);
+  if (shots && !hostStopped()) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${redactFillValues(e.message, submittedFillValues).split('\n')[0]}`));
+  if (error && hostStopped()) break;
 }
 const totalMs = performance.now() - t0;
 child.stdin.end();

@@ -78,10 +78,13 @@ export function network(request: Request) {
 - If repeated swipes from the same point no longer move anything, the swipe fails after 3 seconds of virtual time with `NOT_ACTIONABLE` instead of repeating until the test timeout. Only swipes separated by an observation accumulate this threshold; a manual loop of unobserved swipes can continue without `NOT_ACTIONABLE`. Movement and pending network work, including responses delayed with `x-petasos-delay`, reset this end detection.
 - `maxPollAdvanceMs` caps how much virtual time one polling observation can advance after an idle gap. The first observation and non-polling reads still advance by zero; excess idle time is discarded.
 
-## Permissions & Video
+## Screenshots, Permissions & Video
 
+- **Labeled screenshots:** `app.screenshot(label)` writes a safe, readable Unicode filename relative to the attempt's artifacts directory (e.g. `app.screenshot('01-empty')` -> `01-empty.png`, `app.screenshot('01-初期状態')` -> `01-初期状態.png`). Path separators and traversal segments are neutralized, collisions (including concurrent attempts and existing files or symlinks) receive numeric suffixes (`-2.png`, `-3.png`), and omitted or invalid labels fall back to `<uuid>.png`.
 - **Permissions:** Configure `app.permissions` (`grant`, `deny`, `reset`, or `'all'`), or change permissions per test with `device.openApp(bundleId, { relaunch: true, permissions })` and answer permission dialogs with `device.alert('accept' | 'dismiss')`.
 - **Video recording:** Run `npx e2e run --target petasos --video on` (requires `ffmpeg` on `PATH`). Videos play back in virtual app time.
+
+> **Mock fidelity & real devices:** petasos tests your app against mocked native modules and `petasos/network.mts`. Use it for fast feedback alongside simulator, emulator, or physical device runs for full native and visual verification.
 
 ## Running in CI
 
