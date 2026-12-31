@@ -127,7 +127,7 @@ export function petasos(options: PetasosOptions = {}) {
     // Measure from the end of the previous read so slow frame rendering (e.g. with video on) does not snowball `advance`.
     const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
     const remaining = budget(context)
-    if (advance) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
+    if (advance && !process.env.PETASOS_NO_NETWORK_WAIT) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }

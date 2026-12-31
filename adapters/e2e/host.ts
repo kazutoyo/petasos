@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -16,6 +16,10 @@ type Reply =
 let imageDir: string | undefined
 type NetworkResponse = { id?: number, error?: string, status?: number, body?: string | null, file?: string, [key: string]: unknown }
 const images = new Map<string, NetworkResponse>()
+const profileFile = process.env.PETASOS_PROFILE
+const profile = (entry: Record<string, unknown>) => {
+  if (profileFile) appendFileSync(profileFile, JSON.stringify({ at: performance.now(), ...entry }) + '\n')
+}
 function saveImage(response: NetworkResponse): NetworkResponse {
   if (!imageDir) {
     const dir = imageDir = mkdtempSync(join(tmpdir(), 'petasos-images-'))
@@ -74,8 +78,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       transfers.set(id, controller)
       const image = network === 'device' && message.image ? JSON.stringify([message.url, message.headers]) : undefined
       const known = image && images.get(image)
+      const networkStarted = performance.now()
       const response: Promise<NetworkResponse> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
       response.then(async response => {
+        profile({ kind: 'network', id, url: message.url, method: message.method, ms: performance.now() - networkStarted, status: response.status, cached: !!known, error: response.error })
         if (controller.signal.aborted || failure) return
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
@@ -169,7 +175,11 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     if (!startTimerOnSend) armCallerTimer()
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
+    const queuedAt = performance.now()
     queue = queue.then(async () => {
+      const queueMs = performance.now() - queuedAt
+      const startedAt = performance.now()
+      profile({ kind: 'command-start', command, queueMs, external })
       if (failure) return result.reject(failure)
       // Check monotonic deadline before dispatch in case synchronous work delayed the timer callback.
       if (!callerSettled && performance.now() >= callerDeadline) expireCaller()
@@ -186,6 +196,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       }, hangMs) : undefined
       try {
         await answered.promise
+        profile({ kind: 'command', command, queueMs, runMs: performance.now() - startedAt, totalMs: performance.now() - queuedAt, external })
         if (command === 'launch') launched = true
       } catch {
         // Already forwarded to `result` (or `failure` if detached); keep the queue chain alive.
