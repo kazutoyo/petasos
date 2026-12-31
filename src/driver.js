@@ -103,7 +103,8 @@
       const operations = draws[f.type]?.(f);
       if (redactSecureFields && isInput(f) && inputProps(f).secureTextEntry) {
         // Paint inside the field so ancestor clipping, opacity and modal order still apply.
-        const {width, height} = rectOf(f);
+        // The canvas already applies the transform. Use the untransformed layout size.
+        const {width, height} = rectOf(f, undefined, false);
         drawing[tag] = [...operations ?? [], {path: petasos.box(0, 0, width, height), fill: 0xff000000, over: 1}];
       } else if (operations?.length) drawing[tag] = operations;
     }
@@ -636,8 +637,8 @@
   }
   const parentView = f => { do f = f.return; while (f && !fiberAdapter.isHost(f)); return f; };
   const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
-  function rectOf(f, updates) {
-    const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0];
+  function rectOf(f, updates, includeTransform = true) {
+    const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, includeTransform) ?? [0, 0, 0, 0];
     const delta = (updates ?? (globalThis.__petasosUI && host.getFabricUpdateProps(f.stateNode.node)))?.layoutDelta;
     if (!delta) return {x, y, width, height};
     return {x: x + delta[0], y: y + delta[1], width: width + delta[2], height: height + delta[3]};
