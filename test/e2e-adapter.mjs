@@ -1,0 +1,138 @@
+// Focused adapter regressions: stalled swipe end detection (#19), respond timeout (#42), and polling caps (#43).
+import assert from 'node:assert/strict';
+import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {petasos} from '../adapters/e2e/index.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'petasos-e2e-adapter-'));
+const fakeHost = join(dir, 'adapter-host.mjs');
+const commandLog = join(dir, 'commands.json');
+writeFileSync(fakeHost, `#!/usr/bin/env node
+import {appendFileSync} from 'node:fs';
+let virtualMs = 0;
+let swipes = 0;
+let moved = 0;
+let outsideWidth = 20;
+let requested = false;
+let delayedUntil = 0;
+let delayedRows = false;
+const mode = process.env.ADAPTER_FAKE_MODE ?? 'stable';
+const rowsFor = () => {
+  const movedRows = delayedRows || moved > 0;
+  const offset = movedRows ? Math.min(moved, 3) * 24 : 0;
+  return [0, 1, 2, 3, 4, 5].map(i => ({
+    id: 'row' + i, role: 'text', text: 'Row ' + i, states: {},
+    rect: {x: 0, y: 120 + i * 60 - offset, width: 320, height: 60}, children: [],
+  }));
+};
+const tree = () => ({
+  viewport: {width: 320, height: 640}, keyboardVisible: false,
+  root: {id: 'root', role: 'generic', rect: {x: 0, y: 0, width: 320, height: 640}, states: {}, children: [
+    {id: 'counter', role: 'text', text: 'outside', states: {}, rect: {x: 130, y: 8, width: outsideWidth, height: 30}, children: []},
+    {id: 'list', testId: 'list', role: 'generic', states: {}, rect: {x: 0, y: 100, width: 320, height: 420}, children: rowsFor()},
+  ]},
+});
+const reply = value => {
+  const pending = delayedUntil > virtualMs ? 1 : 0;
+  console.log(JSON.stringify({type: 'lc', ok: true, value, virtualMs, inFlight: 0, pending}));
+  console.log(JSON.stringify({type: 'repl-eval-complete'}));
+};
+const record = (cmd, arg) => appendFileSync(${JSON.stringify(commandLog)}, JSON.stringify({cmd, arg}) + '\\n');
+function run(cmd, arg) {
+  record(cmd, arg);
+  if (cmd === 'launch') return reply({});
+  if (cmd === 'observe') {
+    virtualMs += arg?.advance ?? 0;
+    if (delayedUntil && virtualMs >= delayedUntil) delayedRows = true;
+    return reply(tree());
+  }
+  if (cmd === 'swipe') {
+    swipes++;
+    outsideWidth += 3;
+    virtualMs += (arg?.ms ?? 100) + 16;
+    if (mode === 'move-then-stop' && moved < 3) moved++;
+    if (mode === 'delayed' && !requested) {
+      requested = true;
+      console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/page', method: 'GET', headers: []}));
+    }
+    return reply({});
+  }
+  if (cmd === 'perform' && arg?.id === 'fetch') {
+    console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/slow', method: 'GET', headers: []}));
+    return reply({});
+  }
+  if (cmd === 'respond') {
+    if (mode === 'delayed') {
+      delayedUntil = virtualMs + (arg?.delay ?? 0);
+      return reply({});
+    }
+    const busy = Number(process.env.ADAPTER_RESPOND_BUSY ?? 0);
+    if (busy) {
+      setTimeout(() => reply({}), busy);
+      return;
+    }
+    return reply({});
+  }
+  if (cmd === 'report') return reply({unsupported: []});
+  reply({});
+}
+let buffer = Buffer.alloc(0);
+process.stdin.on('data', chunk => {
+  buffer = Buffer.concat([buffer, chunk]);
+  for (;;) {
+    const nl = buffer.indexOf(10);
+    if (nl < 0) return;
+    const len = Number(buffer.subarray(0, nl).toString());
+    if (buffer.length < nl + 1 + len) return;
+    const body = buffer.subarray(nl + 1, nl + 1 + len).toString();
+    buffer = buffer.subarray(nl + 1 + len);
+    const m = /^\\$\\$petasos\\("([^"]+)", (.*)\\)$/.exec(body);
+    if (m) run(m[1], m[2] === 'undefined' ? undefined : JSON.parse(m[2]));
+  }
+});
+`);
+chmodSync(fakeHost, 0o755);
+
+const attemptCtx = () => ({signal: AbortSignal.timeout(20_000), artifactsDir: dir, appLog() {}});
+const opCtx = (timeoutMs = 5000) => ({signal: AbortSignal.timeout(timeoutMs + 5000), timeoutMs});
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const baseOptions = mode => ({
+  tester: fakeHost,
+  bundle: join(dir, 'dummy.hbc'),
+  platform: 'ios',
+  env: {...process.env, ADAPTER_FAKE_MODE: mode},
+  network: async () => new Response('[]', {headers: {'x-petasos-delay': '4000'}}),
+});
+async function start(mode) {
+  const engine = petasos(baseOptions(mode));
+  await engine.startAttempt(attemptCtx());
+  return engine;
+}
+const swipeDown = (engine, timeoutMs = 5000) => engine.perform({id: 'list'}, {kind: 'swipe', direction: 'down', momentum: 'slow'}, opCtx(timeoutMs));
+
+try {
+  // #42: respond may take longer than the old five-second internal deadline when the host watchdog allows it.
+  {
+    const engine = petasos({...baseOptions('stable'), env: {...process.env, ADAPTER_FAKE_MODE: 'stable', ADAPTER_RESPOND_BUSY: '5100', PETASOS_HOST_TIMEOUT_MS: '6000'}});
+    await engine.startAttempt(attemptCtx());
+    await engine.perform({id: 'fetch'}, {kind: 'tap'}, opCtx());
+    const started = performance.now();
+    await engine.observe(opCtx(8000));
+    assert.ok(performance.now() - started >= 5000, 'respond did not exercise the >5s path');
+    await engine.endAttempt(attemptCtx());
+  }
+
+  // #42: a short host watchdog still makes a stuck respond terminal.
+  {
+    const engine = petasos({...baseOptions('stable'), env: {...process.env, ADAPTER_FAKE_MODE: 'stable', ADAPTER_RESPOND_BUSY: '700', PETASOS_HOST_TIMEOUT_MS: '300'}});
+    await engine.startAttempt(attemptCtx());
+    await engine.perform({id: 'fetch'}, {kind: 'tap'}, opCtx());
+    await assert.rejects(engine.observe(opCtx(2000)), err => err.code === 'ENGINE_FAILURE' && /timed out during respond/.test(err.message));
+    await engine.endAttempt(attemptCtx());
+  }
+
+  console.log('PASS e2e adapter respond timeout regressions');
+} finally {
+  rmSync(dir, {recursive: true, force: true});
+}

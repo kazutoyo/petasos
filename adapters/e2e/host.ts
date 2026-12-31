@@ -80,7 +80,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
-        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, { external: false, startTimerOnSend: true })
+        await request('respond', response, { signal: attempt.signal, timeoutMs: hangMs }, { external: false, startTimerOnSend: true })
       }).catch(error => fail(error instanceof EngineError ? error : error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
