@@ -5,16 +5,32 @@
   const write = message => host.reportTestSuiteResultsJSON(JSON.stringify(message));
   const emit = (name, data) => globalThis.__rctDeviceEventEmitter?.emit(name, data);
   const emitter = {addListener() {}, removeListeners() {}};
-  const waiting = new Map();
+  const waiting = new Map(), delayed = new Map();
   let sequence = 0;
   p.inFlight = 0;
+  p.pendingNetwork = 0;
+  const counts = () => {
+    p.inFlight = waiting.size;
+    p.pendingNetwork = waiting.size + delayed.size;
+  };
   p.respond = answer => {
     const receive = waiting.get(answer.id);
     if (!receive) return;
     waiting.delete(answer.id);
-    p.inFlight = waiting.size;
-    if (answer.delay > 0) p.after(answer.delay, () => receive(answer));
-    else receive(answer);
+    if (answer.delay > 0) {
+      const entry = {receive};
+      delayed.set(answer.id, entry);
+      counts();
+      p.after(answer.delay, () => {
+        if (delayed.get(answer.id) !== entry) return;
+        delayed.delete(answer.id);
+        counts();
+        receive(answer);
+      });
+    } else {
+      counts();
+      receive(answer);
+    }
   };
 
   p.fetchImage = (url, headers, done) => send({method: 'GET', url, headers: Object.entries(headers ?? {}), body: null, image: true}, 0, done);
@@ -28,13 +44,17 @@
     }
     function cancel(timedOut = false) {
       if (!active) return;
-      waiting.delete(id);
-      p.inFlight = waiting.size;
-      write({type: 'abort', id});
+      const inTransfer = waiting.delete(id);
+      const delayedDelivery = delayed.get(id);
+      if (delayedDelivery) delayed.delete(id);
+      if (!inTransfer && !delayedDelivery) return;
+      counts();
+      // Once the answer is in the runtime only the delayed delivery is cancelled; the transfer itself has already finished.
+      if (inTransfer) write({type: 'abort', id});
       finish({error: timedOut ? 'The request timed out.' : 'Canceled', timedOut, canceled: !timedOut});
     }
     waiting.set(id, finish);
-    p.inFlight = waiting.size;
+    counts();
     write({type: 'request', id, ...request});
     if (timeout > 0) p.after(timeout, () => cancel(true));
     return cancel;

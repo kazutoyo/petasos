@@ -112,6 +112,73 @@ async function start(mode) {
 const swipeDown = (engine, timeoutMs = 5000) => engine.perform({id: 'list'}, {kind: 'swipe', direction: 'down', momentum: 'slow'}, opCtx(timeoutMs));
 
 try {
+  // #19: unchanged rows in the swipe path accumulate virtual time and end scrolling after 3 seconds.
+  {
+    const engine = await start('stable');
+    await engine.observe(opCtx());
+    let error;
+    let completed = 0;
+    for (let i = 0; i < 40; i++) {
+      try {
+        await swipeDown(engine);
+        completed++;
+      } catch (e) {
+        error = e;
+        break;
+      }
+      await engine.observe(opCtx());
+    }
+    assert.ok(error, 'stable list should reach swipe end detection');
+    assert.equal(error.code, 'NOT_ACTIONABLE');
+    assert.match(error.message, /Swiping down moves nothing any more after 3\d\d\dms of virtual time/);
+    assert.ok(completed >= 12 && completed <= 24, `unexpected number of virtual swipes: ${completed}`);
+    await engine.endAttempt(attemptCtx());
+  }
+
+  // #19: repeated manual swipes without intervening observations do not accumulate end detection.
+  {
+    const engine = await start('stable');
+    await engine.observe(opCtx());
+    for (let i = 0; i < 32; i++) await swipeDown(engine);
+    await engine.observe(opCtx());
+    await swipeDown(engine); // invalidates the unobserved batch and starts fresh rather than throwing
+    await engine.endAttempt(attemptCtx());
+  }
+
+  // #19: movement resets progress, so a list that moves for three swipes needs a full stable 3s afterwards.
+  {
+    const engine = await start('move-then-stop');
+    await engine.observe(opCtx());
+    let error;
+    let completed = 0;
+    for (let i = 0; i < 40; i++) {
+      try {
+        await swipeDown(engine);
+        completed++;
+      } catch (e) {
+        error = e;
+        break;
+      }
+      await engine.observe(opCtx());
+    }
+    assert.ok(error, 'move-then-stop list should eventually reach end detection');
+    assert.ok(completed >= 15, `movement was not credited as resetting progress: ${completed}`);
+    await engine.endAttempt(attemptCtx());
+  }
+
+  // #19: a delayed x-petasos-delay page load is pending work, not proof of a stable end.
+  {
+    const engine = await start('delayed');
+    await engine.observe(opCtx());
+    for (let i = 0; i < 17; i++) { // about 3.7 virtual seconds of swiping; the page arrives after 4 seconds
+      await swipeDown(engine);
+      await engine.observe(opCtx());
+    }
+    // No NOT_ACTIONABLE before the delayed page can arrive. Afterwards the fake host has shifted rows.
+    await swipeDown(engine);
+    await engine.endAttempt(attemptCtx());
+  }
+
   // #43: validation and capping. First/non-polling reads still advance by zero; the idle excess is discarded.
   {
     for (const value of [0, 499.9, Number.NaN, Number.POSITIVE_INFINITY])
@@ -148,7 +215,7 @@ try {
     await engine.endAttempt(attemptCtx());
   }
 
-  console.log('PASS e2e adapter polling cap and respond timeout regressions');
+  console.log('PASS e2e adapter virtual swipe end, delayed pagination, polling cap, and respond timeout regressions');
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }

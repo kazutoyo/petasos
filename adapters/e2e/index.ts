@@ -87,7 +87,10 @@ export function petasos(options: PetasosOptions = {}) {
   let snapshot: EngineSnapshot | undefined
   let observeSeq = 0
   let hostGen = 0
-  let stalledSwipe: { key: string, fingerprint: string, observedSeq: number, count: number } | undefined
+  let stalledSwipe: {
+    key: string, fingerprint: string, observedSeq: number, count: number,
+    virtualMs: number, swipeVirtualMs: number, pendingSwipes: number
+  } | undefined
   let unsupported: EngineError | undefined
   let unsupportedNames: string[] = []
   const deliveredFailures = new Set<string>()
@@ -266,13 +269,52 @@ export function petasos(options: PetasosOptions = {}) {
     }
   }
 
-  function treeFingerprint() {
-    let out = ''
-    for (const [id, node] of nodes) {
+  type Rect = NonNullable<SemanticNode['rect']>
+  const intersects = (a: Rect, b: Rect) =>
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+  // Compare the ids and positions that the swipe can actually move. A live counter or clock elsewhere on
+  // the screen must not look like list movement; a row entering or leaving the swipe path must.
+  function scopedFingerprint(targetId: string | undefined, region?: Rect) {
+    const target = targetId ? nodes.get(targetId) : undefined
+    const entries: string[] = []
+    const add = (node: SemanticNode) => {
       const r = node.rect
-      out += r ? `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};` : `${id};`
+      if (r && !node.states?.hidden && (!region || intersects(r, region)))
+        entries.push(`${node.ref.id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};`)
+      for (const child of node.children ?? []) add(child)
     }
-    return out
+    if (target) add(target)
+    else for (const [id, node] of nodes) {
+      const r = node.rect
+      entries.push(r ? `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)};` : `${id};`)
+    }
+    return entries.join('')
+  }
+
+  function swipeFingerprint(targetId: string | undefined, direction: Swipe['direction'], box: Rect, from: ViewportPoint, to: ViewportPoint) {
+    const vertical = direction === 'up' || direction === 'down'
+    const along = 32, across = 32
+    const region = vertical
+      ? {
+          x: Math.min(from.x, to.x) - across,
+          y: Math.min(from.y, to.y) - along,
+          width: Math.abs(to.x - from.x) + 2 * across,
+          height: Math.abs(to.y - from.y) + 2 * along,
+        }
+      : {
+          x: Math.min(from.x, to.x) - along,
+          y: Math.min(from.y, to.y) - across,
+          width: Math.abs(to.x - from.x) + 2 * along,
+          height: Math.abs(to.y - from.y) + 2 * across,
+        }
+    const x = Math.max(box.x, region.x), y = Math.max(box.y, region.y)
+    const clipped = {
+      x, y,
+      width: Math.max(0, Math.min(box.x + box.width, region.x + region.width) - x),
+      height: Math.max(0, Math.min(box.y + box.height, region.y + region.height) - y),
+    }
+    return scopedFingerprint(targetId, clipped.width && clipped.height ? clipped : undefined)
   }
 
   function cancellableDelay(ms: number, signal: AbortSignal) {
@@ -284,7 +326,7 @@ export function petasos(options: PetasosOptions = {}) {
     })
   }
 
-  async function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint) {
+  async function swipe(action: Swipe, context: Context, box: NonNullable<SemanticNode['rect']>, point?: ViewportPoint, nodeId?: string) {
     const { direction, momentum } = action, share = { fast: 0.4, slow: 0.125, none: 0.25 }[momentum ?? 'none']
     // e2e names the scroll direction. The finger travels the other way.
     const dx = (direction === 'left' ? 1 : direction === 'right' ? -1 : 0) * box.width * share
@@ -292,31 +334,53 @@ export function petasos(options: PetasosOptions = {}) {
     const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
     const key = `${direction}:${Math.round(from.x)},${Math.round(from.y)}`
-    const fingerprint = treeFingerprint()
+    const targetId = nodeId ?? (point ? snapshot?.root.ref.id : undefined)
+    const fingerprint = swipeFingerprint(targetId, direction, box, from, to)
     const remaining = budget(context)
     let waitMs = 0
-    if (
-      stalledSwipe &&
-      stalledSwipe.key === key &&
-      stalledSwipe.observedSeq !== observeSeq &&
-      stalledSwipe.fingerprint === fingerprint &&
-      !host.hasTransfers()
-    ) {
-      stalledSwipe.count++
-      stalledSwipe.observedSeq = observeSeq
-      // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
-      // without prematurely failing legitimate timer-based lazy loads.
-      if (stalledSwipe.count >= 2) {
-        waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
+    const fresh = { key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0 }
+    if (stalledSwipe?.key === key && stalledSwipe.observedSeq !== observeSeq) {
+      const stable = stalledSwipe.fingerprint === fingerprint && !host.hasPendingWork()
+      const confirmed = stalledSwipe.pendingSwipes === 1
+      if (stable) {
+        stalledSwipe.count++
+        // Only a swipe read once by itself proves that this one swipe moved nothing. A manual burst is
+        // stable enough for backoff, but its time cannot be attributed to any one swipe for end detection.
+        if (confirmed) stalledSwipe.virtualMs += stalledSwipe.swipeVirtualMs
+        if (stalledSwipe.virtualMs >= 3000)
+          throw new EngineError(
+            'NOT_ACTIONABLE',
+            `Swiping ${direction} moves nothing any more after ${Math.round(stalledSwipe.virtualMs)}ms of virtual time: this is the end, or nothing here scrolls`,
+            { retryable: false },
+          )
+        stalledSwipe.observedSeq = observeSeq
+        stalledSwipe.fingerprint = fingerprint
+        stalledSwipe.pendingSwipes = 0
+        stalledSwipe.swipeVirtualMs = 0
+        // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
+        // without prematurely failing legitimate timer-based lazy loads.
+        if (stalledSwipe.count >= 2) waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
+      } else {
+        // Movement or a request that may still add rows resets end detection.
+        stalledSwipe = fresh
       }
-    } else {
-      stalledSwipe = { key, fingerprint, observedSeq: observeSeq, count: 0 }
+    } else if (stalledSwipe?.key !== key) {
+      stalledSwipe = fresh
     }
+    stalledSwipe ??= fresh
     const gen = hostGen
+    const beforeVirtualMs = host.virtualMs()
+    const nominalMs = platform === 'ios' ? 206 : 107
     // Dispatch immediately so command ordering is preserved and swipes can never cross host generations.
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
-    await act('swipe', { from, to, ms: platform === 'ios' ? 206 : 107, momentum: true, settle: true }, remaining())
+    await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining())
+    if (gen === hostGen && stalledSwipe?.key === key) {
+      const afterVirtualMs = host.virtualMs()
+      const elapsedVirtualMs = afterVirtualMs > beforeVirtualMs ? afterVirtualMs - beforeVirtualMs : nominalMs
+      stalledSwipe.swipeVirtualMs = stalledSwipe.pendingSwipes ? stalledSwipe.swipeVirtualMs + elapsedVirtualMs : elapsedVirtualMs
+      stalledSwipe.pendingSwipes++
+    }
     if (waitMs > 0 && gen === hostGen && !host.failed() && !context.signal.aborted) {
       const left = remaining().timeoutMs
       if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
@@ -431,7 +495,7 @@ export function petasos(options: PetasosOptions = {}) {
         if (!node) throw new EngineError('NODE_STALE', 'View is gone', { retryable: true })
         if (!node.rect || node.states?.hidden || node.states?.disabled)
           throw new EngineError('NOT_ACTIONABLE', 'Cannot swipe this view', { retryable: false })
-        return swipe(action, context, node.rect)
+        return swipe(action, context, node.rect, undefined, id)
       }
       return act('perform', { id, kind, ms: action.kind === 'longPress' ? action.durationMs : undefined }, context)
     },

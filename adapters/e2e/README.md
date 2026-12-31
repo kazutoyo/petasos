@@ -74,6 +74,10 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 - Secure fields omit text and values. Screenshots show a password as dots.
 - `npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`. The video plays in the app's time, as on a phone. Drawing every frame makes the test much slower, so record only when you want to watch.
 
+## The end of a scrollable list
+
+A swipe in the same direction from the same point that no longer moves anything ends early instead of repeating until the timeout. After 3 seconds of virtual time in such observed swipes, the action fails with `NOT_ACTIONABLE` (`retryable: false`): `Swiping <direction> moves nothing any more ...`. Movement, a restart, a pending network transfer, and a response waiting for `x-petasos-delay` all reset this detection, so pagination can still arrive. The comparison is scoped to the swipe target and the strip the finger crosses; a counter elsewhere on the screen does not count as movement. Several manual swipes without an observation in between still run as on a device and do not accumulate end-detection time. Near the end the adapter also uses a small bounded backoff, so a missing row makes `scrollUntilVisible` fail quickly rather than swipe thousands of times in place.
+
 ## Virtual time in polling reads
 
 A polling observation normally advances virtual time by the real time since the previous read, with a floor of 500 ms. The first observation and non-polling reads advance by zero. Interactive sessions can set `maxPollAdvanceMs` to discard the excess after a long idle gap; this trades wall-clock fidelity for a responsive read, for example when video recording would otherwise render minutes of idle frames.

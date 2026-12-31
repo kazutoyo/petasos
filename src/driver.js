@@ -1476,7 +1476,7 @@
     const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({
       type: 'lc', ...o,
       ...(!exploring && lacking.size && name !== 'report' && {unsupported: [...lacking]}),
-      virtualMs: now, inFlight: petasos.inFlight ?? 0,
+      virtualMs: now, inFlight: petasos.inFlight ?? 0, pending: petasos.pendingNetwork ?? petasos.inFlight ?? 0,
     }));
     try {
       if (!Object.hasOwn(commands, name)) fail('UNSUPPORTED', `command ${name}`);
