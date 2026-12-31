@@ -137,7 +137,8 @@ export function petasos(options: PetasosOptions = {}) {
     const elapsed = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
     const advance = elapsed && maxPollAdvanceMs !== undefined ? Math.min(elapsed, maxPollAdvanceMs) : elapsed
     const remaining = budget(context)
-    if (advance) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
+    const noNetworkWait = (options.env?.PETASOS_NO_NETWORK_WAIT ?? process.env.PETASOS_NO_NETWORK_WAIT) === '1'
+    if (advance && !noNetworkWait) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }

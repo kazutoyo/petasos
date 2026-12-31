@@ -94,13 +94,18 @@
     change(h, state);
     for (const other of h.group) if (other.pending && live(other)) activate(other);
   }
+  function cancelsResponder(h) {
+    if (ios && h.config.cancelsTouchesInView === false) return false;
+    // Native buttons rely on touchEnd for their press unless cancellation was explicitly requested.
+    return h.config.cancelsJSResponder ?? !(h.kind === 'NativeView' && find(h.view)?.type === 'RNGestureHandlerButton');
+  }
   function activate(h) {
     if (h.state !== BEGAN) return;
     const peers = h.group.filter(b => b !== h);
     if (peers.some(b => (b.state === END || b.state === ACTIVE) && !together(h, b))) return finish(h);
     if (peers.some(b => waits(h, b) && live(b))) {
       h.pending = true;
-      if (h.released && h.config.cancelsJSResponder !== false) h.cancel(h.point);
+      if (h.released && cancelsResponder(h)) h.cancel(h.point);
       return;
     }
     h.pending = false;
@@ -109,7 +114,7 @@
       h.data.translationX = h.data.translationY = 0;
     }
     change(h, ACTIVE);
-    if (h.config.cancelsJSResponder !== false && (!ios || h.config.cancelsTouchesInView !== false)) h.cancel(h.point);
+    if (cancelsResponder(h)) h.cancel(h.point);
     for (const b of peers) if (!together(h, b)) finish(b);
     if (h.released) finish(h, END);
   }
@@ -227,7 +232,7 @@
         }
         if (!live(h)) Object.assign(h, {state: 0, taps: 0, pending: false, released: false});
         if (h.kind === 'Pan') Object.assign(data, {translationX: 0, translationY: 0, velocityX: 0, velocityY: 0});
-        Object.assign(h, {group, bounds, from, origin: from, point: from, start: p.now(), cancel, data, scroll: /ScrollView$/.test(view.type)});
+        Object.assign(h, {group, bounds, from, origin: from, point: from, start: p.now(), cancel, data, scroll: /(ScrollView|ViewPager)$/.test(view.type)});
         group.push(h);
       }
     }

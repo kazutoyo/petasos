@@ -165,6 +165,8 @@ export PETASOS_RN=/path/to/petasos/.rn
 
 `PETASOS_CACHE` names another directory for the downloaded host. Prepare it with `npx petasos fetch` for a machine without internet access. `fetch` compares the SHA-256 of the file with the one in `host.json` and unpacks nothing else.
 
+For suite profiling, `PETASOS_PROFILE=/path/to/log.jsonl` appends command and network timing entries as JSONL. Network entries omit URLs and error messages. New files use mode `0600`. For benchmarking, `PETASOS_NO_NETWORK_WAIT=1` skips the pre-observe network idle wait.
+
 ## Compare with a device
 
 Wrap both engines with `traced()` to save what is on screen after each action, run the same tests on both, and compare. Text that a test types is not in the label of its action, but it is on screen, so do not trace tests with secrets.
