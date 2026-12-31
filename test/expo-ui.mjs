@@ -101,6 +101,7 @@ function fixture() {
       node('BasicTextFieldView', {testID: 'name', value: stateId, singleLine: true},
         node('SlotView', {slotName: 'decorationBox'}, node('BoxView', {modifiers: [{$type: 'fillMaxWidth'}]},
           node('PlaceholderView', {}, text('Name')), node('InnerTextFieldView', {}))));
+    const secure = ios ? [node('SecureFieldView', {testID: 'secret', text: stateId, placeholder: 'Password'})] : [];
     const fields = node(ios ? 'HStackView' : 'RowView', {}, icon, input);
     const choices = ['Daily', 'Weekly'].map((label, tag) => ios ? node('TextView', {text: label, modifiers: [{$type: 'tag', tag}]}) :
       node('SelectableDropdownMenuItemView', {selected: !tag}, node('SlotView', {slotName: 'text'}, text(label)),
@@ -114,7 +115,7 @@ function fixture() {
     const hosted = node('RCTView', {testID: 'hosted', accessibilityRole: 'button', accessibilityLabel: 'Open sheet', style: {width: 110, height: 36}});
     const rn = node('RNHostView', {matchContentsHorizontal: true, matchContentsVertical: true, expoInternalSizeFromChildren: true}, hosted);
     const extras = node(ios ? 'VStackView' : 'ColumnView', {}, line(single, rn), line(outlined, plain), frame,
-      line(refused, reminders), fields, group, collapsible, scroll, list);
+      line(refused, reminders), fields, ...secure, group, collapsible, scroll, list);
     const column = node(ios ? 'VStackView' : 'ColumnView', {}, picker, row, locked, actions, wrapped, extras);
     const sheet = node(ios ? 'BottomSheetView' : 'ModalBottomSheetView',
       ios ? {isPresented: true, fitToContents: true, testID: 'sheet'} : {skipPartiallyExpanded: true},
@@ -210,7 +211,7 @@ try {
       }
     }
     try {
-      await call('launch', {url: 'expoapp://explore'});
+      await call('launch', {url: 'expoapp://explore', redactSecure: true});
       const walk = n => [n, ...n.children.flatMap(walk)];
       let nodes;
       async function observe() {
@@ -342,6 +343,19 @@ try {
         await observe();
         assert.equal(get('name').states.focused, false);
         if (!packed) assert.equal(get('below').name, 'Blurred');
+      }
+      if (!packed && os === 'ios') {
+        await tap('secret');
+        const id = get('secret').id;
+        await call('screenshot', join(dir, 'secret.png'));
+        await call('advance', {ms: 16}, `
+          if (!__petasosDrawing[${JSON.stringify(id)}]?.some(op => op.fill === 0xff000000 && op.over))
+            throw Error('missing field-local redaction');
+          if (!__petasosDrawing[0]?.some(op => op.text === 'Passwords'))
+            throw Error('missing secure keyboard accessory');
+        `);
+        await call('dismissKeyboard');
+        await observe();
       }
       if (!packed || get('volume')) {
         const {x, y, width, height} = get('volume').rect;
