@@ -34,7 +34,7 @@ Bundles the app, opens it in the headless host, optionally executes repeatable `
 | `--clock <iso\|ms>` | Fixes the virtual clock (`Date.now()` / `new Date()`) to an ISO-8601 timestamp or epoch ms. |
 | `--initial-props <json>` | JSON object passed as `initialProps` to the root component (`AppRegistry.runApplication`). |
 | `--modules <spec>` | Runtime modules to pack (e.g. `core`, `all`, `expo,screens`, `-expo-ui`). Defaults to auto-detection from `package.json`. |
-| `--json` | Emits structured JSON (`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `unanswered`, `logs`, `unhandledRejections`, `screen`) to stdout — including final tree, final screenshot, and report when an action fails. |
+| `--json` | Emits structured JSON (`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `omissions`, `unanswered`, `screen`) to stdout. |
 | `--allow-mismatch` | Bypass C++ library version/feature-flag mismatch refusal for investigation (same as `PETASOS_ALLOW_MISMATCH=1`). |
 
 ### Examples

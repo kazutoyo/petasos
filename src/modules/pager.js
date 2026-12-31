@@ -55,7 +55,12 @@
     },
     begin(f) { const s = pagers.get(view.tag(f)); s.from = s.at; state(view.tag(f), 'dragging'); },
     size: (f, axis) => view.rect(f)[axis === 'x' ? 'width' : 'height'],
-    move(f, moved) { const s = pagers.get(view.tag(f)); scroll(view.tag(f), Math.min(Math.max(s.from - 1, 0, s.from - moved), s.from + 1, pages(f).length - 1)); },
+    move(f, moved) {
+      const s = pagers.get(view.tag(f)), before = s.at;
+      const at = Math.min(Math.max(s.from - 1, 0, s.from - moved), s.from + 1, pages(f).length - 1);
+      scroll(view.tag(f), at);
+      return at !== before;
+    },
     end(f, speed) {
       const tag = view.tag(f), {from, at} = pagers.get(tag);
       const page = Math.abs(speed) > FLICK ? (at >= from ? Math.ceil(at) : Math.floor(at)) : Math.round(at);

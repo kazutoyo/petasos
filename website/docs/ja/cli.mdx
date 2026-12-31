@@ -34,7 +34,7 @@ npx petasos doctor --json
 | `--clock <iso\|ms>` | 仮想時計（`Date.now()` / `new Date()`）を ISO-8601 日時またはエポックミリ秒に固定。 |
 | `--initial-props <json>` | ルートコンポーネントに渡す `initialProps`（JSON オブジェクト）。 |
 | `--modules <spec>` | 組み込むランタイムモジュール（例: `core`, `all`, `expo,screens`, `-expo-ui`）。既定は `package.json` から自動検出。 |
-| `--json` | 構造化 JSON（`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `unanswered`, `logs`, `unhandledRejections`, `screen`）を標準出力に出力（操作が失敗した場合も最終ツリー・最終スクリーンショット・レポートを保持します）。 |
+| `--json` | 構造化 JSON（`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `omissions`, `unanswered`, `screen`）を標準出力に出力。 |
 | `--allow-mismatch` | 調査用として、C++ ライブラリのバージョンや feature flag の不一致エラーを一時的に無視（`PETASOS_ALLOW_MISMATCH=1` と同等）。 |
 
 ### 使用例

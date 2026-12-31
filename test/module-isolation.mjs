@@ -118,6 +118,11 @@ try {
     assert.deepEqual(netinfo.ids, ['netinfo']);
     assert.equal(netinfo.expoPrelude, false);
 
+    const lottie = resolveModules({modulesSpec: 'lottie'});
+    assert.deepEqual(lottie.ids, ['lottie']);
+    assert.equal(lottie.expoPrelude, false);
+    assert.ok(lottie.files.includes('modules/lottie.js'));
+
     const minusExpoUi = resolveModules({modulesSpec: 'all,-expo-ui'});
     assert.ok(minusExpoUi.ids.includes('expo'));
     assert.ok(!minusExpoUi.ids.includes('expo-ui'));
@@ -203,6 +208,8 @@ try {
           hasNetInfo: !!get('RNCNetInfo'),
           hasKeyboardController: !!get('KeyboardController'),
           hasSvgModule: !!get('RNSVGSoundModule'),
+          hasLottieView: typeof __petasos.views.LottieAnimationView === 'function',
+          hasLottieDraw: typeof __petasos.draws.LottieAnimationView === 'function',
         };
       `, {modulesSpec: 'core'});
       assert.equal(probe.ok, true, probe.error);
@@ -218,8 +225,29 @@ try {
       assert.equal(probe.value.hasNetInfo, false);
       assert.equal(probe.value.hasKeyboardController, false);
       assert.equal(probe.value.hasSvgModule, false);
+      assert.equal(probe.value.hasLottieView, false);
+      assert.equal(probe.value.hasLottieDraw, false);
       assert.ok(unsupported.includes('native view RNSScreenStack'), `expected unsupported RNSScreenStack, got ${JSON.stringify(unsupported)}`);
       assert.ok(unsupported.includes('native view ViewManagerAdapter_ExpoImage'), `expected unsupported ExpoImage, got ${JSON.stringify(unsupported)}`);
+    }
+
+    // Lottie is independent of Expo and other view modules.
+    {
+      const {probe, unsupported} = runOnFantom(platform, `
+        show('RNSScreenStack');
+        return {
+          hasExpo: typeof globalThis.expo !== 'undefined',
+          hasLottieView: typeof __petasos.views.LottieAnimationView === 'function',
+          hasLottieDraw: typeof __petasos.draws.LottieAnimationView === 'function',
+          hasRNSModule: !!get('RNSModule'),
+        };
+      `, {modulesSpec: 'lottie'});
+      assert.equal(probe.ok, true, probe.error);
+      assert.equal(probe.value.hasExpo, false);
+      assert.equal(probe.value.hasLottieView, true);
+      assert.equal(probe.value.hasLottieDraw, true);
+      assert.equal(probe.value.hasRNSModule, false);
+      assert.ok(unsupported.includes('native view RNSScreenStack'));
     }
 
     // B: Core + Expo (without screens, expo-ui, or netinfo)

@@ -9,6 +9,8 @@ run() { local name=$1 start=$SECONDS; shift; "$@" > "$log/$name" 2>&1; echo $? >
 report() { for name; do if [ "$(cat "$log/$name.status")" = 0 ]; then echo "ok    $name ($(cat "$log/$name.time") s)"; else echo "FAIL  $name"; tail -40 "$log/$name"; failed=1; fi; done; }
 run ios scripts/test.sh ios & run android scripts/test.sh android & wait
 report ios android
+run lottie node test/lottie.mjs & run input-echo node test/input-echo.mjs & run scroll-responder node test/scroll-responder.mjs & run e2e-adapter node test/e2e-adapter.mjs & wait
+report lottie input-echo scroll-responder e2e-adapter
 texts=; [ "$(uname)" = Darwin ] || texts=android # the fonts of iOS only come with macOS
 run open-actions node test/open-actions.mjs & run screenshot-labels node test/screenshot-labels.mjs &
 run typecheck npm run typecheck & run compat node scripts/check-compat.mjs & run cli-ux node test/cli-ux.mjs & run contracts node test/contracts.mjs & run host-lifecycle node test/host-lifecycle.mjs & run rn-contracts node test/rn-contracts.mjs & run plugin-registry node test/plugin-registry.mjs & run module-isolation node test/module-isolation.mjs & run app-fonts node test/app-fonts.mjs & run modal node test/modal.mjs & run expo-ui node test/expo-ui.mjs & run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run expo-go node test/expo-go.mjs & run permissions node test/permissions.mjs & run dialogs node test/dialogs.mjs & run unsupported node test/unsupported.mjs & run stage1 node test/stage1.mjs & run stage2 node test/stage2.mjs & run stage3 node test/stage3.mjs & run draft node test/draft.mjs & run package node test/package.mjs & native=

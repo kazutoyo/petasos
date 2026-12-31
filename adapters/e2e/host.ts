@@ -8,8 +8,8 @@ import { EngineError, type EngineAttemptContext, type EngineCleanupContext } fro
 import { answer, type Network } from '../../src/network.mjs'
 
 type Reply =
-  | { ok: true, value: unknown, unsupported?: string[] }
-  | { ok: false, code: string, error: string, unsupported?: string[] }
+  | { ok: true, value: unknown, unsupported?: string[], virtualMs?: number, inFlight?: number, pending?: number }
+  | { ok: false, code: string, error: string, unsupported?: string[], virtualMs?: number, inFlight?: number, pending?: number }
 
 // Phones keep downloaded images on disk. These stay for as long as the worker runs, also when an app starts again.
 // The host reads the files itself: passing a megabyte of images through its JavaScript takes half a second.
@@ -34,6 +34,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   let launched = false
   let pending: PromiseWithResolvers<unknown> | undefined
   let reply: Reply | undefined
+  let lastVirtualMs = 0
+  let lastInFlight = 0
+  let lastPending = 0
   const parsedHang = Number(env.PETASOS_HOST_TIMEOUT_MS)
   const hangMs = Number.isFinite(parsedHang) && parsedHang > 0 ? parsedHang : 20_000
 
@@ -80,12 +83,17 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
-        await request('respond', response, { signal: attempt.signal, timeoutMs: 5000 }, { external: false, startTimerOnSend: true })
+        await request('respond', response, { signal: attempt.signal, timeoutMs: hangMs }, { external: false, startTimerOnSend: true })
       }).catch(error => fail(error instanceof EngineError ? error : error.message)).finally(() => finish(id))
     } else if (message?.type === 'abort') {
       transfers.get(message.id)?.abort()
       finish(message.id)
-    } else if (message?.type === 'lc') reply = message
+    } else if (message?.type === 'lc') {
+      reply = message
+      if (Number.isFinite(message.virtualMs)) lastVirtualMs = message.virtualMs
+      if (Number.isFinite(message.inFlight)) lastInFlight = message.inFlight
+      if (Number.isFinite(message.pending)) lastPending = message.pending
+    }
     else if (message?.type === 'repl-eval-complete') {
       if (!reply) fail('Petasos host returned no result')
       else {
@@ -210,8 +218,16 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     await closed
     clearTimeout(timer)
   }
+  const networkPending = () => ({
+    transfers: transfers.size,
+    inFlight: lastInFlight,
+    delayed: Math.max(0, lastPending - lastInFlight),
+  })
   return {
     request, waitForNetwork, stop,
+    virtualMs: () => lastVirtualMs,
+    pending: networkPending,
+    hasPendingWork: () => transfers.size > 0 || networkPending().delayed > 0,
     hasTransfers: () => transfers.size > 0,
     failed: () => !!failure,
     failure: () => (!stopping ? failure : undefined),
