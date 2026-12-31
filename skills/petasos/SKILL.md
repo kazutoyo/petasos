@@ -24,11 +24,13 @@ Run it in the directory of the app:
 npx petasos open                                        # the first screen
 npx petasos open myapp://settings                       # another screen, by a link that the app handles
 npx petasos open myapp://settings --platform android
+npx petasos open --fill 'Email' 'alex@example.com' --tap 'Log in'
+npx petasos open --fill 'タスク' '牛乳' --tap '追加' --json
 ```
 
-It bundles the app first, so a change always shows. It waits 3 seconds of the app's own time, prints the views with their roles, positions and texts, and saves `petasos/build/<platform>.png`. Look at that picture too. The exit code is 1 when the app did not open or used native code without a mock.
+It bundles the app first, so a change always shows. It waits 3 seconds of the app's own time, runs any `--fill <target> <value>` and `--tap <target>` flags in order (matching exact visible accessible text, label, `testID`, or editable input placeholder; failing on missing or ambiguous targets without leaking fill values into logs/errors), prints the final views with their roles, positions and texts, and saves the final `petasos/build/<platform>.png` (even when an action fails, along with the diagnostic report). Look at that picture too. The exit code is 1 when the app did not open, an action failed, or the app used native code without a mock.
 
-Before you say that a change works, open each screen that it touches. `open` does not tap or type. For a flow, use a test.
+Before you say that a change works, open each screen that it touches. Use `--fill` and `--tap` for quick interactive checks; for assertions and repeatable multi-step flows, use an `e2e` test. Always remember that mocks and the headless host can differ from a real device, and state that verification ran in petasos rather than on a device.
 
 ## Run a flow with e2e
 
@@ -41,7 +43,7 @@ npx e2e run --target petasos e2e/login.e2e.ts # one file
 
 `npx e2e guide writing-tests` explains tests, locators and flags. Steps with `agent.*` need a model and are not needed here. The settings of the engine, videos, and comparing a run with a device are in [petasos for e2e](https://github.com/kazutoyo/petasos/blob/main/adapters/e2e/README.md). To add e2e to an app, ask the user first.
 
-Check a new test once by breaking what it checks, such as an answer in `network.mts`. It has to fail. The clock is virtual, so never add real waits. To see a screen in a test, call `app.screenshot(name)` and open the file that the run prints.
+Check a new test once by breaking what it checks, such as an answer in `network.mts`. It has to fail. The clock is virtual, so never add real waits. To see a screen in a test, call `app.screenshot(name)` (saved as a safe readable filename like `01-empty.png` or Japanese labels, with collision suffixing and UUID fallback) and open the file that the run prints.
 
 ## When it fails
 

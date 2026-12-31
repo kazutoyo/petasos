@@ -27,6 +27,9 @@ test('storage', async ({ app, screen }) => {
   await app.clearState()
   await expect(email).toHaveValue('')
   await app.screenshot('cleared')
+  await app.screenshot('cleared')
+  await app.screenshot('01-初期状態')
+  await app.screenshot()
 })
 
 test('permissions', async ({ app, screen, device }) => {

@@ -36,12 +36,15 @@ After changing a screen or flow, run `npx petasos open` (or `npx petasos open my
 
 ## Machine-Readable Output
 
-Both `doctor` and `open` support `--json` so agents can parse diagnostics without scraping human-formatted output:
+Both `doctor` and `open` support `--json` so agents can parse diagnostics without scraping human-formatted output. `open` also accepts repeatable `--fill <target> <value>` and `--tap <target>` flags in order (with fill values redacted from logs and errors):
 
 ```bash
 npx petasos doctor --json
 npx petasos open --json --device iphone-17 --color-scheme dark
+npx petasos open --fill 'タスク' '牛乳' --tap '追加' --json
 ```
+
+Remember that `open` exercises your app against mocks and `petasos/network.mts`; report results as verified in petasos rather than on a physical device.
 
 ## Cloud / Offline Agent Environments
 

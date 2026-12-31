@@ -22,16 +22,19 @@ npx petasos doctor --json
 
 ## `petasos open [link] [options]`
 
-アプリをバンドルしてヘッドレスホストで起動し、画面の要素ツリーを表示して `petasos/build/<platform>.png` にスクリーンショットを保存します。
+アプリをバンドルしてヘッドレスホストで起動し、必要に応じて `--fill` / `--tap` を指定順に実行したうえで、最終的な要素ツリーを表示し、`petasos/build/<platform>.png` に最終スクリーンショットを保存します。
 
 | オプション | 説明 |
 |---|---|
+| `--fill <target> <value>` | `--tap` と組み合わせて指定順に何度でも指定可能。画面に表示されている編集可能な入力欄（`textbox`/`searchbox`、無効・編集不可は除外）を `testID`・アクセシビリティラベル・テキスト・`placeholder` の完全一致で特定して入力します。見つからない場合・編集不可の場合・複数候補がある場合はエラーになります。入力値は診断ログやエラーから秘匿され、権限 `0600` の一時ファイルを介して受け渡した後に自動削除されます。 |
+| `--tap <target>` | `--fill` と組み合わせて指定順に何度でも指定可能。画面に表示されている要素を正確なテキスト・ラベル・`testID` で特定してタップします（入れ子の `Pressable`/`Text` は 1 つに解決し、別個の複数要素がある場合は曖昧エラーにします）。 |
 | `--platform ios\|android` | 対象プラットフォーム（既定: macOS は `ios`、それ以外は `android`）。 |
 | `--device <preset\|json>` | デバイスプリセット名（`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`）、または `width`・`height`・`scale`・`fontScale`・`insets` などを上書きする JSON オブジェクト。 |
 | `--color-scheme light\|dark` | 初期カラーテーマ（`Appearance` と Unistyles に反映）。 |
 | `--clock <iso\|ms>` | 仮想時計（`Date.now()` / `new Date()`）を ISO-8601 日時またはエポックミリ秒に固定。 |
 | `--initial-props <json>` | ルートコンポーネントに渡す `initialProps`（JSON オブジェクト）。 |
-| `--json` | 構造化 JSON（`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `unanswered`, `screen`）を標準出力に出力。 |
+| `--modules <spec>` | 組み込むランタイムモジュール（例: `core`, `all`, `expo,screens`, `-expo-ui`）。既定は `package.json` から自動検出。 |
+| `--json` | 構造化 JSON（`ok`, `platform`, `failed`, `screenshot`, `unsupported`, `empty`, `unanswered`, `logs`, `unhandledRejections`, `screen`）を標準出力に出力（操作が失敗した場合も最終ツリー・最終スクリーンショット・レポートを保持します）。 |
 | `--allow-mismatch` | 調査用として、C++ ライブラリのバージョンや feature flag の不一致エラーを一時的に無視（`PETASOS_ALLOW_MISMATCH=1` と同等）。 |
 
 ### 使用例
@@ -40,12 +43,17 @@ npx petasos doctor --json
 # iPhone SE・ダークモード・固定日時で開く
 npx petasos open --device iphone-se --color-scheme dark --clock 2026-06-01T12:00:00Z
 
+# 入力とタップを順に実行して最終画面を JSON で確認する（日本語ターゲット対応）
+npx petasos open myapp://tasks --fill 'タスク' '牛乳' --tap '追加' --json
+
 # ネイティブ組み込みアプリ向けに initialProps を渡して開く
 npx petasos open --initial-props '{"screen":"settings"}'
 
 # コーディングエージェント向けに JSON 形式で出力する
 npx petasos open myapp://profile --json
 ```
+
+> **注意:** `petasos open` はネイティブモックと `petasos/network.mts` を用いたヘッドレスホスト上で動作します。モックの再現精度や OS 標準 UI・実機特有の挙動までは保証しないため、重要な確認はシミュレータ・エミュレータ・実機と併用してください。
 
 ## `petasos build [options]`
 

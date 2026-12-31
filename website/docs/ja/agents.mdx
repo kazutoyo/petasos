@@ -36,12 +36,15 @@ npx skills add kazutoyo/petasos -y
 
 ## 機械可読な JSON 出力
 
-`doctor` と `open` は `--json` オプションに対応しているため、エージェントがテキスト出力を自前で解析せずに診断結果を取得できます。
+`doctor` と `open` は `--json` オプションに対応しているため、エージェントがテキスト出力を自前で解析せずに診断結果を取得できます。`open` では `--fill <target> <value>` と `--tap <target>` を順に繰り返し指定でき、入力値は診断ログやエラーから秘匿されます。
 
 ```bash
 npx petasos doctor --json
 npx petasos open --json --device iphone-17 --color-scheme dark
+npx petasos open --fill 'タスク' '牛乳' --tap '追加' --json
 ```
+
+`open` はモックと `petasos/network.mts` を用いた検証であり、モックの再現精度や実機挙動そのものの保証ではないため、実機検証ではなく petasos での確認である旨を明記してください。
 
 ## クラウド／オフライン環境での利用
 

@@ -62,11 +62,15 @@ What is on the ios screen:
 Screenshot: petasos/build/ios.png
 ```
 
-`open` bundles the app every time, so it never shows old code. Give it a link to see another screen. It opens iOS on a Mac and Android on Linux, because Apple's fonts only come with macOS. To choose:
+`open` bundles the app every time, so it never shows old code. Give it a link to see another screen, or repeat `--fill <target> <value>` and `--tap <target>` in order to inspect an interactive state. It opens iOS on a Mac and Android on Linux, because Apple's fonts only come with macOS. To choose:
 
 ```bash
 npx petasos open myapp://settings --platform android
+npx petasos open --fill 'Email' 'alex@example.com' --tap 'Log in'
+npx petasos open --fill 'タスク' '牛乳' --tap '追加'
 ```
+
+Targets match exact visible accessible text, label, `testID`, or (for `--fill`) editable input placeholder, and fail if missing or ambiguous. Fill values are kept out of diagnostic logs and errors. Because `open` runs in the headless host with mocked native modules and `petasos/network.mts`, verify real native behavior, mock fidelity, and visual appearance on a simulator or physical device before shipping.
 
 If the app uses native modules that petasos lacks, `open` names them and ends with an error, until they have [a mock](#native-modules).
 
@@ -143,7 +147,7 @@ export default {
 npx e2e run --target petasos
 ```
 
-e2e then bundles the app and runs the tests with petasos. The answers in `petasos/network.mts` only work in petasos. To run the same tests on a device, the app needs a test server that answers alike. [petasos for e2e](adapters/e2e/README.md) explains the options, videos, and comparing a run with a device.
+e2e then bundles the app and runs the tests with petasos. `app.screenshot('01-empty')` saves readable Unicode filenames such as `01-empty.png` (avoiding path traversal and collisions, with UUID fallback when unlabeled). The answers in `petasos/network.mts` only work in petasos. To run the same tests on a device, the app needs a test server that answers alike. [petasos for e2e](adapters/e2e/README.md) explains the options, screenshots, videos, and comparing a run with a device.
 
 e2e sends anonymous usage data after a run. `E2E_TELEMETRY_DISABLED=1` turns that off.
 

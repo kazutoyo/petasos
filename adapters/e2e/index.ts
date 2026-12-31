@@ -9,6 +9,7 @@ import {
 } from '@e2e-dev/core/engine'
 import type { Network } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
+import { reserveScreenshotFile } from './screenshot.ts'
 import { requireHost, testerIn } from '../../src/host.mjs'
 import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
 import { bundlePathOf, defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
@@ -454,12 +455,16 @@ export function petasos(options: PetasosOptions = {}) {
       restart: context => restart(context), reset: context => restart(context, true),
     },
     artifacts: {
-      async screenshot(_label, context) {
+      async screenshot(label, context) {
         // The host draws no text inside inputs, so a password cannot show up here.
-        const file = crypto.randomUUID() + '.png'
-        mkdirSync(attempt.artifactsDir, { recursive: true })
-        await host.request('screenshot', resolve(attempt.artifactsDir, file), context)
-        return file
+        const { file, fullPath } = reserveScreenshotFile(attempt.artifactsDir, label)
+        try {
+          await host.request('screenshot', fullPath, context)
+          return file
+        } catch (error) {
+          rmSync(fullPath, { force: true })
+          throw error
+        }
       },
       // The video plays in the app's time, as it would look on a phone, and not in the shorter time the test took.
       async startVideo(context) {

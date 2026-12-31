@@ -72,10 +72,13 @@ export function network(request: Request) {
 }
 ```
 
-## 権限ダイアログと動画録画
+## スクリーンショット・権限ダイアログ・動画録画
 
+- **ラベル付きスクリーンショット:** `app.screenshot(label)` は、アテンプトの成果物ディレクトリ配下に安全で読みやすい Unicode ファイル名で PNG を保存します（例: `app.screenshot('01-empty')` → `01-empty.png`、`app.screenshot('01-初期状態')` → `01-初期状態.png`）。パス区切りや `..` によるパストラバーサルは無害化され、既存ファイル・シンボリックリンク・並列実行時の同名衝突は `-2.png` などの連番で回避されます。ラベル省略時や無効なラベル時は `<uuid>.png` にフォールバックします。
 - **権限:** ターゲットの `app.permissions`（`grant`, `deny`, `reset`, `'all'`）で指定するか、テスト内で `device.openApp(bundleId, { relaunch: true, permissions })` と `device.alert('accept' | 'dismiss')` を使います。
 - **録画:** `npx e2e run --target petasos --video on` でテストを録画できます（`ffmpeg` が必要です）。録画された動画は実時間ではなく、アプリ内の仮想時間に合わせて再生されます。
+
+> **モックの再現精度と実機検証について:** petasos はネイティブモックと `petasos/network.mts` を用いて高速に検証します。モックと実機ネイティブ実装の差異や OS 描画までは検出できないため、シミュレータ・エミュレータ・実機でのテストと併用してください。
 
 ## CI での実行
 
