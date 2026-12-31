@@ -1,7 +1,7 @@
 // Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through adapters/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
 import {answer} from './network.mjs';
-import {formatOpenTargetError, redactStepArg, resolveOpenTarget, sanitizeFillError} from './open-actions.mjs';
+import {formatOpenTargetError, redactFillValues, redactStepArg, resolveOpenTarget, sanitizeFillError} from './open-actions.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -89,6 +89,16 @@ async function waitForOpenTarget(target, kind, timeout = 3000) {
     if (t >= timeout) throw new Error(formatOpenTargetError(res, target, kind));
   }
 }
+const submittedFillValues = new Set();
+function rememberFillValue(name, arg) {
+  if (name === 'openFill' && typeof arg?.value === 'string' && arg.value.length > 0) {
+    submittedFillValues.add(arg.value);
+  } else if ((name === 'fill' || name === 'type') && typeof arg?.text === 'string' && arg.text.length > 0) {
+    submittedFillValues.add(arg.text);
+  } else if (name === 'inputText' && typeof arg === 'string' && arg.length > 0) {
+    submittedFillValues.add(arg);
+  }
+}
 const steps = {
   assertVisible: async sel => { await waitFor(sel); },
   assertNotVisible: async sel => { await waitFor(sel, false); },
@@ -96,6 +106,7 @@ const steps = {
   openTap: async ({target}) => call('perform', {id: (await waitForOpenTarget(target, 'tap')).id, kind: 'tap'}),
   openFill: async ({target, value}) => {
     const node = await waitForOpenTarget(target, 'fill');
+    if (typeof value === 'string' && value.length > 0) submittedFillValues.add(value);
     try {
       return await call('fill', {id: node.id, text: value});
     } catch (err) {
@@ -126,15 +137,16 @@ for (const [name, arg, meta] of flow) {
   const t = performance.now();
   let error;
   try {
+    if (name !== 'openFill') rememberFillValue(name, arg);
     const value = await (steps[name] ? steps[name](arg) : call(name, arg));
     if (name === 'launch') launched = true;
     if (name === 'report') console.log(JSON.stringify({__petasosReport: true, ...value, unanswered: [...unanswered], logs, ...(logsDropped && {logsDropped})}));
     if (name === 'observe') print(value.root);
-  } catch (e) { error = e; failed++; }
+  } catch (e) { error = sanitizeFillError(e, submittedFillValues); failed++; }
   first ??= performance.now() - t0;
   const shownArg = redactStepArg(name, arg);
   if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name}${shownArg ? ' ' + shownArg : ''}${error ? '\n' + error.message : ''}`);
-  if (shots && !hostStopped()) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${e.message.split('\n')[0]}`));
+  if (shots && !hostStopped()) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${redactFillValues(e.message, submittedFillValues).split('\n')[0]}`));
   if (error && hostStopped()) break;
 }
 const totalMs = performance.now() - t0;

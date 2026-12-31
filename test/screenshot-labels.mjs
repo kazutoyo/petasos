@@ -1,6 +1,6 @@
 // Focused tests for e2e adapter labeled screenshots: Unicode, traversal avoidance, collisions, symlinks, UUID fallback.
 import assert from 'node:assert/strict';
-import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
 import {petasos} from '../adapters/e2e/index.ts';
@@ -105,17 +105,21 @@ process.stdin.on('data', chunk => {
     const [, cmd, raw] = m;
     const arg = raw === 'undefined' ? undefined : JSON.parse(raw);
     if (cmd === 'screenshot') {
-      if (String(arg).endsWith('fail-shot.png')) {
+      if (process.env.SHOT_MODE === 'fail') {
         console.log(JSON.stringify({type: 'lc', ok: false, code: 'INTERNAL', error: 'screenshot failed'}));
         console.log(JSON.stringify({type: 'repl-eval-complete'}));
         continue;
       }
       const id = ++count;
+      const delayMs = Number(process.env.SHOT_DELAY_MS ?? '15');
+      const payload = process.env.SHOT_PAYLOAD
+        ? Buffer.from(process.env.SHOT_PAYLOAD, 'utf8')
+        : Buffer.from(${JSON.stringify(PNG_1X1)}, 'base64');
       setTimeout(() => {
-        writeFileSync(arg, Buffer.from(${JSON.stringify(PNG_1X1)}, 'base64'));
+        writeFileSync(arg, payload);
         console.log(JSON.stringify({type: 'lc', ok: true, value: {id}, virtualMs: 0, inFlight: 0}));
         console.log(JSON.stringify({type: 'repl-eval-complete'}));
-      }, 15);
+      }, delayMs);
     } else if (cmd === 'report') {
       console.log(JSON.stringify({type: 'lc', ok: true, value: {unsupported: []}, virtualMs: 0, inFlight: 0}));
       console.log(JSON.stringify({type: 'repl-eval-complete'}));
@@ -159,9 +163,47 @@ process.stdin.on('data', chunk => {
       assert.equal(bytes.toString('hex', 0, 8), '89504e470d0a1a0a');
     }
 
-    // Failed screenshot cleans up its reserved placeholder file
-    await assert.rejects(e1.artifacts.screenshot('fail-shot', op()), /screenshot failed/);
+    // Failed screenshot leaves no placeholder file in artifactsDir
+    const eFail = petasos({tester: fakeTester, bundle: join(dir, 'dummy.hbc'), platform: 'ios', env: {SHOT_MODE: 'fail'}});
+    const ctxFail = {signal: AbortSignal.timeout(10_000), artifactsDir, appLog() {}};
+    await eFail.startAttempt(ctxFail);
+    await assert.rejects(eFail.artifacts.screenshot('fail-shot', op()), /screenshot failed/);
     assert.equal(existsSync(join(artifactsDir, 'fail-shot.png')), false);
+    await eFail.endAttempt(ctxFail);
+
+    // 4. Late host write after caller timeout must NOT overwrite another adapter's published screenshot
+    const raceArtifactsDir = join(dir, 'race-artifacts');
+    mkdirSync(raceArtifactsDir, {recursive: true});
+    const slowAdapter = petasos({
+      tester: fakeTester,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {SHOT_DELAY_MS: '180', SHOT_PAYLOAD: 'SLOW'},
+    });
+    const fastAdapter = petasos({
+      tester: fakeTester,
+      bundle: join(dir, 'dummy.hbc'),
+      platform: 'ios',
+      env: {SHOT_DELAY_MS: '0', SHOT_PAYLOAD: 'FAST'},
+    });
+    const slowCtx = {signal: AbortSignal.timeout(10_000), artifactsDir: raceArtifactsDir, appLog() {}};
+    const fastCtx = {signal: AbortSignal.timeout(10_000), artifactsDir: raceArtifactsDir, appLog() {}};
+    await Promise.all([slowAdapter.startAttempt(slowCtx), fastAdapter.startAttempt(fastCtx)]);
+    try {
+      await assert.rejects(
+        slowAdapter.artifacts.screenshot('same', {signal: AbortSignal.timeout(10_000), timeoutMs: 40}),
+        err => err?.code === 'OPERATION_TIMEOUT',
+      );
+      const fastFile = await fastAdapter.artifacts.screenshot('same', op());
+      assert.equal(fastFile, 'same.png');
+      assert.equal(readFileSync(join(raceArtifactsDir, fastFile), 'utf8'), 'FAST');
+      // Wait for slowAdapter's host to finish its late write
+      await new Promise(r => setTimeout(r, 260));
+      assert.equal(readFileSync(join(raceArtifactsDir, fastFile), 'utf8'), 'FAST');
+      assert.deepEqual(readdirSync(raceArtifactsDir), ['same.png']);
+    } finally {
+      await Promise.all([slowAdapter.endAttempt(slowCtx), fastAdapter.endAttempt(fastCtx)]);
+    }
 
     await Promise.all([e1.endAttempt(ctx1), e2.endAttempt(ctx2)]);
   } finally {

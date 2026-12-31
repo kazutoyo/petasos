@@ -26,8 +26,8 @@ Bundles the app, opens it in the headless host, optionally executes repeatable `
 
 | Option | Description |
 |---|---|
-| `--fill <target> <value>` | Repeatable in order with `--tap`. Matches an exact visible editable input (`textbox`/`searchbox`, excluding disabled/non-editable inputs) by `testID`, accessible label, text, or placeholder, and fills it. Fails on missing, non-editable, or ambiguous targets. Fill values are omitted/redacted from diagnostic logs and errors and passed through a temporary `0600` handoff file that is cleaned up after the run. |
-| `--tap <target>` | Repeatable in order with `--fill`. Taps a unique visible element matching exact accessible text, label, or `testID` (disambiguating nested `Pressable`/`Text` hierarchies while failing on separate ambiguous targets). |
+| `--fill <target> <value>` | Repeatable in order with `--tap`. Matches an exact visible editable input (`textbox`/`searchbox`, excluding disabled/non-editable inputs) by `testID`, accessible label, text, or placeholder (placeholder matching applies to `--fill` only), and fills it. Fails on missing, non-editable, or ambiguous targets. Runner step arguments and caught step errors redact fill values, and values are passed through a temporary `0600` handoff file that is cleaned up after the run. App-generated logs/warnings, screenshots, and shell history may still expose filled values — use test data. |
+| `--tap <target>` | Repeatable in order with `--fill`. Taps a unique visible element matching exact accessible text, label, or `testID` (does not match placeholders; disambiguates nested `Pressable`/`Text` hierarchies while failing on separate ambiguous targets). |
 | `--platform ios\|android` | Target platform (defaults to `ios` on macOS, `android` on Linux). |
 | `--device <preset\|json>` | Named preset (`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`) or a JSON object overriding `width`, `height`, `scale`, `fontScale`, `insets`, etc. |
 | `--color-scheme light\|dark` | Sets the initial system color scheme (`Appearance` & Unistyles). |

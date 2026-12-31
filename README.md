@@ -70,7 +70,7 @@ npx petasos open --fill 'Email' 'alex@example.com' --tap 'Log in'
 npx petasos open --fill 'タスク' '牛乳' --tap '追加'
 ```
 
-Targets match exact visible accessible text, label, `testID`, or (for `--fill`) editable input placeholder, and fail if missing or ambiguous. Fill values are kept out of diagnostic logs and errors. Because `open` runs in the headless host with mocked native modules and `petasos/network.mts`, verify real native behavior, mock fidelity, and visual appearance on a simulator or physical device before shipping.
+Targets match exact visible accessible text, label, `testID`, or (for `--fill` only) editable input placeholder, and fail if missing or ambiguous. Runner step arguments and caught step errors redact fill values, while app-generated console logs/warnings, screenshots, and shell history can still contain input — use test data. Because `open` runs in the headless host with mocked native modules and `petasos/network.mts`, verify real native behavior, mock fidelity, and visual appearance on a simulator or physical device before shipping.
 
 If the app uses native modules that petasos lacks, `open` names them and ends with an error, until they have [a mock](#native-modules).
 

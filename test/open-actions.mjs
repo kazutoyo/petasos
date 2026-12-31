@@ -9,6 +9,7 @@ import {
   createOpenActionsFile,
   formatOpenTargetError,
   parseOpenArgs,
+  redactFillValues,
   redactStepArg,
   resolveOpenTarget,
   sanitizeFillError,
@@ -123,6 +124,30 @@ const cli = join(root, 'src/cli.mjs');
           {id: '44', role: 'text', text: '複製', rect: rect(660), states: {hidden: false}, children: []},
         ]},
       ]},
+      // Android-style single button labeled "Save" containing TWO plain text children displaying "Save"
+      {id: '50', role: 'button', name: 'Save', rect: rect(710), states: {hidden: false}, children: [
+        {id: '51', role: 'text', text: 'Save', rect: rect(715), states: {hidden: false}, children: []},
+        {id: '52', role: 'text', text: 'Save', rect: rect(725), states: {hidden: false}, children: []},
+      ]},
+      // Single button without explicit label (Android spoken name joins repeated text children)
+      {id: '53', role: 'button', name: 'Apply, Apply', rect: rect(770), states: {hidden: false}, children: [
+        {id: '54', role: 'text', text: 'Apply', rect: rect(775), states: {hidden: false}, children: []},
+        {id: '55', role: 'text', text: 'Apply', rect: rect(785), states: {hidden: false}, children: []},
+      ]},
+      // Non-interactive container with TWO plain text children must remain ambiguous
+      {id: '56', role: 'generic', name: '二連', rect: rect(830), states: {hidden: false}, children: [
+        {id: '57', role: 'text', text: '二連', rect: rect(835), states: {hidden: false}, children: []},
+        {id: '58', role: 'text', text: '二連', rect: rect(845), states: {hidden: false}, children: []},
+      ]},
+      // Two separate buttons that each contain repeated text children must stay ambiguous (2 buttons, not 4 texts)
+      {id: '60', role: 'button', name: '保存', rect: rect(890), states: {hidden: false}, children: [
+        {id: '61', role: 'text', text: '保存', rect: rect(895), states: {hidden: false}, children: []},
+        {id: '62', role: 'text', text: '保存', rect: rect(905), states: {hidden: false}, children: []},
+      ]},
+      {id: '63', role: 'button', name: '保存', rect: rect(950), states: {hidden: false}, children: [
+        {id: '64', role: 'text', text: '保存', rect: rect(955), states: {hidden: false}, children: []},
+        {id: '65', role: 'text', text: '保存', rect: rect(965), states: {hidden: false}, children: []},
+      ]},
     ],
   };
 
@@ -154,15 +179,35 @@ const cli = join(root, 'src/cli.mjs');
   assert.equal(tapContainerDup.status, 'ambiguous');
   assert.deepEqual(tapContainerDup.candidates.map(c => c.node.id), ['41', '43']);
 
+  // Repeated plain text children inside ONE interactive button collapse to that single button
+  const tapSave = resolveOpenTarget(tree, 'Save', {kind: 'tap'});
+  assert.equal(tapSave.status, 'ok');
+  assert.equal(tapSave.entry.node.id, '50');
+
+  const tapApply = resolveOpenTarget(tree, 'Apply', {kind: 'tap'});
+  assert.equal(tapApply.status, 'ok');
+  assert.equal(tapApply.entry.node.id, '53');
+
+  // Repeated plain text children under a non-interactive container stay ambiguous
+  const tapNonInteractiveDup = resolveOpenTarget(tree, '二連', {kind: 'tap'});
+  assert.equal(tapNonInteractiveDup.status, 'ambiguous');
+  assert.deepEqual(tapNonInteractiveDup.candidates.map(c => c.node.id), ['57', '58']);
+
+  // Two separate buttons each containing repeated text children stay ambiguous with 2 button candidates
+  const tapTwoRichBtns = resolveOpenTarget(tree, '保存', {kind: 'tap'});
+  assert.equal(tapTwoRichBtns.status, 'ambiguous');
+  assert.deepEqual(tapTwoRichBtns.candidates.map(c => c.node.id), ['60', '63']);
+
   // `--fill` filters editable inputs: ignores sibling Text("メール") and picks TextInput(11)
   const fillEmail = resolveOpenTarget(tree, 'メール', {kind: 'fill'});
   assert.equal(fillEmail.status, 'ok');
   assert.equal(fillEmail.entry.node.id, '11');
 
-  // `--fill` matches by placeholder and searchbox role
+  // `--fill` matches by placeholder and searchbox role; `--tap` does NOT match placeholders
   const fillSearch = resolveOpenTarget(tree, '検索', {kind: 'fill'});
   assert.equal(fillSearch.status, 'ok');
   assert.equal(fillSearch.entry.node.id, '15');
+  assert.equal(resolveOpenTarget(tree, '検索', {kind: 'tap'}).status, 'missing');
 
   const searchForm = {children: [fillSearch.entry.node, {id: 'submit', role: 'button', name: '検索'}]};
   assert.equal(resolveOpenTarget(searchForm, '検索', {kind: 'tap'}).entry.node.id, 'submit');
@@ -199,6 +244,14 @@ const cli = join(root, 'src/cli.mjs');
     assert.equal(sanitizeFillError(new Error(`echo: ${value}`), value).message, value ? 'echo: [redacted]' : 'echo: ');
   }
   assert.equal(sanitizeFillError(new Error('rejected MySecret! here'), 'MySecret!').message, 'rejected [redacted] here');
+  assert.equal(
+    redactFillValues('bad password123 and pass with e', ['pass', 'password123', 'e']),
+    'bad [redacted] and [redacted] with [redacted]',
+  );
+  assert.equal(
+    sanitizeFillError(new Error('crash: pass + password123'), new Set(['pass', 'password123'])).message,
+    'crash: [redacted] + [redacted]',
+  );
   assert.equal(selectFinalScreenshot(['01-launch.png', '08-observe.png', '09-openTap.png', '10-observe.png', '11-report.png']), '10-observe.png');
   assert.equal(selectFinalScreenshot(['01-launch.png', '99-observe.png', '100-observe.png', '101-report.png']), '100-observe.png');
   assert.equal(selectFinalScreenshot(['01-launch.png', '02-openTap.png']), '02-openTap.png');
@@ -230,7 +283,7 @@ const cli = join(root, 'src/cli.mjs');
   writeFileSync(tester, `#!/usr/bin/env node
 import {writeFileSync} from 'node:fs';
 const events = [];
-const state = {title: '', secret: '', items: [], shotCount: 0, link: null, sawActionsEnv: 'PETASOS_OPEN_ACTIONS_FILE' in process.env};
+const state = {title: '', secret: '', items: [], shotCount: 0, link: null, crashedError: null, sawActionsEnv: 'PETASOS_OPEN_ACTIONS_FILE' in process.env};
 const saveLog = () => writeFileSync(${JSON.stringify(logFile)}, JSON.stringify({sawActionsEnv: state.sawActionsEnv, events}));
 const rect = (y = 0) => ({x: 20, y, width: 200, height: 48});
 function makeTree() {
@@ -277,6 +330,10 @@ process.stdin.on('data', chunk => {
       console.log(JSON.stringify(ok ? {type: 'lc', ok: true, value: payload, virtualMs: 16, inFlight: 0} : {type: 'lc', ok: false, ...payload, virtualMs: 16, inFlight: 0}));
       console.log(JSON.stringify({type: 'repl-eval-complete'}));
     };
+    if (state.crashedError && cmd !== 'report' && cmd !== 'screenshot') {
+      reply(false, {code: 'APP_CRASHED', error: state.crashedError, stack: 'at crash'});
+      continue;
+    }
     if (cmd === 'launch') {
       state.link = arg.url;
       console.log(JSON.stringify({type: 'console-log', level: 'warning', message: 'Sample launch warning'}));
@@ -286,6 +343,11 @@ process.stdin.on('data', chunk => {
     } else if (cmd === 'fill') {
       if (arg.text === 'TRIGGER_HOST_ECHO_SECRET_999') {
         reply(false, {code: 'INTERNAL', error: 'host failed for ' + arg.text, stack: 'at fill'});
+        continue;
+      }
+      if (arg.text === 'TRIGGER_PERSISTENT_CRASH_SECRET_888') {
+        state.crashedError = 'fatal app crash on ' + arg.text;
+        reply(false, {code: 'APP_CRASHED', error: state.crashedError, stack: 'at fill'});
         continue;
       }
       if (arg.id === '2') state.title = arg.text;
@@ -308,8 +370,10 @@ process.stdin.on('data', chunk => {
 `);
   chmodSync(tester, 0o755);
 
-  const env = {...process.env, PETASOS_RN: fakeHost};
-  const beforeTmp = new Set(readdirSync(tmpdir()).filter(n => n.startsWith('petasos-open-')));
+  const privateTmp = join(appDir, 'tmp');
+  mkdirSync(privateTmp, {recursive: true});
+  const env = {...process.env, PETASOS_RN: fakeHost, TMPDIR: privateTmp, TMP: privateTmp, TEMP: privateTmp};
+  const beforeTmp = new Set(readdirSync(privateTmp).filter(n => n.startsWith('petasos-open-')));
   try {
     // 4a. Happy path: link + repeatable fill/tap in order, Japanese nested Pressable/Text, JSON output, final screenshot
     const okRes = spawnSync(process.execPath, [
@@ -401,8 +465,22 @@ process.stdin.on('data', chunk => {
     assert.equal(hostErrJson.logs.length, 1);
     assert.equal(hostErrJson.screenshot, 'petasos/build/android.png');
 
-    // Verify no leftover temp handoff dirs
-    const afterTmp = readdirSync(tmpdir()).filter(n => n.startsWith('petasos-open-') && !beforeTmp.has(n));
+    // 4f. Persistent crash repeating filled secret in recovery `observe`: redacted across both steps!
+    const crashRes = spawnSync(process.execPath, [
+      cli, 'open', '--platform', 'android', '--fill', 'タスク入力', 'TRIGGER_PERSISTENT_CRASH_SECRET_888', '--json',
+    ], {cwd: appDir, env, encoding: 'utf8'});
+    assert.equal(crashRes.status, 1);
+    assert.ok(!crashRes.stdout.includes('TRIGGER_PERSISTENT_CRASH_SECRET_888'), 'fill value leaked from recovery observe error');
+    assert.ok(!crashRes.stderr.includes('TRIGGER_PERSISTENT_CRASH_SECRET_888'), 'fill value leaked to stderr from recovery observe error');
+    const crashJson = JSON.parse(crashRes.stdout);
+    assert.equal(crashJson.failed, true);
+    assert.equal(crashJson.logs.length, 1);
+    assert.equal(crashJson.screenshot, 'petasos/build/android.png');
+    assert.ok(crashJson.screen.some(l => l.includes('FAIL') && l.includes('observe')), `expected recovery observe failure: ${JSON.stringify(crashJson.screen)}`);
+    assert.ok(crashJson.screen.filter(l => l.includes('fatal app crash on [redacted]')).length >= 2, `expected redacted crash in fill and recovery observe: ${JSON.stringify(crashJson.screen)}`);
+
+    // Verify no leftover temp handoff dirs inside this test's isolated tmpdir
+    const afterTmp = readdirSync(privateTmp).filter(n => n.startsWith('petasos-open-') && !beforeTmp.has(n));
     assert.deepEqual(afterTmp, [], `leftover petasos-open temp dirs: ${JSON.stringify(afterTmp)}`);
   } finally {
     rmSync(appDir, {recursive: true, force: true});

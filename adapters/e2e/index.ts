@@ -82,6 +82,7 @@ export function petasos(options: PetasosOptions = {}) {
   let host: ReturnType<typeof spawnHost>
   let lastRead: number | undefined
   let video: { frames: string, startedAt: string } | undefined
+  let screenshotStageDir: string | undefined
   let snapshot: EngineSnapshot | undefined
   let observeSeq = 0
   let hostGen = 0
@@ -188,6 +189,8 @@ export function petasos(options: PetasosOptions = {}) {
     await host?.stop()
     if (video) rmSync(video.frames, { recursive: true, force: true })
     video = undefined
+    if (screenshotStageDir) rmSync(screenshotStageDir, { recursive: true, force: true })
+    screenshotStageDir = undefined
     if (files) rmSync(files, { recursive: true, force: true })
     files = undefined
   }
@@ -457,14 +460,25 @@ export function petasos(options: PetasosOptions = {}) {
     artifacts: {
       async screenshot(label, context) {
         // The host draws no text inside inputs, so a password cannot show up here.
-        const { file, fullPath } = reserveScreenshotFile(attempt.artifactsDir, label)
+        // Capture to a unique private staging file and publish into artifactsDir only after
+        // the host finishes, so a timed-out host completing late can never overwrite another artifact.
+        screenshotStageDir ??= mkdtempSync(join(tmpdir(), 'petasos-shots-'))
+        const stagePath = join(screenshotStageDir, `${crypto.randomUUID()}.png`)
         try {
-          await host.request('screenshot', fullPath, context)
-          return file
+          await host.request('screenshot', stagePath, context)
         } catch (error) {
-          rmSync(fullPath, { force: true })
+          if (!(error instanceof EngineError && error.code === 'OPERATION_TIMEOUT')) {
+            rmSync(stagePath, { force: true })
+          }
           throw error
         }
+        let data: Buffer
+        try {
+          data = readFileSync(stagePath)
+        } finally {
+          rmSync(stagePath, { force: true })
+        }
+        return reserveScreenshotFile(attempt.artifactsDir, label, data).file
       },
       // The video plays in the app's time, as it would look on a phone, and not in the shorter time the test took.
       async startVideo(context) {

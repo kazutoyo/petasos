@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, mkdirSync, openSync } from 'node:fs'
+import { closeSync, constants, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 
 const MAX_STEM_BYTES = 120
@@ -32,24 +32,36 @@ export function sanitizeScreenshotStem(label: string | undefined): string | unde
   return out
 }
 
-function tryReserve(baseDir: string, file: string): string | undefined {
+function tryReserve(baseDir: string, file: string, data?: Uint8Array): string | undefined {
   if (!file || file === '.' || file === '..' || file.includes('/') || file.includes('\\') || file.includes('\0') || basename(file) !== file) {
     return undefined
   }
   const fullPath = resolve(baseDir, file)
   if (dirname(fullPath) !== baseDir) return undefined
+  let fd: number
   try {
-    const fd = openSync(fullPath, RESERVE_FLAGS, 0o600)
-    closeSync(fd)
-    return fullPath
+    fd = openSync(fullPath, RESERVE_FLAGS, 0o600)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code
     if (code === 'EEXIST' || code === 'ELOOP' || code === 'EISDIR') return undefined
     throw error
   }
+  let closed = false
+  try {
+    if (data !== undefined) writeFileSync(fd, data)
+    closeSync(fd)
+    closed = true
+    return fullPath
+  } catch (error) {
+    if (!closed) {
+      try { closeSync(fd) } catch {}
+    }
+    rmSync(fullPath, { force: true })
+    throw error
+  }
 }
 
-export function reserveScreenshotFile(artifactsDir: string, label: string | undefined): { file: string, fullPath: string } {
+export function reserveScreenshotFile(artifactsDir: string, label: string | undefined, data?: Uint8Array): { file: string, fullPath: string } {
   const baseDir = resolve(artifactsDir)
   mkdirSync(baseDir, { recursive: true })
 
@@ -57,14 +69,14 @@ export function reserveScreenshotFile(artifactsDir: string, label: string | unde
   if (stem) {
     for (let i = 1; i <= MAX_SUFFIX_ATTEMPTS; i++) {
       const file = i === 1 ? `${stem}.png` : `${stem}-${i}.png`
-      const fullPath = tryReserve(baseDir, file)
+      const fullPath = tryReserve(baseDir, file, data)
       if (fullPath) return { file, fullPath }
     }
   }
 
   for (let i = 0; i < MAX_UUID_ATTEMPTS; i++) {
     const file = `${randomUUID()}.png`
-    const fullPath = tryReserve(baseDir, file)
+    const fullPath = tryReserve(baseDir, file, data)
     if (fullPath) return { file, fullPath }
   }
   throw new Error('Could not reserve a unique screenshot filename in artifactsDir')

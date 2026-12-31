@@ -155,9 +155,15 @@ function pickChainTarget(chain, target) {
   return leaf;
 }
 
+/** @param {TreeEntry} entry */
+function isInteractiveEntry(entry) {
+  return typeof entry.node.role === 'string' && INTERACTIVE_ROLES.has(entry.node.role);
+}
+
 /**
- * Collapse ancestor-descendant chains (such as nested Pressable -> Text) into distinct logical targets,
- * while preserving genuinely separate targets (including sibling targets under a matching container) as distinct.
+ * Collapse ancestor-descendant chains (such as nested Pressable -> Text) and repeated matching
+ * text children under the same interactive ancestor into distinct logical targets, while
+ * preserving genuinely separate targets (including sibling buttons under a non-interactive container).
  * @param {TreeEntry[]} matches
  * @param {string} target
  * @returns {TreeEntry[]}
@@ -171,11 +177,23 @@ function collapseNestedMatches(matches, target) {
     const chain = [...leaf.ancestors.filter(a => matchSet.has(a)), leaf];
     return [pickChainTarget(chain, target)];
   }
-  return leaves.map(leaf => {
+  /** @type {TreeEntry[]} */
+  const resolved = [];
+  const seen = new Set();
+  for (const leaf of leaves) {
     const ownAncestors = leaf.ancestors.filter(a =>
       matchSet.has(a) && !leaves.some(other => other !== leaf && other.ancestors.includes(a)));
-    return pickChainTarget([...ownAncestors, leaf], target);
-  });
+    let picked = pickChainTarget([...ownAncestors, leaf], target);
+    if (picked === leaf && leaf.node.role === 'text') {
+      const interactive = leaf.ancestors.findLast(a => !a.hidden && isInteractiveEntry(a));
+      if (interactive) picked = interactive;
+    }
+    if (!seen.has(picked)) {
+      seen.add(picked);
+      resolved.push(picked);
+    }
+  }
+  return resolved;
 }
 
 /** @param {TreeEntry} entry */
@@ -280,16 +298,32 @@ export function redactStepArg(name, arg) {
   return JSON.stringify(arg);
 }
 
+const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
- * Ensure a caught error during `--fill` does not echo the fill value in its message.
- * @param {unknown} error
- * @param {string} value
+ * Redact submitted fill values from a diagnostic string in a single pass (longest values first).
+ * @param {string} text
+ * @param {Iterable<string>} values
  */
-export function sanitizeFillError(error, value) {
+export function redactFillValues(text, values) {
+  const raw = String(text);
+  const unique = [...new Set(Array.from(values).filter(v => typeof v === 'string' && v.length > 0))]
+    .sort((a, b) => b.length - a.length);
+  if (!unique.length) return raw;
+  const pattern = new RegExp(unique.map(escapeRegExp).join('|'), 'g');
+  return raw.replace(pattern, '[redacted]');
+}
+
+/**
+ * Ensure a caught step error does not echo submitted fill value(s) in its message.
+ * @param {unknown} error
+ * @param {string | Iterable<string>} values
+ */
+export function sanitizeFillError(error, values) {
   const raw = error instanceof Error ? error.message : String(error);
-  if (typeof value === 'string' && value.length > 0 && raw.includes(value)) {
-    return new Error(raw.replaceAll(value, '[redacted]'));
-  }
+  const list = typeof values === 'string' ? [values] : values;
+  const sanitized = redactFillValues(raw, list);
+  if (sanitized !== raw) return new Error(sanitized);
   return error instanceof Error ? error : new Error(raw);
 }
 

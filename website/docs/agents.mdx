@@ -36,7 +36,7 @@ After changing a screen or flow, run `npx petasos open` (or `npx petasos open my
 
 ## Machine-Readable Output
 
-Both `doctor` and `open` support `--json` so agents can parse diagnostics without scraping human-formatted output. `open` also accepts repeatable `--fill <target> <value>` and `--tap <target>` flags in order (with fill values redacted from logs and errors):
+Both `doctor` and `open` support `--json` so agents can parse diagnostics without scraping human-formatted output. `open` also accepts repeatable `--fill <target> <value>` and `--tap <target>` flags in order (placeholder matching applies to `--fill` only; runner step arguments and caught step errors redact fill values, while app-generated logs/warnings, screenshots, and shell history can still expose input — use test data):
 
 ```bash
 npx petasos doctor --json
