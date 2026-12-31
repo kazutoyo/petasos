@@ -164,11 +164,14 @@ const cli = join(root, 'src/cli.mjs');
   assert.equal(fillSearch.status, 'ok');
   assert.equal(fillSearch.entry.node.id, '15');
 
+  const searchForm = {children: [fillSearch.entry.node, {id: 'submit', role: 'button', name: '検索'}]};
+  assert.equal(resolveOpenTarget(searchForm, '検索', {kind: 'tap'}).entry.node.id, 'submit');
+
   // `--fill` does NOT match node.value
   const fillByVal = resolveOpenTarget(tree, 'secret-typed-val', {kind: 'fill'});
   assert.equal(fillByVal.status, 'missing');
   const missingMsg = formatOpenTargetError(fillByVal, 'secret-typed-val', 'fill');
-  assert.ok(!missingMsg.includes('secret-typed-val') || missingMsg.includes('"secret-typed-val"'));
+  assert.equal(missingMsg.split('secret-typed-val').length, 2, 'only the supplied target may appear');
 
   // `--fill` rejects disabled / non-editable inputs (direct and inherited)
   const fillReadonly = resolveOpenTarget(tree, '固定値', {kind: 'fill'});

@@ -111,11 +111,11 @@ export function isInputNode(node) {
 }
 
 /** @param {SemanticTreeNode} node @param {string} target */
-function matchesTarget(node, target) {
+function matchesTarget(node, target, allowPlaceholder = false) {
   if (node.testId === target) return true;
   if (node.text === target) return true;
   if (node.name === target) return true;
-  if (isInputNode(node) && node.placeholder === target) return true;
+  if (allowPlaceholder && isInputNode(node) && node.placeholder === target) return true;
   return false;
 }
 
@@ -206,11 +206,11 @@ export function resolveOpenTarget(root, target, {kind}) {
   const visible = entries.filter(e => !e.hidden);
   if (kind === 'fill') {
     const editableInputs = visible.filter(e => isInputNode(e.node) && !e.disabled);
-    const matchedEditable = collapseNestedMatches(editableInputs.filter(e => matchesTarget(e.node, target)), target);
+    const matchedEditable = collapseNestedMatches(editableInputs.filter(e => matchesTarget(e.node, target, true)), target);
     if (matchedEditable.length === 1) return {status: /** @type {const} */ ('ok'), entry: matchedEditable[0]};
     if (matchedEditable.length > 1) return {status: /** @type {const} */ ('ambiguous'), candidates: matchedEditable};
     const matchedDisabled = collapseNestedMatches(
-      visible.filter(e => isInputNode(e.node) && e.disabled && matchesTarget(e.node, target)),
+      visible.filter(e => isInputNode(e.node) && e.disabled && matchesTarget(e.node, target, true)),
       target,
     );
     if (matchedDisabled.length) return {status: /** @type {const} */ ('not-editable'), candidates: matchedDisabled, editableInputs};
@@ -225,7 +225,7 @@ export function resolveOpenTarget(root, target, {kind}) {
   if (matched.length === 1) return {status: /** @type {const} */ ('ok'), entry: matched[0]};
   if (matched.length > 1) return {status: /** @type {const} */ ('ambiguous'), candidates: matched};
   const visibleTargets = visible.filter(e =>
-    e.node.testId != null || e.node.text != null || e.node.name != null || (isInputNode(e.node) && e.node.placeholder != null));
+    e.node.testId != null || e.node.text != null || e.node.name != null);
   return {status: /** @type {const} */ ('missing'), visibleTargets};
 }
 

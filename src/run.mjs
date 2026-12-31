@@ -16,6 +16,10 @@ const t0 = performance.now();
 const childEnv = {...process.env};
 delete childEnv.PETASOS_OPEN_ACTIONS_FILE;
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit'], env: childEnv});
+const hostStopped = () => child.exitCode != null || child.signalCode != null || child.stdin.destroyed;
+child.stdin.on('error', error => {
+  if (!('code' in error) || error.code !== 'EPIPE') throw error;
+});
 const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0, logsDropped = 0;
 const MAX_LOGS = 200;
@@ -118,7 +122,7 @@ function print(n, indent = '') {
 let failed = 0, first, shot = 0, launched = false;
 if (shots) mkdirSync(shots, {recursive: true});
 for (const [name, arg, meta] of flow) {
-  if (failed && name !== 'report' && !(meta?.onFailure && launched && child.exitCode == null)) continue;
+  if (failed && name !== 'report' && !(meta?.onFailure && launched && !hostStopped())) continue;
   const t = performance.now();
   let error;
   try {
@@ -130,8 +134,8 @@ for (const [name, arg, meta] of flow) {
   first ??= performance.now() - t0;
   const shownArg = redactStepArg(name, arg);
   if (!quiet || error) console.log(`${error ? 'FAIL' : 'ok  '} ${(performance.now() - t).toFixed(1).padStart(7)}ms  ${name}${shownArg ? ' ' + shownArg : ''}${error ? '\n' + error.message : ''}`);
-  if (shots) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${e.message.split('\n')[0]}`));
-  if (error && child.exitCode != null) break;
+  if (shots && !hostStopped()) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${e.message.split('\n')[0]}`));
+  if (error && hostStopped()) break;
 }
 const totalMs = performance.now() - t0;
 child.stdin.end();
