@@ -908,6 +908,8 @@
     if (text === s.text) return;
     s.text = text;
     s.count++;
+    // Uncontrolled inputs may never echo the edited text back as a React prop.
+    if (!propsOf(f).secureTextEntry) fabric.setNativeProps(f.stateNode.node, {text});
     f = send(f, 'change', {text, eventCount: s.count});
     if (f) send(f, 'selectionChange', {selection: {start: text.length, end: text.length}});
   }
@@ -1105,7 +1107,13 @@
     if (isInput(f)) {
       if (name === 'focus') focus(f);
       else if (name === 'blur') blur(f);
-      else if (name === 'setTextAndSelection') { const s = inputState(f); if (args[0] >= s.count && args[1] != null) s.text = args[1]; }
+      else if (name === 'setTextAndSelection') {
+        const s = inputState(f);
+        if (args[0] >= s.count && args[1] != null) {
+          s.text = args[1];
+          if (!s.change && !propsOf(f).secureTextEntry) fabric.setNativeProps(f.stateNode.node, {text: s.text});
+        }
+      }
     } else if (isScroll(f)) {
       const s = scrollInfo(f);
       if (!s || !['scrollTo', 'scrollToEnd'].includes(name)) return;
