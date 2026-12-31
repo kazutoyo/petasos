@@ -1,6 +1,6 @@
 // Regression tests for PR 1: Host lifecycle, two-timer timeout separation (#18), and sticky host failures.
 import assert from 'node:assert/strict';
-import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {petasos} from '../adapters/e2e/index.ts';
@@ -296,12 +296,13 @@ try {
 
   // 8. Late network respond failure emitted by detached command after settleAttempt queues report
   {
+    const profile = join(dir, 'timings.jsonl');
     const engine = petasos({
       tester: fakeHost,
       bundle: join(dir, 'dummy.hbc'),
       platform: 'ios',
       network: async () => ({status: 200, headers: {}, body: 'ok'}),
-      env: {PETASOS_HOST_TIMEOUT_MS: '2000'},
+      env: {PETASOS_PROFILE: profile, PETASOS_HOST_TIMEOUT_MS: '2000'},
     });
     const ctx = attemptCtx();
     await engine.startAttempt(ctx);
@@ -319,6 +320,12 @@ try {
     // Repeated settleAttempt must NOT re-throw the same respond failure
     await engine.settleAttempt(opCtx(1000));
     await engine.endAttempt(ctx);
+    const timings = readFileSync(profile, 'utf8');
+    assert.ok(!timings.includes('example.test'));
+    const networkEntry = timings.trim().split('\n').map(line => JSON.parse(line)).find(e => e.kind === 'network');
+    assert.equal(networkEntry.method, 'GET');
+    assert.equal('url' in networkEntry || 'error' in networkEntry, false);
+    assert.equal(statSync(profile).mode & 0o077, 0);
   }
 
   // 9. Slow network transfer exceeding settlement budget fails closed instead of passing

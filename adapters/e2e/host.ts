@@ -42,7 +42,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   const profileFile = env.PETASOS_PROFILE
   const profile = (entry: Record<string, unknown>) => {
     if (!profileFile) return
-    try { appendFileSync(profileFile, JSON.stringify({ at: performance.now(), ...entry }) + '\n') } catch {}
+    try { appendFileSync(profileFile, JSON.stringify({ at: performance.now(), ...entry }) + '\n', { mode: 0o600 }) } catch { /* Profiling is best-effort. */ }
   }
 
   const transfers = new Map<number, AbortController>()
@@ -85,7 +85,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       const networkStarted = performance.now()
       const response: Promise<NetworkResponse> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
       response.then(async response => {
-        profile({ kind: 'network', id, url: message.url, method: message.method, ms: performance.now() - networkStarted, status: response.status, cached: !!known, error: response.error })
+        profile({ kind: 'network', id, method: message.method, ms: performance.now() - networkStarted, status: response.status, cached: !!known, failed: !!response.error })
         if (controller.signal.aborted || failure) return
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)

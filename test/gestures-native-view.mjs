@@ -43,10 +43,25 @@ function setup(platform, views) {
 }
 
 for (const platform of ['ios', 'android']) {
-  // 1. NativeView on a non-scroll view activates on release without cancelling JS responder.
+  for (const [type, config, expected] of [
+    ['RCTView', {}, 1],
+    ['RCTView', {cancelsJSResponder: false}, 0],
+    ['RNGestureHandlerButton', {cancelsJSResponder: true}, 1],
+    ['RNGestureHandlerButton', {cancelsJSResponder: true, cancelsTouchesInView: false}, platform === 'ios' ? 0 : 1],
+  ]) {
+    const {p} = setup(platform, new Map([[1, {tag: 1, type}]]));
+    const mod = p.modules.RNGestureHandlerModule;
+    mod.createGestureHandler('NativeViewGestureHandler', 10, config);
+    mod.attachGestureHandler(10, 1, 3);
+    let cancelled = 0;
+    p.gestures([1], {x: 10, y: 10}, null, () => cancelled++).end();
+    assert.equal(cancelled, expected, platform + ' ' + type + JSON.stringify(config));
+  }
+
+  // 1. NativeView on a native button activates on release without cancelling JS responder.
   {
     const views = new Map([
-      [1, { tag: 1, type: 'RCTView', props: {} }],
+      [1, { tag: 1, type: 'RNGestureHandlerButton', props: {} }],
     ]);
     const { p, events } = setup(platform, views);
     const mod = p.modules.RNGestureHandlerModule;
@@ -63,7 +78,7 @@ for (const platform of ['ios', 'android']) {
   // 2. NativeView waiting on a live peer must not cancel JS responder when released while pending.
   {
     const views = new Map([
-      [1, { tag: 1, type: 'RCTView', props: {} }],
+      [1, { tag: 1, type: 'RNGestureHandlerButton', props: {} }],
     ]);
     const { p } = setup(platform, views);
     const mod = p.modules.RNGestureHandlerModule;
