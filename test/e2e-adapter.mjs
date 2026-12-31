@@ -112,6 +112,22 @@ async function start(mode) {
 const swipeDown = (engine, timeoutMs = 5000) => engine.perform({id: 'list'}, {kind: 'swipe', direction: 'down', momentum: 'slow'}, opCtx(timeoutMs));
 
 try {
+  // #43: validation and capping. First/non-polling reads still advance by zero; the idle excess is discarded.
+  {
+    for (const value of [0, 499.9, Number.NaN, Number.POSITIVE_INFINITY])
+      assert.throws(() => petasos({...baseOptions('stable'), maxPollAdvanceMs: value}), /maxPollAdvanceMs must be a finite number of at least 500/);
+    const engine = petasos({...baseOptions('stable'), maxPollAdvanceMs: 500});
+    await engine.startAttempt(attemptCtx());
+    await engine.observe(opCtx());
+    await sleep(540);
+    await engine.observe(opCtx());
+    await engine.viewportIntersection({id: 'list'}, opCtx());
+    await engine.endAttempt(attemptCtx());
+    const observes = readFileSync(commandLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(c => c.cmd === 'observe').map(c => c.arg.advance);
+    assert.equal(observes.at(-2), 500);
+    assert.equal(observes.at(-1), 0);
+  }
+
   // #42: respond may take longer than the old five-second internal deadline when the host watchdog allows it.
   {
     const engine = petasos({...baseOptions('stable'), env: {...process.env, ADAPTER_FAKE_MODE: 'stable', ADAPTER_RESPOND_BUSY: '5100', PETASOS_HOST_TIMEOUT_MS: '6000'}});
@@ -132,7 +148,7 @@ try {
     await engine.endAttempt(attemptCtx());
   }
 
-  console.log('PASS e2e adapter respond timeout regressions');
+  console.log('PASS e2e adapter polling cap and respond timeout regressions');
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }

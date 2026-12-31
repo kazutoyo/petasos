@@ -57,6 +57,7 @@ All options in `petasos(options)` are optional:
 | `bundle` | `string` | Path to a pre-packed `.hbc` bundle. |
 | `appKey` | `string` | AppRegistry key when multiple apps are registered. |
 | `env` | `Record<string, string>` | Extra environment variables for the host process. |
+| `maxPollAdvanceMs` | `number` | Optional cap on virtual milliseconds advanced by one polling observation after an idle gap. Must be finite and at least 500; by default polling keeps up with the full gap. |
 
 ## Networking
 
@@ -71,6 +72,10 @@ export function network(request: Request) {
   }
 }
 ```
+
+## Scrolling & Virtual Time
+
+- `maxPollAdvanceMs` caps how much virtual time one polling observation can advance after an idle gap. The first observation and non-polling reads still advance by zero; excess idle time is discarded.
 
 ## Permissions & Video
 

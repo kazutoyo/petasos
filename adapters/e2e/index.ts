@@ -28,6 +28,7 @@ export interface PetasosOptions {
   appKey?: string
   initialProps?: Record<string, unknown>
   env?: Record<string, string>
+  maxPollAdvanceMs?: number
 }
 
 type HostNode = Pick<SemanticNode, 'role' | 'name' | 'text' | 'value' | 'testId' | 'states' | 'rect'> & {
@@ -66,7 +67,9 @@ const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../pac
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
-  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps } = options
+  if (options.maxPollAdvanceMs !== undefined && (!Number.isFinite(options.maxPollAdvanceMs) || options.maxPollAdvanceMs < 500))
+    throw badConfig(`petasos maxPollAdvanceMs must be a finite number of at least 500, got ${JSON.stringify(options.maxPollAdvanceMs)}`)
+  const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps, maxPollAdvanceMs } = options
   const resolvedDeviceOption = (device !== undefined || colorScheme !== undefined)
     ? resolveDeviceOption(device, { platform, colorScheme })
     : undefined
@@ -125,7 +128,8 @@ export function petasos(options: PetasosOptions = {}) {
     // Six 500ms steps reach 3s in ~400ms at e2e's 100ms cadence, with
     // six chances to see a 3s toast. Keep up with slower real-time polls.
     // Measure from the end of the previous read so slow frame rendering (e.g. with video on) does not snowball `advance`.
-    const advance = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
+    const elapsed = !poll || lastRead === undefined ? 0 : Math.max(500, Math.round(now - lastRead))
+    const advance = elapsed && maxPollAdvanceMs !== undefined ? Math.min(elapsed, maxPollAdvanceMs) : elapsed
     const remaining = budget(context)
     if (advance) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {

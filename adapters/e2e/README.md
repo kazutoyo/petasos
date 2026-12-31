@@ -59,6 +59,7 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 | `modules` | Runtime modules to pack (e.g. `'core'`, `'all'`, `'expo,screens'`, `'-expo-ui'`). By default auto-detected from `package.json` |
 | `bundle` | A bundle that is packed already. Then the run does not bundle the app, and `network` is `'none'` unless you set it. See [Your own bundle](#your-own-bundle) |
 | `env` | Environment variables for the host |
+| `maxPollAdvanceMs` | Optional cap on the virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the whole gap |
 | `appKey` | The name that the app registered, if it registers more than one |
 | `tester` | Another host program |
 
@@ -72,6 +73,10 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 - A test fails with `Not in petasos: ...` when the app used a native function or module without a mock, also when the app or the test caught the error.
 - Secure fields omit text and values. Screenshots show a password as dots.
 - `npx e2e run --video on` records each test. It needs `ffmpeg` on the `PATH`. The video plays in the app's time, as on a phone. Drawing every frame makes the test much slower, so record only when you want to watch.
+
+## Virtual time in polling reads
+
+A polling observation normally advances virtual time by the real time since the previous read, with a floor of 500 ms. The first observation and non-polling reads advance by zero. Interactive sessions can set `maxPollAdvanceMs` to discard the excess after a long idle gap; this trades wall-clock fidelity for a responsive read, for example when video recording would otherwise render minutes of idle frames.
 
 ## Permissions
 

@@ -57,6 +57,7 @@ npx e2e run --target petasos
 | `bundle` | `string` | パック済み `.hbc` バンドルのパス。 |
 | `appKey` | `string` | 複数のアプリを登録している場合の AppRegistry キー。 |
 | `env` | `Record<string, string>` | ホストプロセスに渡す追加の環境変数。 |
+| `maxPollAdvanceMs` | `number` | アイドル時間のあと、1 回のポーリング観測で進める仮想時間の上限（省略可）。500 以上の有限値を指定します。既定では実際の経過時間全体を追跡します。 |
 
 ## ネットワークと仮想遅延
 
@@ -71,6 +72,10 @@ export function network(request: Request) {
   }
 }
 ```
+
+## スクロール終端と仮想時間
+
+- `maxPollAdvanceMs` を指定すると、長いアイドル時間のあとに 1 回のポーリング観測で進める仮想時間を制限できます。最初の観測とポーリング以外の読み取りでは、これまでどおり時間は進みません。上限を超えたアイドル時間は破棄されます。
 
 ## 権限ダイアログと動画録画
 
