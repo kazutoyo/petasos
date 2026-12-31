@@ -5,11 +5,53 @@ npm install
 scripts/setup.sh                  # downloads the compiled host into .rn/
 scripts/test.sh                   # runs example/flow.mjs against example/App.js
 scripts/test.sh --shots=/tmp/out  # also saves a PNG after every step
+npm run test:regression           # runs the regression app on both petasos targets
 scripts/check.sh                  # runs all checks
 test/new-expo.sh                  # opens the app that create-expo-app makes today, needs npm. With `next`, that of the next SDK
 ```
 
+The [regression app](adapters/e2e/regression/App.js) uses public React Native APIs.
+Add a screen to `screens` and a matching [e2e case](adapters/e2e/regression/cases.e2e.ts).
+Use stable test IDs and check the visible result of each action. Each test starts at the case menu.
+The runner rebuilds the app on every run. With a downloaded host it uses the React and React Native
+modules in the example bundle, so keep the screens in App.js and imports limited to those two packages.
+With a source build it runs Metro on [index.js](adapters/e2e/regression/index.js).
+Reports are in `adapters/e2e/regression/.e2e/`.
+
 There is also a `Dockerfile`.
+
+## Compare petasos with a phone
+
+Use a development phone with USB debugging authorized on Android, or a paired iPhone with
+Developer Mode, Xcode signing and a configured agent-device runner. Install the Android SDK
+or Xcode and CocoaPods as appropriate. Run these commands from the repository root after setup:
+
+```bash
+native=adapters/e2e/regression/native
+npm ci --prefix "$native"
+export E2E_DEVICE="My iPhone"  # exact connected device name
+npm run ios --prefix "$native" -- "$E2E_DEVICE"
+npm run test:device -- ios
+# For Android, set E2E_DEVICE to the Android phone name and use android in both commands.
+```
+
+The comparison runner creates a private AgentDevice state directory under the system temporary
+directory for each run. Set `AGENT_DEVICE_STATE_DIR` to reuse an existing private directory.
+
+The Expo project builds a release app with the shared App.js embedded. Rebuild and install
+after editing the app. If the iOS bundle identifier needs to change for signing, update
+both native/app.json and native/target.ts. The comparison runs the same cases on petasos
+and the named device, restarting the app before each case. Each case takes a named PNG with `app.screenshot()`. Use the same viewport and scale on both
+targets (set `PETASOS_DEVICE` if needed). When both dimensions differ by the same integer factor, the runner averages physical pixels
+to the lower resolution. Other size mismatches fail. The mobile capture number prefix is ignored.
+The runner pairs screenshots by case and filename, then uses pixelmatch with a 0.1 color
+threshold and anti-alias detection. It compares the full screen, including system bars and
+the keyboard. Up to 1% of pixels may differ per image by default. Set `PETASOS_MAX_DIFF=0`
+to reject any counted differences. The ratio is a fraction from 0 to 1.
+
+Each run writes report.json, comparison.json and diff PNGs (red marks differences) in a new
+`adapters/e2e/regression/.e2e-compare-*/` directory. A missing counterpart, skipped case,
+missing or unreadable PNG, excessive pixel difference, failure on either side or runner error fails the command. Regular CI needs no phone.
 
 ## Build the host yourself
 

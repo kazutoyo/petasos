@@ -40,6 +40,7 @@ function fixture() {
     });
     globalThis.__run = (kind, options) => nativeRuntimeScheduler.unstable_scheduleCallback(1, () => {
       const module = name => __turboModuleProxy(name);
+      if (kind === 'wrap') return say(...__petasos.lines(options.text, 16, 400, 1).lines);
       if (kind === 'ios') module('AlertManager').alertWithArgs(options, (...a) => say(...a));
       else if (kind === 'android') module('DialogManagerAndroid').showAlert(options, say, (...a) => say(...a));
       else if (kind === 'close') module('RNCDatePicker').dismiss().then(was => say('was open', was));
@@ -96,6 +97,8 @@ const refused = (reply, code, error) => { assert.equal(reply.code, code); assert
 
 try {
   let app = await start('ios');
+  await app.run('wrap', {text: 'か\u3099e\u0301👩🏽‍💻'});
+  assert.deepEqual(await app.said(), [['か\u3099', 'e\u0301', '👩🏽‍💻']]);
   await app.run('ios', {title: 'Delete item?', message: 'This cannot be undone.', buttons: [{0: 'Delete'}, {1: 'Cancel'}], cancelButtonKey: '1', destructiveButtonKey: '0'});
   // The app cannot be seen or touched behind an alert. The button that cancels is on the left.
   assert.deepEqual(await app.names(), ['Delete item?', 'This cannot be undone.', 'Cancel', 'Delete']);

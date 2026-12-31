@@ -9,6 +9,7 @@ export const CORE_FILES = [
   'core/react-native.js',
   'core/network.js',
   'core/drawing.js',
+  'core/keyboard.js',
   'core/dialogs.js',
   'core/safe-area.js',
 ];

@@ -38,7 +38,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs"
+    "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs",
+    "test:regression": "node test/regression-comparison.mjs && node adapters/e2e/regression/run.mjs",
+    "test:device": "node adapters/e2e/regression/compare.mjs"
   },
   "peerDependencies": {
     "@e2e-dev/core": "^0.25.0 || ^0.26.0",
@@ -48,6 +50,8 @@
     "@e2e-dev/core": "0.26.1",
     "@types/node": "^26.6.12",
     "e2e": "0.26.1",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
     "typescript": "^7.1.2"
   },
   "peerDependenciesMeta": {

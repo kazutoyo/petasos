@@ -95,12 +95,24 @@
       if (recording && surface != null && now % (2 * FRAME) === 0) screenshot(`${recording.dir}/${String(recording.next++).padStart(6, '0')}.png`);
     }
   }
+  let redactSecureFields = false;
   let recording = null; // {dir, next}: every second frame is saved as dir/<next>.png
   function screenshot(path) {
     const drawing = (globalThis.__petasosDrawing = ios ? {layerShadows: true} : {});
     for (const [tag, f] of byTag ?? []) { const operations = draws[f.type]?.(f); if (operations?.length) drawing[tag] = operations; }
     globalThis.__petasosHidden = [...byTag?.values() ?? []].flatMap(f => [...covers[f.type]?.(f) ?? []]);
-    if (windows.length) drawing[0] = windows.flatMap(w => w.render().draw);
+    const overlays = [];
+    if (redactSecureFields) for (const f of byTag?.values() ?? []) {
+      if (!isInput(f) || !propsOf(f).secureTextEntry || petasos.hidden(f)) continue;
+      const {x, y, width, height} = visibleRect(f);
+      if (width && height) overlays.push({path: petasos.box(x, y, width, height), fill: 0xff000000});
+    }
+    if (petasos.keyboard()) {
+      const field = find(focused);
+      overlays.push(...petasos.drawKeyboard(propsOf(field), inputState(field).text));
+    }
+    if (windows.length) overlays.push(...windows.flatMap(w => w.render().draw));
+    if (overlays.length) drawing[0] = overlays;
     host.takeScreenshot(surface).saveToFile(path);
   }
   function parseCommandLog(line) {
@@ -905,7 +917,7 @@
   // keeps the focus. A menu leaves the keyboard. Seen on an iOS 27.2 simulator.
   function wantsKeyboard() {
     const f = focused != null && find(focused), above = keyboardBarrier();
-    return !!f && !windows.length && (!above || within(f, above));
+    return !!f && propsOf(f).showSoftInputOnFocus !== false && !windows.length && (!above || within(f, above));
   }
   function sendBlur(f) {
     if (!f) return;
@@ -926,7 +938,10 @@
     const input = inputState(f);
     if (input.focus) { input.focus(true); flush(); }
     else send(f, 'focus', {text: input.text, eventCount: input.count});
-    if (!keyboard) showKeyboard(true);
+    if (ios) {
+      const show = wantsKeyboard();
+      if (keyboard !== show) showKeyboard(show);
+    } else if (!keyboard) showKeyboard(true);
   }
   function blur(f) {
     if (focused == null || (f && focused !== tagOf(f))) return;
@@ -1334,7 +1349,9 @@
       globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, () => petasos.respond(answer));
       flush();
     },
-    launch({width, height, scale, appKey, initialProps = {}, url = null, explore = false, permissions} = {}) {
+    launch({width, height, scale, keyboardHeight, appKey, initialProps = {}, url = null, explore = false, permissions, redactSecure = false} = {}) {
+      redactSecureFields = redactSecure;
+      if (keyboardHeight != null) device.keyboardHeight = keyboardHeight;
       if (permissions) setPermissions(permissions);
       exploring = explore;
       const registry = globalThis.RN$AppRegistry;

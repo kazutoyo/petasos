@@ -30,6 +30,8 @@ export interface PetasosOptions {
   initialProps?: Record<string, unknown>
   env?: Record<string, string>
   maxPollAdvanceMs?: number
+  /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
+  screenshotDelayMs?: number
 }
 
 type HostNode = Pick<SemanticNode, 'role' | 'name' | 'text' | 'value' | 'testId' | 'states' | 'rect'> & {
@@ -68,6 +70,8 @@ const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../pac
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
+  if (options.screenshotDelayMs !== undefined && (!Number.isFinite(options.screenshotDelayMs) || options.screenshotDelayMs < 0))
+    throw badConfig('petasos screenshotDelayMs must be a finite non-negative number')
   if (options.maxPollAdvanceMs !== undefined && (!Number.isFinite(options.maxPollAdvanceMs) || options.maxPollAdvanceMs < 500))
     throw badConfig(`petasos maxPollAdvanceMs must be a finite number of at least 500, got ${JSON.stringify(options.maxPollAdvanceMs)}`)
   const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps, maxPollAdvanceMs } = options
@@ -178,11 +182,12 @@ export function petasos(options: PetasosOptions = {}) {
     try {
       if (video) await record(context)
       const launchDims = {
+        ...(typeof effectiveDevice.keyboardHeight === 'number' && { keyboardHeight: effectiveDevice.keyboardHeight }),
         ...(typeof effectiveDevice.width === 'number' && { width: effectiveDevice.width }),
         ...(typeof effectiveDevice.height === 'number' && { height: effectiveDevice.height }),
         ...(typeof effectiveDevice.scale === 'number' && { scale: effectiveDevice.scale }),
       }
-      await act('launch', { platform: effectiveDevice.platform, ...launchDims, appKey, ...(initialProps && { initialProps }), permissions: states }, context)
+      await act('launch', { redactSecure: true, platform: effectiveDevice.platform, ...launchDims, appKey, ...(initialProps && { initialProps }), permissions: states }, context)
     } catch (error) {
       // Preserve terminal launch/relaunch failures at attempt scope before stopping the failed host.
       const recorded = host.failure() ?? (error instanceof EngineError ? error : new EngineError('ENGINE_FAILURE', String(error), { retryable: false }))
@@ -522,7 +527,9 @@ export function petasos(options: PetasosOptions = {}) {
         screenshotStageDir ??= mkdtempSync(join(tmpdir(), 'petasos-shots-'))
         const stagePath = join(screenshotStageDir, `${crypto.randomUUID()}.png`)
         try {
-          await host.request('screenshot', stagePath, context)
+          const remaining = budget(context)
+          if (options.screenshotDelayMs) await act('advance', { ms: options.screenshotDelayMs }, remaining())
+          await host.request('screenshot', stagePath, remaining())
         } catch (error) {
           if (!(error instanceof EngineError && error.code === 'OPERATION_TIMEOUT')) {
             rmSync(stagePath, { force: true })
