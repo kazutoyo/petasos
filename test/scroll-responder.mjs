@@ -36,13 +36,13 @@ function App() {
   var scrollState=React.useState(0), scrolls=scrollState[0], setScrolls=scrollState[1];
   var flagState=React.useState('none'), scrollFlag=flagState[0], setScrollFlag=flagState[1];
   function press(key){setPresses(function(p){var next={immediate:p.immediate,animated:p.animated,drag:p.drag};next[key]++;return next})}
-  function trigger(animated){return function(){if(strip.current)strip.current.scrollTo({x:120,y:0,animated:animated})}}
+  function trigger(animated){return function(){if(strip.current)strip.current.scrollTo({x:animated?240:120,y:0,animated:animated})}}
   function button(key,animated,label){return h(RN.Pressable,{testID:key,onTouchStart:trigger(animated),onPress:function(){press(key)}},h(RN.Text,{style:{padding:18,fontSize:18}},label))}
   return h(RN.ScrollView,{style:{flex:1,backgroundColor:'white'},contentContainerStyle:{paddingTop:30,paddingBottom:800}},
     button('immediate',false,'immediate'),
     button('animated',true,'animated'),
     h(RN.ScrollView,{ref:strip,horizontal:true,testID:'strip',style:{height:70},scrollEventThrottle:16,onScroll:function(e){setScrolls(function(n){return n+1});setScrollFlag(String(e.nativeEvent.responderIgnoreScroll))}},
-      h(RN.View,{style:{width:600,height:60,backgroundColor:'#eee'}})),
+      h(RN.View,{style:{width:600,height:60}},h(RN.View,{testID:'strip-child',style:{marginLeft:200,width:100,height:60,backgroundColor:'#eee'}}))),
     h(RN.Pressable,{testID:'drag',onPress:function(){press('drag')}},h(RN.Text,{style:{padding:18,fontSize:18}},'drag')),
     h(RN.Text,{testID:'counts',style:{margin:12}},JSON.stringify({presses:presses,scrolls:scrolls,flag:scrollFlag})),
     h(RN.View,{style:{height:700}}));
@@ -107,6 +107,15 @@ function counts(root) {
   assert.ok(found, 'missing counts');
   return JSON.parse(found.text);
 }
+function byTestId(root, testId) {
+  let found = null;
+  walk(root, node => { if (node.testId === testId) found = node; });
+  assert.ok(found, `missing ${testId}`);
+  return found;
+}
+function stripChildX(root) {
+  return byTestId(root, 'strip-child').rect.x;
+}
 
 async function run(platform) {
   const app = await launch(platform);
@@ -119,18 +128,30 @@ async function run(platform) {
   try {
     await send('launch', {width: 390, height: 844, scale: 3, appKey: 'scrollresponder'});
     const press = async label => {
-      const before = (await send('observe', {})).root;
-      const node = findByText(before, label);
+      const beforeTree = (await send('observe', {})).root;
+      const before = {counts: counts(beforeTree), x: stripChildX(beforeTree)};
+      const node = findByText(beforeTree, label);
       await send('perform', {id: node.id, kind: 'tap'});
-      return counts((await send('observe', {})).root);
+      await send('advance', {ms: 350});
+      const afterTree = (await send('observe', {})).root;
+      return {before, after: {counts: counts(afterTree), x: stripChildX(afterTree)}};
     };
     let result = await press('immediate');
-    assert.equal(result.presses.immediate, 1, `immediate programmatic scroll stole the press: ${JSON.stringify(result)}`);
-    assert.ok(result.scrolls > 0, 'programmatic sibling scroll did not emit onScroll');
-    assert.equal(result.flag, 'true', 'programmatic scroll events must carry responderIgnoreScroll');
+    assert.equal(result.after.counts.presses.immediate, 1, `immediate programmatic scroll stole the press: ${JSON.stringify(result)}`);
+    assert.ok(result.after.counts.scrolls > result.before.counts.scrolls, 'immediate tap did not emit a new onScroll');
+    assert.equal(result.after.counts.flag, 'true', 'programmatic scroll events must carry responderIgnoreScroll');
+    assert.ok(result.after.x < result.before.x, `immediate tap did not commit movement: ${result.before.x} -> ${result.after.x}`);
     result = await press('animated');
-    assert.equal(result.presses.animated, 1, `animated programmatic scroll stole the press: ${JSON.stringify(result)}`);
-    assert.ok(result.scrolls > 0, 'animated sibling scroll did not emit onScroll');
+    assert.equal(result.after.counts.presses.animated, 1, `animated programmatic scroll stole the press: ${JSON.stringify(result)}`);
+    assert.ok(result.after.counts.scrolls > result.before.counts.scrolls, 'animated tap did not emit a new onScroll');
+    assert.ok(result.after.x < result.before.x, `animated tap did not commit movement: ${result.before.x} -> ${result.after.x}`);
+
+    const stripTree = (await send('observe', {})).root;
+    const strip = byTestId(stripTree, 'strip').rect;
+    const stationary = await send('swipe', {from: {x: strip.x + 300, y: strip.y + 20}, to: {x: strip.x + 250, y: strip.y + 20}, ms: 100, momentum: false, settle: true});
+    assert.equal(stationary.moved, false, 'host reported movement at the horizontal end');
+    const backwards = await send('swipe', {from: {x: strip.x + 250, y: strip.y + 20}, to: {x: strip.x + 300, y: strip.y + 20}, ms: 100, momentum: false, settle: true});
+    assert.equal(backwards.moved, true, 'host did not report actual horizontal movement');
 
     const before = (await send('observe', {})).root;
     const drag = findByText(before, 'drag');

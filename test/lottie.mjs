@@ -43,6 +43,37 @@ var dot={
     shapes:[{ty:'gr',it:[{ty:'tm',s:still(0),e:still(50),o:still(0)},{ty:'tr',p:still([0,0]),a:still([0,0]),s:still([100,100]),r:still(0),o:still(100)}]}]
   }]
 };
+var tr={ty:'tr',p:still([0,0]),a:still([0,0]),s:still([100,100]),r:still(0),o:still(100)};
+var shifted={ty:'tr',p:still([10,5]),a:still([0,0]),s:still([100,100]),r:still(0),o:still(100)};
+var fill=function(rgb){return {ty:'fl',c:still(rgb),o:still(100)}};
+var rect=function(x,y,w,h){return {ty:'rc',p:still([x,y]),s:still([w,h]),r:still(0)}};
+var zeros=[[0,0],[0,0],[0,0],[0,0]];
+var pathAt=function(x){return {v:[[x,10],[x+20,10],[x+20,30],[x,30]],i:zeros,o:zeros,c:true}};
+var morph={
+  v:'5.7.0',fr:25,ip:0,op:10,w:100,h:100,assets:[],
+  layers:[{ty:4,ip:0,op:10,st:0,
+    ks:{o:still(100),r:still(0),a:still([0,0]),s:still([100,100]),p:still([0,0])},
+    shapes:[{ty:'gr',it:[
+      {ty:'sh',ks:{a:1,k:[{t:0,s:[pathAt(0)],e:[pathAt(40)]},{t:10,s:[pathAt(40)]}]}},
+      fill([1,0,0.8]),tr
+    ]}]
+  }]
+};
+var paints={
+  v:'5.7.0',fr:25,ip:0,op:10,w:100,h:100,assets:[],
+  layers:[{
+    ty:4,ip:0,op:10,st:0,
+    ks:{o:still(100),r:still(0),a:still([0,0]),s:still([100,100]),p:still([0,0])},
+    shapes:[
+      {ty:'gr',it:[rect(40,50,30,30),fill([1,0,0]),tr]},
+      {ty:'gr',it:[rect(50,50,30,30),fill([0,0,1]),tr]}
+    ]
+  },{
+    ty:4,ip:0,op:10,st:0,
+    ks:{o:still(100),r:still(0),a:still([0,0]),s:still([100,100]),p:still([0,0])},
+    shapes:[{ty:'gr',it:[rect(80,20,20,20),shifted]},fill([0,0.7,0])]
+  }]
+};
 `;
 
 function appModule({react, reactNative}) {
@@ -58,6 +89,7 @@ function Button(id,label,onPress){
 function App(){
   var eventState=React.useState(''), events=eventState[0], setEvents=eventState[1];
   var shownState=React.useState(true), shown=shownState[0], setShown=shownState[1];
+  var activeProgressState=React.useState(0), activeProgress=activeProgressState[0], setActiveProgress=activeProgressState[1];
   var ref=React.useRef(null);
   var add=function(x){setEvents(function(old){return old?old+','+x:x})};
   var source=JSON.stringify(dot);
@@ -70,11 +102,16 @@ function App(){
       onAnimationFailure:function(){add('mainfailure')}
     }):null,
     h(NativeLottie,{testID:'progress',style:{width:100,height:100},sourceJson:source,progress:0.75,speed:0.5,autoPlay:false,loop:false}),
+    h(NativeLottie,{testID:'active-progress',style:{width:1,height:1},sourceJson:source,progress:activeProgress,speed:0.05,autoPlay:true,loop:false,onAnimationFinish:function(e){add('progressfinish:'+e.nativeEvent.isCancelled)}}),
+    h(NativeLottie,{testID:'morph',style:{width:100,height:100},sourceJson:JSON.stringify(morph),progress:0.5,speed:0,autoPlay:false,loop:false}),
+    h(NativeLottie,{testID:'paints',style:{width:100,height:100},sourceJson:JSON.stringify(paints),progress:0,speed:0,autoPlay:false,loop:false}),
+    h(NativeLottie,{testID:'malformed',style:{width:1,height:1},sourceJson:'{"fr":25,"ip":0,"op":10,"layers":[null]}',onAnimationFailure:function(){add('nestedfailure')}}),
     h(NativeLottie,{testID:'speed',style:{width:1,height:1},sourceJson:source,autoPlay:true,loop:false,speed:2,onAnimationFinish:function(){add('speedfinish')}}),
     h(NativeLottie,{testID:'loop',style:{width:1,height:1},sourceJson:source,autoPlay:true,loop:true,speed:1,onAnimationFinish:function(){add('loopfinish')}}),
     h(NativeLottie,{testID:'invalid',style:{width:1,height:1},sourceJson:'{bad',onAnimationFailure:function(){add('failure')}}),
     h(RN.Text,{testID:'events'},events),
     h(RN.View,{style:{flexDirection:'row',flexWrap:'wrap'}},
+      Button('set-progress','set progress',function(){setActiveProgress(0.5)}),
       Button('sentinel-play','play',function(){Commands.play(ref.current,-1,-1)}),
       Button('reverse-play','reverse',function(){Commands.play(ref.current,10,0)}),
       Button('pause','pause',function(){Commands.pause(ref.current)}),
@@ -172,6 +209,9 @@ function byTestId(root, testId) {
 const eventsOf = tree => byTestId(tree, 'events').text ?? '';
 const count = (events, part) => events.split(',').filter(x => x === part).length;
 const nearBlue = pixel => pixel[2] > 180 && pixel[1] > 60 && pixel[0] < 60;
+const nearRed = pixel => pixel[0] > 180 && pixel[1] < 80 && pixel[2] < 80;
+const nearGreen = pixel => pixel[1] > 100 && pixel[0] < 80 && pixel[2] < 80;
+const nearMagenta = pixel => pixel[0] > 180 && pixel[2] > 150 && pixel[1] < 80;
 
 async function run(platform) {
   const app = await launch(platform);
@@ -197,6 +237,7 @@ async function run(platform) {
     let events = eventsOf(tree);
     assert.ok(events.includes('loaded'), `${platform}: no loaded event: ${events}\n${app.log().slice(-1000)}`);
     assert.ok(events.includes('failure'), `${platform}: no failure event: ${events}`);
+    assert.ok(events.includes('nestedfailure'), `${platform}: malformed nested records did not fail through the event: ${events}`);
     let report = await send('report');
     assert.deepEqual(report.unsupported ?? [], [], `${platform}: LottieAnimationView should be supported`);
     assert.ok((report.omissions ?? []).includes('LottieAnimationView trim paths'), `${platform}: trim path omission missing: ${JSON.stringify(report)}`);
@@ -209,6 +250,15 @@ async function run(platform) {
     const progressRect = byTestId(tree, 'progress').rect;
     const progressPixel = pngPixel(file, Math.round(progressRect.x + 65), Math.round(progressRect.y + 50));
     assert.ok(nearBlue(progressPixel), `${platform}: static progress is not at three quarters: ${progressPixel}`);
+
+    const morphRect = byTestId(tree, 'morph').rect;
+    const morphPixel = pngPixel(file, Math.round(morphRect.x + 30), Math.round(morphRect.y + 20));
+    assert.ok(nearMagenta(morphPixel), `${platform}: animated path did not interpolate to its midpoint: ${morphPixel}`);
+    const paintRect = byTestId(tree, 'paints').rect;
+    const overlapPixel = pngPixel(file, Math.round(paintRect.x + 50), Math.round(paintRect.y + 50));
+    const inheritedPixel = pngPixel(file, Math.round(paintRect.x + 90), Math.round(paintRect.y + 25));
+    assert.ok(nearRed(overlapPixel), `${platform}: earlier shape group is not above the later one: ${overlapPixel}`);
+    assert.ok(nearGreen(inheritedPixel), `${platform}: group path did not inherit the parent fill: ${inheritedPixel}`);
 
     // At 250 virtual milliseconds the double-speed animation (0.2s) has finished, while the normal one (0.4s)
     // has not and the looping one never does.
@@ -234,6 +284,7 @@ async function run(platform) {
     await send('advance', {ms: 300});
     tree = await observe();
     assert.equal(count(eventsOf(tree), 'finish:false'), 1, `${platform}: pause emitted a finish event`);
+    assert.equal(count(eventsOf(tree), 'finish:true'), platform === 'ios' ? 1 : 0, `${platform}: pause cancellation does not match the platform: ${eventsOf(tree)}`);
     await tap('resume');
     await send('advance', {ms: 500});
     tree = await observe();
@@ -246,7 +297,7 @@ async function run(platform) {
     await send('advance', {ms: 100});
     tree = await observe();
     events = eventsOf(tree);
-    assert.equal(count(events, 'finish:true'), 1, `${platform}: reset did not report cancellation: ${events}`);
+    assert.equal(count(events, 'finish:true'), platform === 'ios' ? 2 : 1, `${platform}: reset did not report cancellation: ${events}`);
 
     // Explicit frames in reverse order run backwards and finish back at the left.
     await tap('reverse-play');
@@ -259,7 +310,19 @@ async function run(platform) {
     await tap('sentinel-play');
     await send('advance', {ms: 500});
     file = await shot('forward-again');
-    assert.ok(nearBlue(pngPixel(file, cx(160), cy)), 'reverse range persisted into normal playback');
+    if (platform === 'ios') assert.ok(nearBlue(pngPixel(file, cx(160), cy)), 'iOS sentinel playback did not restore forward playback');
+    else assert.ok(nearBlue(pngPixel(file, cx(40), cy)), 'Android sentinel playback did not preserve reverse playback');
+
+    await tap('set-progress');
+    tree = await observe();
+    events = eventsOf(tree);
+    assert.equal(count(events, 'progressfinish:true'), platform === 'ios' ? 1 : 0, `${platform}: progress cancellation does not match the platform: ${events}`);
+    assert.equal(count(events, 'progressfinish:false'), 0, `${platform}: progress change finished early: ${events}`);
+    await send('advance', {ms: 5000});
+    tree = await observe();
+    events = eventsOf(tree);
+    assert.equal(count(events, 'progressfinish:true'), platform === 'ios' ? 1 : 0, `${platform}: progress cancellation changed later: ${events}`);
+    assert.equal(count(events, 'progressfinish:false'), platform === 'ios' ? 0 : 1, `${platform}: Android progress change did not continue to completion: ${events}`);
 
 
     // Unmounting cancels the virtual-time pump without emitting events or touching a stale fiber.

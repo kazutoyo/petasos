@@ -46,8 +46,8 @@ process.stdin.on('data', chunk => {
       continue;
     }
     if (cmd === 'swipe') {
-      if (process.env.FAKE_FAST_SWIPE === '1') reply({});
-      else setTimeout(() => reply({}), 220);
+      if (process.env.FAKE_FAST_SWIPE === '1') reply({moved: false});
+      else setTimeout(() => reply({moved: false}), 220);
       continue;
     }
     if (cmd === 'perform' && arg?.id === 'fast-log') {

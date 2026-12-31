@@ -19,7 +19,7 @@ let delayedUntil = 0;
 let delayedRows = false;
 const mode = process.env.ADAPTER_FAKE_MODE ?? 'stable';
 const rowsFor = () => {
-  const movedRows = delayedRows || moved > 0;
+  const movedRows = delayedRows || (mode !== 'clipped' && moved > 0);
   const offset = movedRows ? Math.min(moved, 3) * 24 : 0;
   return [0, 1, 2, 3, 4, 5].map(i => ({
     id: 'row' + i, role: 'text', text: 'Row ' + i, states: {},
@@ -50,13 +50,17 @@ function run(cmd, arg) {
   if (cmd === 'swipe') {
     swipes++;
     outsideWidth += 3;
-    virtualMs += (arg?.ms ?? 100) + 16;
-    if (mode === 'move-then-stop' && moved < 3) moved++;
+    virtualMs += (mode === 'clipped' || mode === 'counter' ? 1200 : (arg?.ms ?? 100)) + 16;
+    let swipeMoved = false;
+    if (((mode === 'move-then-stop' || mode === 'legacy') && moved < 3) || (mode === 'clipped' && moved < 3)) {
+      moved++;
+      swipeMoved = true;
+    }
     if (mode === 'delayed' && !requested) {
       requested = true;
       console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/page', method: 'GET', headers: []}));
     }
-    return reply({});
+    return reply(mode === 'legacy' ? {} : {moved: swipeMoved});
   }
   if (cmd === 'perform' && arg?.id === 'fetch') {
     console.log(JSON.stringify({type: 'request', id: 1, url: 'https://example.test/slow', method: 'GET', headers: []}));
@@ -135,6 +139,37 @@ try {
     await engine.endAttempt(attemptCtx());
   }
 
+  {
+    const engine = await start('clipped');
+    await engine.observe(opCtx());
+    for (let i = 0; i < 4; i++) {
+      await swipeDown(engine);
+      await engine.observe(opCtx());
+    }
+    await engine.endAttempt(attemptCtx());
+  }
+
+  {
+    const engine = await start('counter');
+    await engine.observe(opCtx());
+    let error;
+    let completed = 0;
+    for (let i = 0; i < 8; i++) {
+      try {
+        await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'slow'}, opCtx());
+        completed++;
+      } catch (e) {
+        error = e;
+        break;
+      }
+      await engine.observe(opCtx());
+    }
+    assert.ok(error, 'stationary viewport scroller should reach end detection despite the outside counter');
+    assert.equal(error.code, 'NOT_ACTIONABLE');
+    assert.ok(completed <= 5, `outside counter hid end detection: ${completed}`);
+    await engine.endAttempt(attemptCtx());
+  }
+
   // #19: repeated manual swipes without intervening observations do not accumulate end detection.
   {
     const engine = await start('stable');
@@ -163,6 +198,24 @@ try {
     }
     assert.ok(error, 'move-then-stop list should eventually reach end detection');
     assert.ok(completed >= 15, `movement was not credited as resetting progress: ${completed}`);
+    await engine.endAttempt(attemptCtx());
+  }
+
+  {
+    const engine = await start('legacy');
+    await engine.observe(opCtx());
+    let error;
+    for (let i = 0; i < 40; i++) {
+      try {
+        await swipeDown(engine);
+      } catch (e) {
+        error = e;
+        break;
+      }
+      await engine.observe(opCtx());
+    }
+    assert.ok(error, 'legacy host without a moved signal should keep fingerprint end detection');
+    assert.equal(error.code, 'NOT_ACTIONABLE');
     await engine.endAttempt(attemptCtx());
   }
 

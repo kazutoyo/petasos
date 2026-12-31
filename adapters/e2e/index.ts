@@ -89,7 +89,8 @@ export function petasos(options: PetasosOptions = {}) {
   let hostGen = 0
   let stalledSwipe: {
     key: string, fingerprint: string, observedSeq: number, count: number,
-    virtualMs: number, swipeVirtualMs: number, pendingSwipes: number
+    virtualMs: number, swipeVirtualMs: number, pendingSwipes: number,
+    moved: boolean | undefined, unmeasuredSwipes: number
   } | undefined
   let unsupported: EngineError | undefined
   let unsupportedNames: string[] = []
@@ -145,10 +146,13 @@ export function petasos(options: PetasosOptions = {}) {
     return snapshot
   }
 
-  async function act(command: string, arg: unknown, context: Context) {
+  function act(command: string, arg: unknown, context: Context): Promise<void>
+  function act(command: string, arg: unknown, context: Context, collect: true): Promise<unknown>
+  async function act(command: string, arg: unknown, context: Context, collect = false) {
     lastRead = undefined
     if (command !== 'swipe') stalledSwipe = undefined
-    await host.request(command, arg, context)
+    const result = await host.request(command, arg, context)
+    if (collect) return result
   }
 
   async function launch(context: Context, states = permissions) {
@@ -314,9 +318,14 @@ export function petasos(options: PetasosOptions = {}) {
     const deadline = performance.now() + context.timeoutMs
     const remaining = budget(context)
     let waitMs = 0
-    const fresh = { key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0 }
+    const fresh = {
+      key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0,
+      moved: undefined, unmeasuredSwipes: 0,
+    }
     if (stalledSwipe?.key === key && stalledSwipe.observedSeq !== observeSeq) {
-      const stable = stalledSwipe.fingerprint === fingerprint && !host.hasPendingWork()
+      const stable = (stalledSwipe.unmeasuredSwipes
+        ? stalledSwipe.moved !== true && stalledSwipe.fingerprint === fingerprint
+        : stalledSwipe.moved === false) && !host.hasPendingWork()
       const confirmed = stalledSwipe.pendingSwipes === 1
       if (stable) {
         stalledSwipe.count++
@@ -333,6 +342,8 @@ export function petasos(options: PetasosOptions = {}) {
         stalledSwipe.fingerprint = fingerprint
         stalledSwipe.pendingSwipes = 0
         stalledSwipe.swipeVirtualMs = 0
+        stalledSwipe.moved = undefined
+        stalledSwipe.unmeasuredSwipes = 0
         // Bounded conservative backoff at scroll boundaries (#19): prevents thousands of no-op swipes/sec
         // without prematurely failing legitimate timer-based lazy loads.
         if (stalledSwipe.count >= 2) waitMs = Math.min(200, 25 * (1 << Math.min(3, stalledSwipe.count - 2)))
@@ -350,11 +361,13 @@ export function petasos(options: PetasosOptions = {}) {
     // Dispatch immediately so command ordering is preserved and swipes can never cross host generations.
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
-    await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining())
+    const result = await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining(), true) as { moved?: unknown } | undefined
     if (gen === hostGen && stalledSwipe?.key === key) {
       const afterVirtualMs = host.virtualMs()
       const elapsedVirtualMs = afterVirtualMs > beforeVirtualMs ? afterVirtualMs - beforeVirtualMs : nominalMs
       stalledSwipe.swipeVirtualMs = stalledSwipe.pendingSwipes ? stalledSwipe.swipeVirtualMs + elapsedVirtualMs : elapsedVirtualMs
+      if (typeof result?.moved === 'boolean') stalledSwipe.moved = stalledSwipe.moved === true || result.moved
+      else stalledSwipe.unmeasuredSwipes++
       stalledSwipe.pendingSwipes++
     }
     if (waitMs > 0 && gen === hostGen && !host.failed() && !context.signal.aborted) {

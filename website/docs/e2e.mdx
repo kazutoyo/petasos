@@ -75,7 +75,7 @@ export function network(request: Request) {
 
 ## Scrolling & Virtual Time
 
-- If repeated swipes from the same point no longer move anything, the swipe fails after 3 seconds of virtual time with `NOT_ACTIONABLE` instead of repeating until the test timeout. Movement and pending network work, including responses delayed with `x-petasos-delay`, reset this end detection.
+- If repeated swipes from the same point no longer move anything, the swipe fails after 3 seconds of virtual time with `NOT_ACTIONABLE` instead of repeating until the test timeout. Only swipes separated by an observation accumulate this threshold; a manual loop of unobserved swipes can continue without `NOT_ACTIONABLE`. Movement and pending network work, including responses delayed with `x-petasos-delay`, reset this end detection.
 - `maxPollAdvanceMs` caps how much virtual time one polling observation can advance after an idle gap. The first observation and non-polling reads still advance by zero; excess idle time is discarded.
 
 ## Permissions & Video

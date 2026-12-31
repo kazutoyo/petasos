@@ -1131,7 +1131,7 @@
     }
     const SLOP = 10; // a scroll view takes over after about 10 points
     const tag = scroller && tagOf(scroller), start = scroller && !pan && scrollInfo(scroller), t0 = now;
-    let dragging = false;
+    let dragging = false, panMoved = false;
     const contact = finger(target, from, tag);
     while (now - t0 < ms) {
       advance(FRAME);
@@ -1144,30 +1144,33 @@
         s = find(tag);
       }
       if (dragging && s && pan) {
-        if (pan.move(s, (delta * k) / pan.size(s, axis)) === true) committed = true;
+        if (pan.move(s, (delta * k) / pan.size(s, axis)) === true) { committed = true; panMoved = true; }
         flush();
       } else if (dragging && s) scrollTo(s, axis === 'x' ? start.x - dx * k : start.x, axis === 'y' ? start.y - dy * k : start.y, true);
     }
     contact.end(to);
     const s = tag != null && find(tag);
-    if (!dragging) return;
-    if (!s) return;
-    if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return; }
+    if (!dragging) return {moved: false};
+    if (!s) return {moved: false};
+    if (pan) { pan.end(s, momentum ? delta / ms : 0); flush(); return {moved: panMoved}; }
+    const track = {tag, axis, at: start[axis]};
     // UIScrollView's normal deceleration: speed falls by 0.2% per millisecond. Android: the distance of OverScroller.java.
     // ponytail: Android glides there with the curve of iOS, which takes a different time.
     const rate = 0.998, speed = momentum ? -delta / ms : 0, info = scrollInfo(s), pos = info[axis], max = axis === 'x' ? info.maxX : info.maxY;
     const end = clamp(snap(s, axis, start[axis], pos + (ios ? speed / (1 - rate) : flingOf(speed))), max, axis === 'x' ? 0 : info.minY), velocity = {x: 0, y: 0, [axis]: speed};
     const offset = v => (axis === 'x' ? {x: v, y: info.y} : {x: info.x, y: v});
     scrollEvent(s, 'scrollEndDrag', velocity, {targetContentOffset: offset(end)});
-    if (Math.abs(end - pos) < 1) return;
-    scrollEvent(find(tag), 'momentumScrollBegin', velocity);
-    const begin = now;
-    move(tag, f => {
-      const left = (end - pos) * rate ** (now - begin), done = Math.abs(left) < 0.5;
-      const o = offset(done ? end : end - left);
-      scrollTo(f, o.x, o.y, true);
-      return done;
-    });
+    if (Math.abs(end - pos) >= 1) {
+      scrollEvent(find(tag), 'momentumScrollBegin', velocity);
+      const begin = now;
+      move(tag, f => {
+        const left = (end - pos) * rate ** (now - begin), done = Math.abs(left) < 0.5;
+        const o = offset(done ? end : end - left);
+        scrollTo(f, o.x, o.y, true);
+        return done;
+      });
+    }
+    return track;
   }
 
   petasos.scrollToTop = f => {
@@ -1420,7 +1423,14 @@
     },
     tapAt,
     // Device tools wait for the app to come to rest after a gesture. `settle` does so in virtual time, for at most 5 seconds.
-    swipe({settle, ...gesture}) { swipe(gesture); for (const end = now + 5000; settle && moving.size && now < end;) advance(FRAME); },
+    swipe({settle, ...gesture}) {
+      const tracked = swipe(gesture);
+      for (const end = now + 5000; settle && moving.size && now < end;) advance(FRAME);
+      if (!tracked) return {moved: false};
+      if (tracked.tag == null) return {moved: !!tracked.moved};
+      const f = find(tracked.tag), end = f && scrollInfo(f);
+      return {moved: !!end && Math.abs(end[tracked.axis] - tracked.at) > 0.5};
+    },
     type({text, replace}) { if (topWindow()?.modal) covered(); if (replace) change(focusedInput(), ''); for (const c of text) press(c === '\n' ? 'Enter' : c); advance(FRAME); },
     press({key}) { if (topWindow()?.modal) covered(); press(key); advance(FRAME); },
     dismissKeyboard() { blur(); advance(FRAME); },

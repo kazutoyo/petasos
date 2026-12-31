@@ -152,7 +152,10 @@
 
   function geometry(item, frame) {
     if (item.hd) return '';
-    if (item.ty === 'sh') return pathFromShape(sample(item.ks, frame, null));
+    if (item.ty === 'sh') {
+      const shape = sample(item.ks, frame, null);
+      return pathFromShape(Array.isArray(shape) ? shape[0] : shape);
+    }
     if (item.ty === 'el') {
       const [x = 0, y = 0] = vector(sample(item.p, frame, [0, 0]), 2);
       const [w = 0, h = 0] = vector(sample(item.s, frame, [0, 0]), 2);
@@ -193,22 +196,28 @@
     });
   }
 
-  function renderItems(items, frame, matrix, alpha, out) {
+  function collectItems(items, frame, matrix, alpha, container, inheritedStyles) {
     const transform = items.find(item => !item.hd && item.ty === 'tr');
     if (transform) {
       const local = transformMatrix(transform, frame);
       matrix = multiply(matrix, local.matrix);
       alpha *= local.opacity;
     }
-    const waiting = [];
-    for (const item of items) {
+    const localStyles = [];
+    const activeStyles = () => [...inheritedStyles, ...localStyles];
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index];
       if (item.hd || item.ty === 'tr') continue;
       if (item.ty === 'gr') {
-        renderItems(item.it ?? [], frame, matrix, alpha, out);
+        const group = {children: []};
+        container.children.push(group);
+        collectItems(item.it ?? [], frame, matrix, alpha, group, activeStyles());
         continue;
       }
       if (item.ty === 'fl' || item.ty === 'st') {
-        for (const path of waiting) paint(item, frame, path, matrix, alpha, out);
+        const style = {item, contribs: []};
+        container.children.push(style);
+        localStyles.push(style);
         continue;
       }
       if (item.ty === 'gf' || item.ty === 'gs') {
@@ -220,8 +229,21 @@
       if (item.ty === 'rp') { omit('repeaters'); continue; }
       if (item.ty === 'rd') { omit('rounded corners'); continue; }
       const path = geometry(item, frame);
-      if (path) waiting.push(path);
+      if (path) for (const style of activeStyles()) style.contribs.push({path, matrix, alpha});
     }
+  }
+
+  function emitPaintTree(container, frame, out) {
+    for (const child of container.children) {
+      if (child.item) for (const contrib of child.contribs) paint(child.item, frame, contrib.path, contrib.matrix, contrib.alpha, out);
+      else emitPaintTree(child, frame, out);
+    }
+  }
+
+  function renderItems(items, frame, matrix, alpha, out) {
+    const container = {children: []};
+    collectItems(items, frame, matrix, alpha, container, []);
+    emitPaintTree(container, frame, out);
   }
 
   const assetOf = (animation, id) => (animation.assets ?? []).find(asset => asset.id === id);
@@ -334,7 +356,7 @@
       s.speed = backwards ? -magnitude : magnitude;
       s.frame = startFrame;
     } else {
-      if (!resume) s.speed = s.propSpeed;
+      if (!resume && ios) s.speed = s.propSpeed;
       if (!resume || !s.range) s.range = {lo: animation.ip ?? 0, hi: animation.op ?? 0};
       const {lo, hi} = s.range;
       if (s.speed > 0 && s.frame >= hi) s.frame = lo;
@@ -350,6 +372,7 @@
     if (!s.playing) return;
     freeze(s);
     s.playing = false;
+    if (ios) emit(s, 'animationFinish', {isCancelled: true});
   }
   function reset(s) {
     const wasPlaying = s.playing;
@@ -361,12 +384,24 @@
     if (wasPlaying) emit(s, 'animationFinish', {isCancelled: true});
   }
 
+  const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  function validShapeItems(items) {
+    if (items === undefined) return true;
+    if (!Array.isArray(items)) return false;
+    return items.every(item => record(item) && (item.it === undefined || validShapeItems(item.it)));
+  }
+  function validAnimationRecords(animation) {
+    if (animation.assets !== undefined && (!Array.isArray(animation.assets) || animation.assets.some(asset => !record(asset)))) return false;
+    return animation.layers.every(layer => record(layer) && validShapeItems(layer.shapes));
+  }
+
   function parseSource(source) {
     if (typeof source !== 'string' || !source) return {error: 'the JSON source is empty'};
     try {
       const animation = JSON.parse(source);
       const fr = finite(animation?.fr), ip = finite(animation?.ip), op = finite(animation?.op);
-      if (!animation || fr <= 0 || !(op > ip) || !Array.isArray(animation.layers)) return {error: 'the JSON source is not a Lottie animation'};
+      if (!record(animation) || fr <= 0 || !(op > ip) || !Array.isArray(animation.layers) || !validAnimationRecords(animation))
+        return {error: 'the JSON source is not a Lottie animation'};
       return {animation};
     } catch {
       return {error: 'Unable to create the lottie animation object from the JSON source'};
@@ -378,7 +413,8 @@
     if ('progress' in props && props.progress !== s.seenProgress) {
       s.seenProgress = props.progress;
       if (animation) {
-        freeze(s);
+        if (ios && s.playing) pause(s);
+        else freeze(s);
         s.frame = (animation.ip ?? 0) + clamp01(finite(props.progress, 0)) * ((animation.op ?? 0) - (animation.ip ?? 0));
         s.startedAt = p.now();
       }
