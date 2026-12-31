@@ -292,22 +292,13 @@ export function petasos(options: PetasosOptions = {}) {
     return entries.join('')
   }
 
-  function swipeFingerprint(targetId: string | undefined, direction: Swipe['direction'], box: Rect, from: ViewportPoint, to: ViewportPoint) {
-    const vertical = direction === 'up' || direction === 'down'
-    const along = 32, across = 32
-    const region = vertical
-      ? {
-          x: Math.min(from.x, to.x) - across,
-          y: Math.min(from.y, to.y) - along,
-          width: Math.abs(to.x - from.x) + 2 * across,
-          height: Math.abs(to.y - from.y) + 2 * along,
-        }
-      : {
-          x: Math.min(from.x, to.x) - along,
-          y: Math.min(from.y, to.y) - across,
-          width: Math.abs(to.x - from.x) + 2 * along,
-          height: Math.abs(to.y - from.y) + 2 * across,
-        }
+  function swipeFingerprint(targetId: string | undefined, box: Rect, from: ViewportPoint, to: ViewportPoint) {
+    const region = {
+      x: Math.min(from.x, to.x) - 32,
+      y: Math.min(from.y, to.y) - 32,
+      width: Math.abs(to.x - from.x) + 64,
+      height: Math.abs(to.y - from.y) + 64,
+    }
     const x = Math.max(box.x, region.x), y = Math.max(box.y, region.y)
     const clipped = {
       x, y,
@@ -333,9 +324,9 @@ export function petasos(options: PetasosOptions = {}) {
     const dy = (direction === 'up' ? 1 : direction === 'down' ? -1 : 0) * box.height * share
     const from = point ?? { x: box.x + box.width / 2 - dx, y: box.y + box.height / 2 - dy }
     const to = { x: from.x + dx * 2, y: from.y + dy * 2 }
-    const key = `${direction}:${Math.round(from.x)},${Math.round(from.y)}`
+    const key = `${nodeId ?? "viewport"}:${direction}:${momentum ?? "none"}:${Math.round(from.x)},${Math.round(from.y)}`
     const targetId = nodeId ?? (point ? snapshot?.root.ref.id : undefined)
-    const fingerprint = swipeFingerprint(targetId, direction, box, from, to)
+    const fingerprint = swipeFingerprint(targetId, box, from, to)
     const remaining = budget(context)
     let waitMs = 0
     const fresh = { key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0 }

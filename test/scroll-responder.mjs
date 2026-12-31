@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 
@@ -54,8 +54,10 @@ __r(10000);
 }
 
 function bundle(platform) {
-  const input = join('.rn/bundles', `index-${platform}.js`);
-  const source = readFileSync(input, 'utf8') + appModule(dependencies(readFileSync(input, 'utf8')));
+  const prebuilt = join(process.env.PETASOS_RN ?? '.rn', 'bundles', `index-${platform}.js`);
+  const input = existsSync(prebuilt) ? prebuilt : join(fantom, `petasos-${platform}`, 'app.js');
+  const example = readFileSync(input, 'utf8');
+  const source = example + appModule(dependencies(example));
   const js = join(root, `scroll-responder-${platform}.js`);
   const hbc = js + '.hbc';
   writeFileSync(js, source);

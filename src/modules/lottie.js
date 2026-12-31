@@ -3,7 +3,7 @@
 // embedded image layers; anything outside that subset is named in the report instead of failing the test.
 (() => {
   const p = globalThis.__petasos, {view, views, draws, commands} = p, ios = globalThis.__petasosConfig.platform === 'ios';
-  const TYPE = 'LottieAnimationView', states = new Map();
+  const TYPE = 'LottieAnimationView', states = new WeakMap();
   const event = (top, registrationName) => [top, {registrationName}];
   p.registerNativeView(TYPE, {
     Manager: 'LottieAnimationViewManager',
@@ -303,7 +303,7 @@
   }
   function emit(s, type, payload = {}) {
     const f = view.find(s.tag);
-    if (f && states.get(s.tag) === s) view.emit(f, type, payload);
+    if (f?.stateNode.canonical === s.key && states.get(s.key) === s) view.emit(f, type, payload);
   }
   function finish(s, frame, cancelled) {
     s.playing = false;
@@ -314,8 +314,8 @@
   function step(s, token) {
     if (s.token !== token || !s.playing) return;
     const f = view.find(s.tag);
-    if (!f || states.get(s.tag) !== s) {
-      states.delete(s.tag);
+    if (f?.stateNode.canonical !== s.key || states.get(s.key) !== s) {
+      states.delete(s.key);
       return;
     }
     const raw = movingFrame(s), {lo, hi} = rangeOf(s);
@@ -406,6 +406,7 @@
   }
 
   function load(f, s, source) {
+    s.seenProgress = undefined;
     s.source = source;
     s.anim = null;
     s.error = null;
@@ -417,14 +418,14 @@
     const generation = (s.generation = (s.generation ?? 0) + 1);
     if (!animation) {
       s.error = error;
-      p.after(0, () => { if (s.generation === generation && states.get(s.tag) === s) emit(s, 'animationFailure', {error}); });
+      p.after(0, () => { if (s.generation === generation && states.get(s.key) === s) emit(s, 'animationFailure', {error}); });
       return;
     }
     scan(animation);
     s.anim = animation;
     s.frame = animation.ip ?? 0;
     p.after(0, () => {
-      if (s.generation !== generation || states.get(s.tag) !== s) return;
+      if (s.generation !== generation || states.get(s.key) !== s) return;
       emit(s, 'animationLoaded');
       if (view.props(view.find(s.tag) ?? f)?.autoPlay && !s.playing) play(s, -1, -1, true);
     });
@@ -432,10 +433,11 @@
 
   views[TYPE] = f => {
     const tag = view.tag(f), props = view.props(f);
-    let s = states.get(tag);
+    const key = f.stateNode.canonical;
+    let s = states.get(key);
     if (!s) {
-      s = {tag, frame: 0, startedAt: p.now(), playing: false, speed: 1, propSpeed: 1, loop: false, range: null, generation: 0, source: undefined};
-      states.set(tag, s);
+      s = {tag, key, frame: 0, startedAt: p.now(), playing: false, speed: 1, propSpeed: 1, loop: false, range: null, generation: 0, source: undefined};
+      states.set(key, s);
     }
     if (props.sourceJson !== s.source) load(f, s, props.sourceJson);
     else {
@@ -448,7 +450,7 @@
   };
 
   commands[TYPE] = (f, name, args) => {
-    const s = states.get(view.tag(f));
+    const s = states.get(f.stateNode.canonical);
     if (!s) return;
     if (name === 'play') play(s, finite(args[0], -1), finite(args[1], -1));
     else if (name === 'pause') pause(s);
@@ -457,7 +459,7 @@
   };
 
   draws[TYPE] = f => {
-    const s = states.get(view.tag(f)), animation = s?.anim;
+    const s = states.get(f.stateNode.canonical), animation = s?.anim;
     if (!animation) return null;
     const {width, height} = view.rect(f), props = view.props(f);
     if (!(width > 0) || !(height > 0)) return null;
