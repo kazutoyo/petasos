@@ -107,7 +107,7 @@ export function petasos(options: PetasosOptions = {}) {
   let stalledSwipe: {
     key: string, fingerprint: string, observedSeq: number, count: number,
     virtualMs: number, swipeVirtualMs: number, pendingSwipes: number,
-    moved: boolean | undefined, unmeasuredSwipes: number
+    moved: boolean | undefined, unmeasuredSwipes: number, clockAdvanced: boolean
   } | undefined
   let unsupported: EngineError | undefined
   let unsupportedNames: string[] = []
@@ -352,10 +352,12 @@ export function petasos(options: PetasosOptions = {}) {
     const fingerprint = scopedFingerprint(targetId, box)
     const deadline = performance.now() + context.timeoutMs
     const remaining = budget(context)
+    const nominalMs = platform === 'ios' ? 206 : 107
+    let fastRetry = false
     let waitMs = 0
     const fresh = {
       key, fingerprint, observedSeq: observeSeq, count: 0, virtualMs: 0, swipeVirtualMs: 0, pendingSwipes: 0,
-      moved: undefined, unmeasuredSwipes: 0,
+      moved: undefined, unmeasuredSwipes: 0, clockAdvanced: false,
     }
     if (stalledSwipe?.key === key && stalledSwipe.observedSeq !== observeSeq) {
       const stable = (stalledSwipe.unmeasuredSwipes
@@ -363,6 +365,8 @@ export function petasos(options: PetasosOptions = {}) {
         : stalledSwipe.moved === false) && !host.hasPendingWork()
       const confirmed = stalledSwipe.pendingSwipes === 1
       if (stable) {
+        fastRetry = confirmed && stalledSwipe.moved === false && stalledSwipe.clockAdvanced
+          && host.pending().inFlight === 0
         stalledSwipe.count++
         // Only a swipe read once by itself proves that this one swipe moved nothing. A manual burst is
         // stable enough for backoff, but its time cannot be attributed to any one swipe for end detection.
@@ -393,13 +397,17 @@ export function petasos(options: PetasosOptions = {}) {
     const { count: stallCount, virtualMs } = stalledSwipe
     const gen = hostGen
     const beforeVirtualMs = host.virtualMs()
-    const nominalMs = platform === 'ios' ? 206 : 107
     // Dispatch immediately so command ordering is preserved and swipes can never cross host generations.
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
     const result = await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining(), true) as { moved?: unknown } | undefined
     if (gen === hostGen && stalledSwipe?.key === key) {
       const afterVirtualMs = host.virtualMs()
+      // Keep the conservative delay for bursts, legacy replies, slow clocks and pagination.
+      // Check the just-dispatched swipe too: it can start a request or move again.
+      stalledSwipe.clockAdvanced = afterVirtualMs - beforeVirtualMs >= nominalMs
+      if (fastRetry && !stalledSwipe.pendingSwipes && stalledSwipe.clockAdvanced && result?.moved === false
+        && !host.hasPendingWork() && host.pending().inFlight === 0) waitMs = Math.min(waitMs, 10)
       const elapsedVirtualMs = afterVirtualMs > beforeVirtualMs ? afterVirtualMs - beforeVirtualMs : nominalMs
       stalledSwipe.swipeVirtualMs = stalledSwipe.pendingSwipes ? stalledSwipe.swipeVirtualMs + elapsedVirtualMs : elapsedVirtualMs
       if (typeof result?.moved === 'boolean') stalledSwipe.moved = stalledSwipe.moved === true || result.moved

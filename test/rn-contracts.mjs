@@ -114,6 +114,20 @@ function bootDriver({platform = 'ios', versions = {}, featureFlags = {commonTest
   return {sandbox, call, dispatched, commitTree, makeHostFiber, setHitFiber: f => { hitFiber = f; }};
 }
 
+// #61: React Refresh associates helpers with the ID returned by inject.
+for (const platform of ['ios', 'android']) {
+  const hook = bootDriver({platform}).sandbox.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+  const first = {}, second = {};
+  const a = hook.inject(first), b = hook.inject(second);
+  assert.ok(b > a);
+  assert.equal(hook.renderers.get(a), first);
+  assert.equal(hook.renderers.get(b), second);
+  hook.renderers.delete(a);
+  const c = hook.inject({});
+  assert.ok(c > b);
+  assert.equal(hook.renderers.get(b), second);
+}
+
 // --- 1. #8: Top-level touch properties on touchStart, touchMove, touchEnd, touchCancel ---
 {
   const env = bootDriver({platform: 'ios', versions: {'react-native': '0.88.1'}});

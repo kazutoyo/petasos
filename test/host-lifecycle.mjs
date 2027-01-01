@@ -1,6 +1,6 @@
 // Regression tests for PR 1: Host lifecycle, two-timer timeout separation (#18), and sticky host failures.
 import assert from 'node:assert/strict';
-import {chmodSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {petasos} from '../adapters/e2e/index.ts';
@@ -452,41 +452,38 @@ try {
 
   // 13. Bounded conservative backoff on consecutive stalled boundary swipes (#19)
   {
+    const profile = join(dir, 'backoff.jsonl');
     const engine = petasos({
       tester: fakeHost,
       bundle: join(dir, 'dummy.hbc'),
       platform: 'ios',
-      env: {PETASOS_HOST_TIMEOUT_MS: '2000', FAKE_FAST_SWIPE: '1'},
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000', FAKE_FAST_SWIPE: '1', PETASOS_PROFILE: profile},
     });
     const ctx = attemptCtx();
+    const waits = () => !existsSync(profile) ? [] : readFileSync(profile, 'utf8').trim().split('\n')
+      .filter(Boolean).map(line => JSON.parse(line)).filter(entry => entry.reason === 'stalled-swipe');
     await engine.startAttempt(ctx);
 
     await engine.observe(opCtx(1000));
-    // Consecutive swipes WITHOUT an intervening observe() must NOT trigger backoff
-    const tNoObs = performance.now();
+    // Consecutive swipes WITHOUT an intervening observe() must NOT trigger backoff.
     for (let i = 0; i < 6; i++) {
       await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'none'}, opCtx(2000));
     }
-    const noObsMs = performance.now() - tNoObs;
-    assert.ok(noObsMs < 120, `expected no backoff without intervening observe(), got ${noObsMs}ms`);
+    assert.deepEqual(waits(), [], 'expected no backoff without intervening observe()');
 
-    const t0 = performance.now();
     // 5 consecutive swipes in the same direction WITH intervening observe() and an unchanged layout tree:
-    // count=0 (0ms), count=1 (0ms), count=2 (25ms), count=3 (50ms), count=4 (100ms) -> >= 150ms
+    // count=0 (0ms), count=1 (0ms), count=2 (25ms), count=3 (50ms), count=4 (100ms).
     for (let i = 0; i < 5; i++) {
       await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'none'}, opCtx(2000));
       await engine.observe(opCtx(1000));
     }
-    const stalledMs = performance.now() - t0;
-    assert.ok(stalledMs >= 140, `expected conservative backoff >= 140ms on 5 stalled swipes, got ${stalledMs}ms`);
+    assert.deepEqual(waits().map(entry => entry.limitMs), [25, 50, 100]);
 
-    // Any non-swipe act() (such as session.back) resets backoff immediately
+    // Any non-swipe act() (such as session.back) resets backoff immediately.
     await engine.session.back(opCtx(1000));
     await engine.observe(opCtx(1000));
-    const t1 = performance.now();
     await engine.performAt({x: 160, y: 320}, {kind: 'swipe', direction: 'down', momentum: 'none'}, opCtx(2000));
-    const resetMs = performance.now() - t1;
-    assert.ok(resetMs < 100, `expected pressBack to reset backoff, got ${resetMs}ms`);
+    assert.deepEqual(waits().map(entry => entry.limitMs), [25, 50, 100], 'expected pressBack to reset backoff');
 
     await engine.settleAttempt(opCtx(2000));
     await engine.endAttempt(ctx);
