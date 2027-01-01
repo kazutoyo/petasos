@@ -99,17 +99,20 @@
   let recording = null; // {dir, next}: every second frame is saved as dir/<next>.png
   function screenshot(path) {
     const drawing = (globalThis.__petasosDrawing = ios ? {layerShadows: true} : {});
-    for (const [tag, f] of byTag ?? []) { const operations = draws[f.type]?.(f); if (operations?.length) drawing[tag] = operations; }
+    for (const [tag, f] of byTag ?? []) {
+      const operations = draws[f.type]?.(f);
+      if (redactSecureFields && isInput(f) && inputProps(f).secureTextEntry) {
+        // Paint inside the field so ancestor clipping, opacity and modal order still apply.
+        // The canvas already applies the transform. Use the untransformed layout size.
+        const {width, height} = rectOf(f, undefined, false);
+        drawing[tag] = [...operations ?? [], {path: petasos.box(0, 0, width, height), fill: 0xff000000, over: 1}];
+      } else if (operations?.length) drawing[tag] = operations;
+    }
     globalThis.__petasosHidden = [...byTag?.values() ?? []].flatMap(f => [...covers[f.type]?.(f) ?? []]);
     const overlays = [];
-    if (redactSecureFields) for (const f of byTag?.values() ?? []) {
-      if (!isInput(f) || !propsOf(f).secureTextEntry || petasos.hidden(f)) continue;
-      const {x, y, width, height} = visibleRect(f);
-      if (width && height) overlays.push({path: petasos.box(x, y, width, height), fill: 0xff000000});
-    }
     if (petasos.keyboard()) {
       const field = find(focused);
-      overlays.push(...petasos.drawKeyboard(propsOf(field), inputState(field).text));
+      overlays.push(...petasos.drawKeyboard(inputProps(field), inputState(field).text));
     }
     if (windows.length) overlays.push(...windows.flatMap(w => w.render().draw));
     if (overlays.length) drawing[0] = overlays;
@@ -634,8 +637,8 @@
   }
   const parentView = f => { do f = f.return; while (f && !fiberAdapter.isHost(f)); return f; };
   const within = (f, ancestor) => { for (; f; f = parentView(f)) if (tagOf(f) === tagOf(ancestor)) return true; return false; };
-  function rectOf(f, updates) {
-    const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, true) ?? [0, 0, 0, 0];
+  function rectOf(f, updates, includeTransform = true) {
+    const [x, y, width, height] = fabric.getBoundingClientRect(f.stateNode.node, includeTransform) ?? [0, 0, 0, 0];
     const delta = (updates ?? (globalThis.__petasosUI && host.getFabricUpdateProps(f.stateNode.node)))?.layoutDelta;
     if (!delta) return {x, y, width, height};
     return {x: x + delta[0], y: y + delta[1], width: width + delta[2], height: height + delta[3]};
@@ -887,6 +890,7 @@
   const inputs = new Map();
   let focused = null, keyboard = false;
   const KEYBOARD_MS = 383.3;
+  const inputProps = f => controls.get(f)?.props ?? propsOf(f);
   function inputState(f) {
     const input = controls.get(f)?.input;
     if (input) return input;
@@ -917,7 +921,7 @@
   // keeps the focus. A menu leaves the keyboard. Seen on an iOS 27.2 simulator.
   function wantsKeyboard() {
     const f = focused != null && find(focused), above = keyboardBarrier();
-    return !!f && propsOf(f).showSoftInputOnFocus !== false && !windows.length && (!above || within(f, above));
+    return !!f && inputProps(f).showSoftInputOnFocus !== false && !windows.length && (!above || within(f, above));
   }
   function sendBlur(f) {
     if (!f) return;
@@ -977,7 +981,7 @@
   function press(key) {
     let f = focusedInput();
     const input = controls.get(f)?.input;
-    const p = controls.get(f)?.props ?? propsOf(f), {text} = inputState(f);
+    const p = inputProps(f), {text} = inputState(f);
     if (input && key === 'Enter') {
       if (p.multiline) return change(f, text + '\n');
       input.submit();

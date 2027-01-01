@@ -54,6 +54,14 @@ function App(){
       input('ref-bullets',{value:'••••••',editable:false}),
       input('ref-secret',{value:'secret',editable:false})));
 }
+RN.AppRegistry.registerComponent('redaction',function(){return function(){
+  return h(RN.View,{style:{flex:1,backgroundColor:'white'}},
+    input('visible',{secureTextEntry:true}),
+    input('transparent',{secureTextEntry:true,style:Object.assign({},inputStyle,{opacity:0})}),
+    input('covered',{secureTextEntry:true}),
+    input('scaled',{secureTextEntry:true,defaultValue:'private',style:Object.assign({},inputStyle,{transform:[{scale:0.5}]})}),
+    h(RN.View,{style:{position:'absolute',top:100,width:160,height:50,backgroundColor:'red'}}));
+}});
 RN.AppRegistry.registerComponent('inputecho',function(){return App});
 }),10010,[${react},${reactNative}]);
 __r(10010);
@@ -236,6 +244,22 @@ async function run(platform) {
     equalCrops(png, 'secure-controlled', 'ref-secret', 'controlled reveal');
   } finally {
     app.close();
+  }
+  const capture = await launch(platform);
+  try {
+    assert.ok((await capture.send('launch', {appKey: 'redaction', scale: 1, redactSecure: true})).ok);
+    const file = join(root, platform + '-redaction.png');
+    assert.ok((await capture.send('screenshot', file)).ok);
+    const png = decodePng(file);
+    const color = y => png.pixels.readUInt32BE((y * png.width + 60) * 4);
+    assert.equal(color(25), 0x000000ff, 'visible secure field must be masked');
+    assert.equal(color(75), 0xffffffff, 'transparent field must not leave a mask');
+    // The 150x42 field scales about (79,175). Check the entire interior, including its far edges.
+    for (let y = 166; y < 184; y++) for (let x = 43; x < 115; x++)
+      assert.equal(png.pixels.readUInt32BE((y * png.width + x) * 4), 0x000000ff, platform + ': incomplete scaled mask at ' + x + ',' + y);
+    assert.equal(color(125), 0xff0000ff, 'mask must stay behind overlapping content');
+  } finally {
+    capture.close();
   }
   console.log(`PASS ${platform} input visual echo`);
 }
