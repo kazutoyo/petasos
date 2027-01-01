@@ -4,6 +4,19 @@ All notable changes to **petasos** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) while experimental (`0.x`).
 
+## [0.4.0] - 2027-01-01
+
+### Added
+- **WebSocket and HTTP streaming support**: React Native `WebSocket` (`ws:`/`wss:`) connections work offline with the `websocket(connection)` mock handler or against real servers via `websocket: 'device'`. Server-Sent Events and generic HTTP streaming (NDJSON, chunked text and binary) reach the app incrementally through both `XMLHttpRequest` and Expo `fetch` / `ReadableStream`, with connection cleanup on cancel, restart and attempt end ([#63](https://github.com/kazutoyo/petasos/pull/63), [#59](https://github.com/kazutoyo/petasos/issues/59)).
+
+### Fixed
+- Cut scroll-boundary backoff by ~94% on screens confirmed stationary, keeping conservative delays whenever movement, the virtual clock or pending network work is uncertain ([#62](https://github.com/kazutoyo/petasos/pull/62), [#60](https://github.com/kazutoyo/petasos/issues/60)).
+- Registered each injected React DevTools renderer under a unique, monotonically increasing ID so multiple renderers no longer collide ([#62](https://github.com/kazutoyo/petasos/pull/62), [#61](https://github.com/kazutoyo/petasos/issues/61)).
+- Fixed Lottie registration breaking startup on iOS with RN 0.77.1 ([#49](https://github.com/kazutoyo/petasos/issues/49)), taps firing after the pressed button's own ScrollView scrolled ([#50](https://github.com/kazutoyo/petasos/issues/50)), repeated `NODE_STALE` retries freezing virtual time ([#51](https://github.com/kazutoyo/petasos/issues/51)), `console.warn`/`console.error` levels missing from report.json ([#52](https://github.com/kazutoyo/petasos/issues/52)), coordinate swipes always ending with momentum ([#53](https://github.com/kazutoyo/petasos/issues/53)), video capture interval not being configurable and breaking playback sync on older bundles ([#54](https://github.com/kazutoyo/petasos/issues/54)), the pinned app launching twice before MCP `open_session` ([#56](https://github.com/kazutoyo/petasos/issues/56)), `PETASOS_PROFILE` missing caller timeouts ([#57](https://github.com/kazutoyo/petasos/issues/57)), and pre-observation network waits / stalled-swipe backoff not appearing in profiles ([#58](https://github.com/kazutoyo/petasos/issues/58)).
+
+### Security
+- Resolved all 49 reported vulnerabilities in documentation-site and native-regression transitive dependencies (`tar`, `domutils`, `css-what`, `glob`, `postcss-selector-parser`, `minimatch`, `path-to-regexp`) with targeted `overrides`; `npm audit` is clean across every lockfile (`eda735d`).
+
 ## [0.3.0] - 2027-01-01
 
 ### Added
@@ -54,6 +67,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ImageLoader` TurboModule mock and remote image reload handling ([#23](https://github.com/kazutoyo/petasos/pull/23)).
 - `textDecorationLine` drawing and iOS Simplified Chinese fallback font ([#24](https://github.com/kazutoyo/petasos/pull/24)).
 
+[0.4.0]: https://github.com/kazutoyo/petasos/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kazutoyo/petasos/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/kazutoyo/petasos/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kazutoyo/petasos/compare/v0.1.0...v0.2.0
