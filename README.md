@@ -2,7 +2,12 @@
 
 # petasos
 
-[Documentation](https://kazutoyo.github.io/petasos/) · [日本語](README.ja.md) · [日本語ドキュメント](https://kazutoyo.github.io/petasos/ja/)
+[![npm version](https://img.shields.io/npm/v/petasos)](https://www.npmjs.com/package/petasos)
+[![CI](https://github.com/kazutoyo/petasos/actions/workflows/host.yml/badge.svg)](https://github.com/kazutoyo/petasos/actions/workflows/host.yml)
+[![Node.js](https://img.shields.io/node/v/petasos)](https://www.npmjs.com/package/petasos)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[Documentation](https://kazutoyo.github.io/petasos/) · [日本語](README.ja.md) · [日本語ドキュメント](https://kazutoyo.github.io/petasos/ja/) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/kazutoyo/petasos/releases)
 
 **Check how your React Native app behaves in seconds, without a simulator, an emulator or a phone.** petasos runs your app's real JavaScript in a small command-line program. It opens the app and shows what is on screen, as text and as a screenshot. It can also run your end-to-end tests. It works on a laptop and on a plain Linux machine, so you, a CI job or a coding agent can check a change right after it is made.
 

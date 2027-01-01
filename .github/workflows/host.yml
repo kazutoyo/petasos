@@ -115,7 +115,8 @@ jobs:
           mkdir -p out; files=$(find out -name '*.tar.gz'); [ -n "$files" ] || { echo "Nothing new."; exit; }
           tag=$(scripts/host-name.sh)
           # Without --target: GitHub refuses a commit whose workflows differ from those on main, after a push during the build.
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "Host ${tag#host-}" \
+          # --latest=false keeps internal host binary releases from overriding the npm vX.Y.Z release as "Latest".
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --latest=false --title "Host ${tag#host-}" \
             --notes "Built from $GITHUB_SHA."$'\n\n''The compiled host for macOS and Linux. `scripts/setup.sh` downloads the one that belongs to your checkout. The licenses of what it contains are in `licenses/` in each archive.'
           # Never replace a file: host.json has its digest.
           have=$(gh release view "$tag" --json assets -q '.assets[].name')

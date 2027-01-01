@@ -1,5 +1,5 @@
 {
-  "tag": "host-23b2b126e7a7",
+  "tag": "host-ac708f8b7003",
   "sets": {
     "sdk58": {
       "packages": {
@@ -11,9 +11,9 @@
         "react-native-worklets": "0.13.3"
       },
       "sha256": {
-        "darwin-arm64": "2270bfa634c91121609ac033e4f2364b93b7ad64ec3c71c0552afadb032e0101",
-        "linux-arm64": "f02941cbb361d27bf750b46852c837837559ece9824e128fb94bd20a1ee5d18f",
-        "linux-x64": "c3aeed8e8ddf162c20a4bf91bda2abecda2f1c1ba5f483ec5c05edffb52fceed"
+        "darwin-arm64": "3690034098ed7764d82411a18eb0acf54fd0120c434953267da6cec550e4748f",
+        "linux-arm64": "dc8039f92f66ffb0ebc047953d3c5a4e8beb1c04aed42747b76f14a6caa6b506",
+        "linux-x64": "5465f961b43cfdc1d06e06cf27fcb5e8f7f0ffeba56a48f0c1e4e8974c56da97"
       }
     },
     "sdk59": {
@@ -26,9 +26,9 @@
         "react-native-worklets": "0.14.1"
       },
       "sha256": {
-        "darwin-arm64": "edad4f3604293522cf467e352cfeae0908c76203443c088e59146230502d617c",
-        "linux-arm64": "af6768e7556aef16e0636a6c24d68fcd781925ab758cfd61af17a9af96ef2d87",
-        "linux-x64": "d3cdd7909440c4695d0468c41a9a242bfcff6f848178b2e0488620dfa78c9b69"
+        "darwin-arm64": "4c8a17ff93484c027f86928060d7cb9759edc52efc3128af6ade899d6debd8a8",
+        "linux-arm64": "c257cecaa6ea96d41478ca27d245eaccdce9aee05a5a448b11c31cc4301549d3",
+        "linux-x64": "bd9d8bb514552be4950b3f38356e7844c3441fbb84283e26905e4eac3efc91bc"
       }
     }
   }

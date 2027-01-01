@@ -2,7 +2,12 @@
 
 # petasos
 
-[ドキュメント](https://kazutoyo.github.io/petasos/ja/) · [English](README.md) · [Docs (EN)](https://kazutoyo.github.io/petasos/)
+[![npm version](https://img.shields.io/npm/v/petasos)](https://www.npmjs.com/package/petasos)
+[![CI](https://github.com/kazutoyo/petasos/actions/workflows/host.yml/badge.svg)](https://github.com/kazutoyo/petasos/actions/workflows/host.yml)
+[![Node.js](https://img.shields.io/node/v/petasos)](https://www.npmjs.com/package/petasos)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[ドキュメント](https://kazutoyo.github.io/petasos/ja/) · [English](README.md) · [Docs (EN)](https://kazutoyo.github.io/petasos/) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/kazutoyo/petasos/releases)
 
 **React Native アプリの動作を、シミュレータもエミュレータも実機も使わずに、数秒で確かめるツールです。** 小さなコマンドラインのプログラムが、アプリの JavaScript をそのまま実行します。アプリを開き、画面の内容をテキストとスクリーンショットで表示します。E2E テストの実行にも使えます。手元のノート PC でも普通の Linux マシンでも動くので、自分で確かめるときも、CI やコーディングエージェントに任せるときも、変更した直後に動作を確認できます。
 
