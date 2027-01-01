@@ -410,8 +410,14 @@
     nodeOf: f => f.stateNode.node,
   };
   const exiting = new Map();
+  let nextRendererId = 1;
   globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= {
-    renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {}, inject() { return this.renderers.size; },
+    renderers: new Map(), supportsFiber: true, isDisabled: false, checkDCE() {},
+    inject(renderer) {
+      const id = nextRendererId++;
+      this.renderers.set(id, renderer);
+      return id;
+    },
     onCommitFiberRoot(_, root) {
       const tag = fiberAdapter.containerTag(root);
       if (tag === surface) { fiberRoot = root; byTag = null; committed = true; }
