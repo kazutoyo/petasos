@@ -7,12 +7,12 @@ import {
   ConfigurationError, defineEngine, EngineError, resolveExpression, TestError, type EngineAttemptContext, type EngineCleanupContext,
   type EngineAppInfo, type EngineFixtureContext, type EngineSnapshot, type LocatorAction, type SemanticNode, type ViewportPoint,
 } from '@e2e-dev/core/engine'
-import type { Network } from '../../src/network.mjs'
+import type { Network, SocketMode } from '../../src/network.mjs'
 import { spawnHost } from './host.ts'
 import { reserveScreenshotFile } from './screenshot.ts'
 import { requireHost, testerIn } from '../../src/host.mjs'
 import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
-import { bundlePathOf, defaultPlatform, findProject, networkOf } from '../../src/project.mjs'
+import { bundlePathOf, defaultPlatform, findProject, networkOf, websocketOf } from '../../src/project.mjs'
 import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {
@@ -21,6 +21,7 @@ export interface PetasosOptions {
   platform?: 'ios' | 'android'
   tester?: string
   network?: Network
+  websocket?: SocketMode
   device?: string | Partial<DeviceProfile>
   colorScheme?: 'light' | 'dark'
   clock?: string | number
@@ -75,6 +76,8 @@ const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
   const { coordinateSwipeMomentum = true, videoFrameIntervalMs = 32 } = options
+  if (options.websocket !== undefined && typeof options.websocket !== 'function' && options.websocket !== 'none' && options.websocket !== 'device')
+    throw badConfig("petasos websocket must be 'none', 'device' or a connection handler")
   if (typeof coordinateSwipeMomentum !== 'boolean')
     throw badConfig('petasos coordinateSwipeMomentum must be a boolean')
   if (!Number.isSafeInteger(videoFrameIntervalMs) || videoFrameIntervalMs <= 0 || videoFrameIntervalMs % 16 !== 0)
@@ -92,6 +95,7 @@ export function petasos(options: PetasosOptions = {}) {
   let appRoot: string | undefined
   let bundle = options.bundle && resolve(options.bundle)
   let network = options.network
+  let websocket = options.websocket
   let attempt: EngineAttemptContext
   let permissions: Record<string, string | undefined> | undefined
   let files: string | undefined
@@ -198,7 +202,7 @@ export function petasos(options: PetasosOptions = {}) {
       PETASOS_FILES_DIR: files,
       ...(resolvedClock !== undefined && !options.env?.PETASOS_CLOCK && { PETASOS_CLOCK: resolvedClock }),
     }
-    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true, allowMismatch })), bundle!, spawnEnv, attempt, network, recordFailure)
+    host = spawnHost(tester ??= testerIn(requireHost(appRoot ?? '.', { checkCompatibility: true, allowMismatch })), bundle!, spawnEnv, attempt, network, recordFailure, websocket)
     try {
       if (video) await record(context)
       const launchDims = {
@@ -473,6 +477,7 @@ export function petasos(options: PetasosOptions = {}) {
         const project = findProject(projectRoot)
         bundle = bundlePathOf(project, platform, options.modules)
         network ??= await networkOf(project)
+        websocket ??= await websocketOf(project)
       }
       if (!tester) tester = testerIn(requireHost(appRoot, { checkCompatibility: true, allowMismatch }))
     },

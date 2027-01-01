@@ -52,7 +52,7 @@ npx petasos open myapp://settings --platform android --color-scheme dark
 
 ## ネットワーク応答の定義
 
-アプリからの通信は外部サーバーには送信されません。返すレスポンスを `petasos/network.mts` に定義します。
+既定ではアプリから外部サーバーへ接続しません。返すレスポンスを `petasos/network.mts` に定義します。
 
 ```ts
 export function network(request: Request) {

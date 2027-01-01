@@ -1,8 +1,9 @@
 // The steps of `petasos open` for src/run.mjs: opens an app, runs any `--fill`/`--tap` actions in order, and prints what is on screen and which native modules it did not find.
 // Between the steps the app gets the answers to its requests. It goes on where a test would fail because the app used native code that petasos has no mock for.
 import {consumeOpenActionsFile} from './open-actions.mjs';
-import {networkOf} from './project.mjs';
+import {networkOf, websocketOf} from './project.mjs';
 
+export const websocket = await websocketOf(process.env.PETASOS_PROJECT);
 export const network = await networkOf(process.env.PETASOS_PROJECT);
 const initialProps = process.env.PETASOS_INITIAL_PROPS ? JSON.parse(process.env.PETASOS_INITIAL_PROPS) : undefined;
 const actions = consumeOpenActionsFile(process.env.PETASOS_OPEN_ACTIONS_FILE);

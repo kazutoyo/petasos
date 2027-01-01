@@ -64,7 +64,7 @@ npx petasos open myapp://settings --platform android --color-scheme dark
 
 ## Answering network requests
 
-App network requests never reach the internet. Handle them in `petasos/network.mts`:
+By default, app requests stay offline. Handle them in `petasos/network.mts`:
 
 ```ts
 export function network(request: Request) {

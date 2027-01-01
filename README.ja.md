@@ -92,7 +92,7 @@ petasos のためだけに、アプリのライブラリのバージョンを変
 
 ### アプリのリクエストに応答する
 
-アプリのリクエストが実際のサーバーに届くことはありません。代わりに返すレスポンスを `petasos/network.mts` に書きます。レスポンスを書いていないリクエストは失敗し、`open` の結果に一覧で表示されます。
+既定ではアプリから外部サーバーへ接続しません。代わりに返すレスポンスを `petasos/network.mts` に書きます。レスポンスを書いていないリクエストは失敗し、`open` の結果に一覧で表示されます。
 
 ```ts
 export function network(request: Request) {
@@ -100,6 +100,8 @@ export function network(request: Request) {
   if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
 }
 ```
+
+[WebSocket と HTTP ストリーミング](adapters/e2e/README.md#websocket-and-http-streaming)では、サーバープッシュや SSE のモック、テストサーバーへの接続方法を紹介しています。
 
 ## コーディングエージェントと使う
 

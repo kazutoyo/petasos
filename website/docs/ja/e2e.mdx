@@ -52,6 +52,7 @@ npx e2e run --target petasos
 | `clock` | `string \| number` | 仮想時計の固定（ISO-8601 日時またはエポックミリ秒）。 |
 | `initialProps` | `Record<string, unknown>` | 起動時にルートコンポーネントへ渡す初期 props。 |
 | `network` | `Network` | 応答関数、`'none'`、または `'device'`（既定は `petasos/network.mts`。ただし `bundle` 指定時は明示しない限り `'none'`）。 |
+| `websocket` | `SocketMode` | 接続ハンドラー、`'none'`、または `'device'`。HTTP とは別に指定します。 |
 | `optimize` | `boolean` | `prepare` 時に Hermes 最適化を有効化。 |
 | `allowMismatch` | `boolean` | 調査用としてホストのバージョン不一致を許可。 |
 | `bundle` | `string` | パック済み `.hbc` バンドルのパス。 |
@@ -72,6 +73,42 @@ export function network(request: Request) {
   }
 }
 ```
+
+## WebSocket と HTTP ストリーミング
+
+次の例では外部通信を行いません。チャットは送信したメッセージをそのまま返し、接続から仮想時間で 500 ms 後に `Welcome` を送ります。`/events` は Server-Sent Events（SSE）を 2 件返します。
+
+```ts
+import { petasos } from 'petasos/e2e'
+
+const engine = petasos({
+  websocket(socket) {
+    if (socket.url !== 'wss://example.test/chat') return socket.fail()
+    socket.accept()
+    socket.onMessage(data => socket.send(data))
+    socket.send('Welcome', { delay: 500 })
+  },
+  network(request) {
+    if (new URL(request.url).pathname !== '/events') return
+    const encoder = new TextEncoder()
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: first\n\n'))
+        controller.enqueue(encoder.encode('data: second\n\n'))
+        controller.close()
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } })
+  },
+})
+```
+
+実際のテストサーバーに接続するには、上のハンドラーを個別に `websocket: 'device'`（WS/WSS）または `network: 'device'`（HTTP/HTTPS）に置き換えます。通信はテストを実行するマシンから出ます。テスト用の認証情報を使ってください。
+
+`petasos open` と設定を共有するには、`petasos/network.mts` から `websocket` と `network` をそれぞれエクスポートします。パック済みの `bundle` を指定する場合は、再パックして各オプションを直接渡します。
+
+- Expo Fetch は `response.body.getReader()` でバイト列を順に読めます。XHR は `send()` の前に `onprogress` を設定し、`responseText` の増分を読みます。
+- SSE、NDJSON、バイナリなど、形式を問わず受信できます。1 回の受信が 1 件のメッセージに対応するとは限りません。区切りの判定と再接続はアプリ側で行います。
+- `x-petasos-delay` はヘッダーの到着と本文の読み出し開始を遅らせます。接続中でもテストは進むため、画面の更新をアサーションで待ちます。受信を止めるには `reader.cancel()`、`xhr.abort()`、または `socket.close()` を使います。
 
 ## スクロール終端と仮想時間
 
