@@ -612,7 +612,7 @@
     const p = controls.get(f)?.props ?? propsOf(f), style = styleOf(p);
     const updates = host.getFabricUpdateProps(f.stateNode.node);
     const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? updates.opacity ?? style.opacity;
-    let reason = null, covering = null, hitTarget = null;
+    let reason = null, covering = null, hitTarget = null, coveringWindow = null;
     if (isDisabled(f)) reason = 'disabled';
     else if (opacity === 0) reason = 'transparent';
     else if ((covering = hiddenCover(f))) reason = 'hidden by a containing view';
@@ -622,7 +622,11 @@
         : !(onScreen.width > 0 && onScreen.height > 0) ? 'off screen'
         : 'clipped by an ancestor';
     } else if (underKeyboard(visible)) reason = 'covered by the keyboard';
-    else {
+    else if ((coveringWindow = topWindow())) {
+      // A window of the operating system takes every touch while it is open, modal or not:
+      // tapAt sends the touch to tapWindow even when the point is outside the frame of a nonmodal window.
+      reason = 'covered by a window of the operating system';
+    } else {
       const presented = topPresented();
       if (presented && !within(f, presented)) {
         reason = 'covered by a presented view';
@@ -644,6 +648,7 @@
       ...(hitTarget && {hitTarget: inspectIdentity(hitTarget)}),
       ...(covering && {coveringView: inspectIdentity(covering)}),
       ...(coveringAncestor && coveringAncestor !== covering && {coveringAncestor: inspectIdentity(coveringAncestor)}),
+      ...(coveringWindow && {coveringWindow: windowSummary(coveringWindow)}),
       sideEffects: 'none: this diagnosis does not scroll, focus, dispatch events or advance time',
     };
   }
@@ -660,6 +665,126 @@
       },
       hitTest: hitDiagnosis(f),
       fiber: fiberAncestry(f),
+    };
+  }
+
+  // --- Inspection of synthetic controls. Header items and the items of operating-system windows are visible and pressable
+  // but have no host view, so get() cannot find them. The diagnosis below reads the same state the tap path uses —
+  // tapWindow for window items, headerAt for header items — and says when interception cannot be answered. ---
+  function windowSummary(w) {
+    const frame = w.render?.().frame;
+    return {modal: !!w.modal, ...(frame && {frame})};
+  }
+  function syntheticIdentity(node) {
+    return {
+      ...(node.id != null && {id: String(node.id)}),
+      ...(node.key != null && {key: String(node.key)}),
+      ...(node.role && {role: node.role}),
+      ...(node.name != null && {name: shortText(node.name)}),
+      ...(node.text != null && {text: shortText(node.text)}),
+      ...(node.testId != null && {testId: shortText(node.testId)}),
+      ...(node.value != null && {value: shortText(node.value)}),
+      rect: node.rect,
+    };
+  }
+  const NO_TOUCH = 'none: this diagnosis does not scroll, focus, dispatch events or advance time';
+  function findWindowItem(id) {
+    const rest = String(id).slice('window-'.length), dash = rest.indexOf('-');
+    const win = dash < 0 ? rest : rest.slice(0, dash), key = dash < 0 ? '' : rest.slice(dash + 1);
+    const w = windows.find(w => String(w.id) === win);
+    if (!w) fail('NODE_STALE', `view ${id} is no longer on screen`);
+    const {frame, items} = w.render();
+    const item = items.find(item => String(item.key) === key);
+    if (!item) fail('NODE_STALE', `view ${id} is no longer on screen`);
+    return {w, frame, items, item};
+  }
+  // Items are not clipped by the frame of their window: a dismiss region deliberately covers the whole screen outside it.
+  function windowItemBounds(frame, item) {
+    const visible = intersect(item.rect, screen());
+    return {rect: item.rect, visibleRect: visible, viewport: screen(), center: center(visible.width > 0 && visible.height > 0 ? visible : item.rect)};
+  }
+  function windowItemHit(w, frame, items, item) {
+    const visible = windowItemBounds(frame, item).visibleRect, point = center(visible.width > 0 && visible.height > 0 ? visible : item.rect);
+    const answer = extra => ({point, sideEffects: NO_TOUCH, ...extra});
+    if (item.states?.disabled) return answer({actionable: false, reason: 'disabled'});
+    if (!(visible.width > 0 && visible.height > 0))
+      return answer({actionable: false, reason: !(item.rect.width > 0 && item.rect.height > 0) ? 'zero-sized' : 'off screen'});
+    const top = topWindow();
+    if (top !== w) return answer({actionable: false, reason: 'covered by another window', coveringWindow: windowSummary(top)});
+    if (!item.press) return answer({actionable: null, unsupported: {code: 'no-press-action',
+      detail: 'This window item has no press action, so no tap can reach it and there is no interception to compare. Tapping it does nothing.'}});
+    const hitItem = items.findLast(it => it.press && contains(it.rect, point));
+    if (hitItem === item) return answer({actionable: true, hitTarget: syntheticIdentity(item)});
+    if (hitItem) return answer({actionable: false, reason: 'covered by another item in the window', hitTarget: syntheticIdentity(hitItem), coveringItem: syntheticIdentity(hitItem)});
+    return answer({actionable: false, reason: 'no item receives a touch at the visible center'});
+  }
+  function inspectWindowItem(id) {
+    const {w, frame, items, item} = findWindowItem(id);
+    return {
+      id: String(id),
+      synthetic: 'window-item',
+      ...syntheticIdentity(item),
+      bounds: windowItemBounds(frame, item),
+      states: {disabled: !!item.states?.disabled, focused: false, secure: false, ...item.states},
+      hitTest: windowItemHit(w, frame, items, item),
+      fiber: {supported: false, reason: 'synthetic-control',
+        detail: 'An item of an operating-system window is not a React view, so it has no fiber ancestry or source location.'},
+    };
+  }
+  function headerOwner(item) {
+    const f = item.screen ?? item.config;
+    return f ? find(tagOf(f)) : null;
+  }
+  function headerItemBounds(item) {
+    const rect = item.node.rect;
+    let visible = intersect(rect, screen());
+    const owner = headerOwner(item);
+    if (item.screen ?? item.config) visible = owner ? intersect(visible, visibleRect(owner)) : {x: visible.x, y: visible.y, width: 0, height: 0};
+    return {rect, visibleRect: visible, viewport: screen(), center: center(visible.width > 0 && visible.height > 0 ? visible : rect)};
+  }
+  function headerItemHit(item) {
+    const bounds = headerItemBounds(item), visible = bounds.visibleRect, point = bounds.center;
+    const answer = extra => ({point, sideEffects: NO_TOUCH, ...extra});
+    if (item.node.states?.disabled) return answer({actionable: false, reason: 'disabled'});
+    const owner = headerOwner(item);
+    if (owner && petasos.hidden(owner)) return answer({actionable: false, reason: 'hidden by a containing view'});
+    if (!(visible.width > 0 && visible.height > 0)) {
+      const onScreen = intersect(item.node.rect, screen());
+      return answer({actionable: false, reason: !(item.node.rect.width > 0 && item.node.rect.height > 0) ? 'zero-sized'
+        : !(onScreen.width > 0 && onScreen.height > 0) ? 'off screen' : 'clipped by an ancestor'});
+    }
+    if (underKeyboard(visible)) return answer({actionable: false, reason: 'covered by the keyboard'});
+    const top = topWindow();
+    if (top) return answer({actionable: false, reason: 'covered by a window of the operating system', coveringWindow: windowSummary(top)});
+    const presented = topPresented();
+    if (presented && !(item.screen && within(item.screen, presented)))
+      return answer({actionable: false, reason: 'covered by a presented view', coveringView: inspectIdentity(presented)});
+    if (!item.press) return answer({actionable: null, unsupported: {code: 'no-press-action',
+      detail: 'This synthetic control has no press action, so no tap can reach it and there is no interception to compare. Tapping it does nothing.'}});
+    const f = hit(point);
+    if (!f) return answer({actionable: false, reason: 'no view receives a touch at the visible center'});
+    if (!(item.screen && within(f, item.screen)))
+      return answer({actionable: false, reason: 'covered by another view', hitTarget: inspectIdentity(f), coveringView: inspectIdentity(f)});
+    const reached = [...headerItems.values()].findLast(it => it.press && it.screen && !(presented && !within(it.screen, presented)) && within(f, it.screen) && contains(it.node.rect, point));
+    if (!reached || reached === item) return answer({actionable: true, hitTarget: syntheticIdentity(item.node)});
+    return answer({actionable: false, reason: 'covered by another item', hitTarget: syntheticIdentity(reached.node), coveringItem: syntheticIdentity(reached.node)});
+  }
+  function inspectHeaderItem(id) {
+    const item = headerItems.get(String(id));
+    if (!item) fail('NODE_STALE', `view ${id} is no longer on screen`);
+    const ownerFiber = item.config ?? item.screen;
+    let owner;
+    try { if (ownerFiber && find(tagOf(ownerFiber))) owner = inspectIdentity(ownerFiber); } catch {}
+    return {
+      id: String(id),
+      synthetic: 'header-item',
+      ...syntheticIdentity(item.node),
+      bounds: headerItemBounds(item),
+      states: {disabled: !!item.node.states?.disabled, focused: false, secure: false, ...item.node.states},
+      hitTest: headerItemHit(item),
+      fiber: {supported: false, reason: 'synthetic-control',
+        detail: 'A synthetic control is not a React view of its own, so it has no fiber ancestry or source location. The owner is the nearest React view.',
+        ...(owner && {owner})},
     };
   }
 
@@ -1910,10 +2035,17 @@
     },
     inspect({id} = {}) {
       if (id == null) fail('INVALID_ARGUMENT', 'inspect needs a host view id');
+      if (String(id).startsWith('window-')) return inspectWindowItem(id);
+      if (headerItems.has(String(id))) return inspectHeaderItem(id);
       return inspectHostView(get(id));
     },
     explain({id} = {}) {
       if (id == null) fail('INVALID_ARGUMENT', 'explain needs a host view id');
+      if (String(id).startsWith('window-')) {
+        const {w, frame, items, item} = findWindowItem(id);
+        return {id: String(id), synthetic: 'window-item', ...windowItemHit(w, frame, items, item)};
+      }
+      if (headerItems.has(String(id))) return {id: String(id), synthetic: 'header-item', ...headerItemHit(headerItems.get(String(id)))};
       return {id: String(id), ...hitDiagnosis(get(id))};
     },
     profile({action} = {}) {

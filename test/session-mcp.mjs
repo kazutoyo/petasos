@@ -48,8 +48,17 @@ const calls = [];
 let fillMode = 'echo';
 async function send(name, args) {
   calls.push([name, args]);
-  if (name === 'fill' && fillMode === 'error') throw new Error(`Could not fill with ${args[2]}\n${args[2]}`);
-  if (name === 'fill') return {nodes: [{role: 'textbox', label: args[2], states: {}, children: []}], typed: args[2]};
+  if (name === 'fill' && fillMode === 'error') throw new Error(`Could not fill @e1 with ${args[2]}\n${args[2]}`);
+  if (name === 'fill' && fillMode === 'diff') return {changes: [{type: 'added', line: `@e1 textbox ${JSON.stringify(args[2])} #"stable" focused`}]};
+  if (name === 'fill') return {
+    viewport: {width: 390, height: 844},
+    keyboardVisible: false,
+    nodes: [{ref: '@e1', role: 'textbox', label: args[2], testId: 'stable-test-id', states: {}, children: []}],
+    value: args[2],
+    unsupported: [`payload ${args[2]}`],
+    omissions: [`payload ${args[2]}`],
+    unanswered: [`payload ${args[2]} at @e1`],
+  };
   if (name === 'diff') return {changes: []};
   return {viewport: {width: 390, height: 844}, keyboardVisible: false, nodes: [], unsupported: [], omissions: [], unanswered: []};
 }
@@ -97,6 +106,28 @@ result = await callTool('fill', {selector: {testId: 'password'}, value: 's3cr3t'
 assert.equal(result.isError, true);
 assert.ok(!JSON.stringify(result).includes('s3cr3t'));
 assert.match(result.content[0].text, /\[redacted\]/);
+assert.ok(result.content[0].text.includes('@e1'));
+fillMode = 'echo';
+
+for (const secret of ['e', '1', 'id']) {
+  result = await callTool('fill', {selector: {testId: 'password'}, value: secret});
+  const content = result.structuredContent;
+  assert.deepEqual(Object.keys(content.nodes[0]).sort(), ['children', 'label', 'ref', 'role', 'states', 'testId']);
+  assert.equal(content.nodes[0].ref, '@e1');
+  assert.equal(content.nodes[0].role, 'textbox');
+  assert.equal(content.nodes[0].testId, 'stable-test-id');
+  assert.equal(content.nodes[0].label, '[redacted]');
+  assert.equal(content.value, '[redacted]');
+  assert.equal(content.unsupported[0], 'payload [redacted]');
+  assert.equal(content.omissions[0], 'payload [redacted]');
+  assert.equal(content.unanswered[0], 'payload [redacted] at @e1');
+}
+
+fillMode = 'diff';
+result = await callTool('fill', {selector: {testId: 'password'}, value: 'e', diff: true});
+assert.deepEqual(result.structuredContent.changes, [
+  {type: 'added', line: '@e1 textbox "[redacted]" #"stable" focused'},
+]);
 fillMode = 'echo';
 
 await callTool('wait', {selector: {role: 'button', label: 'Log in'}, condition: 'enabled', timeout: 250, interactive: true, diff: true});

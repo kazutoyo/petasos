@@ -3,11 +3,13 @@
 import {mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {basename, dirname, extname, isAbsolute, resolve} from 'node:path';
 
-/** @typedef {{ref?: string, role?: string, label?: string, testId?: string, states?: Record<string, any>, children?: SemanticNode[]}} SemanticNode */
+/** @typedef {'name' | 'text' | 'placeholder'} LabelSource */
+/** @typedef {{ref?: string, role?: string, label?: string, labelSource?: LabelSource, testId?: string, states?: Record<string, any>, children?: SemanticNode[]}} SemanticNode */
 /** @typedef {{nodes?: SemanticNode[], viewport?: any, keyboardVisible?: boolean}} SemanticScreen */
-/** @typedef {{testId?: string, role?: string, label?: string, ref?: string}} SelectorQuery */
+/** @typedef {{testId?: string, role?: string, label?: string, labelSource?: LabelSource, ref?: string}} SelectorQuery */
 /** @typedef {{name: string, args?: string[], target?: SelectorQuery, container?: SelectorQuery, direction?: string, condition?: string, timeout?: number, value?: string, from?: {x: number, y: number}, to?: {x: number, y: number}, duration?: number}} SessionRequest */
-/** @typedef {{command: string, args: string[]}} FlowStep */
+/** @typedef {{target?: SelectorQuery, container?: SelectorQuery}} StepSelectors */
+/** @typedef {{command: string, args: string[], selectors?: StepSelectors}} FlowStep */
 /** @typedef {(request: any) => Promise<any>} Execute */
 /** @typedef {(advance?: number) => Promise<SemanticScreen> | SemanticScreen} ReadScreen */
 /** @typedef {(screen: SemanticScreen, query: SelectorQuery) => SemanticNode} RequiredNode */
@@ -26,6 +28,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const SECRET_PATTERN = /\$\{(PETASOS_SECRET_[A-Z0-9_]+)\}/g;
 const WHOLE_SECRET_PATTERN = /^\$\{(PETASOS_SECRET_[A-Z0-9_]+)\}$/;
 const STRONG_SUBMIT = /(?:sign\s*in|log\s*in|login|submit|send|save|continue|next|create(?:\s+account)?|register|sign\s*up|search|confirm|done|checkout|purchase|pay|ok|ログイン|送信|保存|次へ|確認|登録|検索)/i;
+const LABEL_SOURCES = new Set(['name', 'text', 'placeholder']);
 const E2E_ROLES = new Set([
   'button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio', 'radiogroup',
   'switch', 'slider', 'spinbutton', 'progressbar', 'meter', 'image', 'heading', 'tab', 'tablist', 'tabpanel',
@@ -40,15 +43,30 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** @param {string} text @param {Iterable<string>} values */
+function redactText(text, values) {
+  const secrets = [...new Set([...values].filter(value => value.length > 0))].sort((a, b) => b.length - a.length);
+  if (!secrets.length) return text;
+  const pattern = new RegExp(secrets.map(escapeRegExp).join('|'), 'g');
+  return text.replace(pattern, '[redacted]');
+}
+
 /** @param {unknown} error @param {Iterable<string>} values */
 function redactedMessage(error, values) {
-  let message = error instanceof Error ? error.message : String(error);
-  const secrets = [...new Set([...values].filter(value => value.length > 0))].sort((a, b) => b.length - a.length);
-  if (secrets.length) {
-    const pattern = new RegExp(secrets.map(escapeRegExp).join('|'), 'g');
-    message = message.replace(pattern, '[redacted]');
+  return redactText(error instanceof Error ? error.message : String(error), values);
+}
+
+/** @param {unknown} value @param {Iterable<string>} values */
+function redactedJson(value, values) {
+  if (typeof value === 'string') return redactText(value, values);
+  if (Array.isArray(value)) return value.map(item => redactedJson(item, values));
+  if (value && typeof value === 'object') {
+    /** @type {Record<string, unknown>} */
+    const copy = {};
+    for (const [key, child] of Object.entries(value)) copy[key] = redactedJson(child, values);
+    return copy;
   }
-  return message;
+  return value;
 }
 
 /** @param {SemanticScreen} screen @param {(node: SemanticNode) => boolean} predicate */
@@ -118,33 +136,91 @@ function secretBase(value) {
   return 'PETASOS_SECRET_' + (normalized || 'VALUE');
 }
 
-/** @param {string} text @param {number} stepNumber @param {string[]} values */
-function substituteSecrets(text, stepNumber, values) {
+/** @param {string} text @param {number} stepNumber @param {string[]} values @param {Record<string, string>} secrets */
+function substituteSecrets(text, stepNumber, values, secrets) {
   return text.replace(SECRET_PATTERN, (match, name) => {
-    if (!Object.hasOwn(process.env, name)) throw new Error(`Replay step ${stepNumber} requires environment variable ${name}`);
-    const value = process.env[name] ?? '';
+    if (!Object.hasOwn(secrets, name)) throw new Error(`Replay step ${stepNumber} requires secret ${name} from the invoking client`);
+    const value = secrets[name];
     values.push(value);
     return value;
   });
 }
 
-/** @param {unknown} entry @param {number} index @param {string} kind @returns {{command: string, args: string[]}} */
+/** @param {FlowStep[]} steps @returns {Set<string>} */
+function referencedSecretNames(steps) {
+  /** @type {Set<string>} */
+  const names = new Set();
+  for (const step of steps) {
+    for (const arg of step.args) {
+      for (const match of arg.matchAll(SECRET_PATTERN)) names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+/** @param {unknown} value @param {number} index @param {string} kind @returns {StepSelectors | undefined} */
+function normalizeStepSelectors(value, index, kind) {
+  if (value === undefined) return undefined;
+  const where = `${kind} step ${index + 1} selectors`;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${where} must be an object`);
+  const input = /** @type {Record<string, unknown>} */ (value);
+  for (const key of Object.keys(input)) {
+    if (!['target', 'container'].includes(key)) throw new Error(`${where} has unsupported selector ${key}`);
+  }
+  /** @type {StepSelectors} */
+  const selectors = {};
+  for (const key of ['target', 'container']) {
+    const raw = input[key];
+    if (raw === undefined) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${where}.${key} must be an object`);
+    const selector = /** @type {Record<string, unknown>} */ (raw);
+    const keys = Object.keys(selector);
+    if (keys.some(name => !['role', 'label', 'labelSource'].includes(name)) ||
+        typeof selector.role !== 'string' || !selector.role ||
+        typeof selector.label !== 'string' || !selector.label ||
+        typeof selector.labelSource !== 'string' || !LABEL_SOURCES.has(selector.labelSource)) {
+      throw new Error(`${where}.${key} must contain role, label and labelSource`);
+    }
+    selectors[key] = {role: selector.role, label: selector.label, labelSource: /** @type {LabelSource} */ (selector.labelSource)};
+  }
+  return Object.keys(selectors).length ? selectors : undefined;
+}
+
+/** @param {unknown} entry @param {number} index @param {string} kind @returns {FlowStep} */
 function normalizeStep(entry, index, kind) {
   /** @type {unknown} */
   let argv;
+  /** @type {unknown} */
+  let objectCommand;
+  /** @type {unknown} */
+  let selectorData;
+  let explicitArgs = false;
   if (Array.isArray(entry)) argv = entry;
   else if (entry && typeof entry === 'object') {
-    const object = /** @type {{argv?: unknown, command?: unknown, args?: unknown}} */ (entry);
-    argv = Array.isArray(object.argv) ? object.argv : object.args;
-    if (!Array.isArray(argv) && typeof object.command === 'string') argv = [object.command];
+    const object = /** @type {{argv?: unknown, command?: unknown, args?: unknown, selectors?: unknown}} */ (entry);
+    objectCommand = object.command;
+    selectorData = object.selectors;
+    if (Array.isArray(object.args)) {
+      argv = object.args;
+      explicitArgs = true;
+    } else {
+      argv = object.argv;
+      if (!Array.isArray(argv) && typeof object.command === 'string') argv = [object.command];
+    }
   }
   if (!Array.isArray(argv) || !argv.every(item => typeof item === 'string')) {
     throw new Error(`${kind} step ${index + 1} must be an argv array or {command, args}`);
   }
   const copy = [.../** @type {string[]} */ (argv)];
-  if (copy[0] === 'petasos') copy.shift();
-  const object = entry && typeof entry === 'object' && !Array.isArray(entry) ? /** @type {{command?: unknown}} */ (entry) : undefined;
-  const name = typeof object?.command === 'string' && copy[0] !== object.command ? object.command : copy.shift();
+  /** @type {string | undefined} */
+  let name;
+  if (explicitArgs) {
+    if (typeof objectCommand !== 'string' || !objectCommand) throw new Error(`${kind} step ${index + 1} has no command`);
+    name = objectCommand;
+  } else {
+    if (copy[0] === 'petasos') copy.shift();
+    name = typeof objectCommand === 'string' && copy[0] !== objectCommand ? objectCommand : copy.shift();
+  }
   if (!name) throw new Error(`${kind} step ${index + 1} has no command`);
   if (!STEP_COMMANDS.has(name)) {
     if (FLOW_COMMANDS.has(name)) throw new Error(`${kind} step ${index + 1} uses recursive flow command ${name}`);
@@ -152,10 +228,11 @@ function normalizeStep(entry, index, kind) {
     throw new Error(`${kind} step ${index + 1} uses unsupported session command ${name}`);
   }
   if (copy.length > 20) throw new Error(`${kind} step ${index + 1} has too many arguments`);
-  return {command: name, args: copy};
+  const selectors = normalizeStepSelectors(selectorData, index, kind);
+  return {command: name, args: copy, ...(selectors ? {selectors} : {})};
 }
 
-/** @param {unknown} data @param {string} kind @returns {{command: string, args: string[]}[]} */
+/** @param {unknown} data @param {string} kind @returns {FlowStep[]} */
 function stepList(data, kind) {
   const container = /** @type {{steps?: unknown, version?: unknown}} */ (data);
   const raw = Array.isArray(data) ? data : container?.steps;
@@ -180,6 +257,26 @@ function readJsonFile(file, kind) {
   } catch (error) {
     throw new Error(`Invalid JSON in ${kind} file: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/**
+ * Resolve the PETASOS_SECRET_* values referenced by a validated flow in the invoking client's environment.
+ * The session server must receive only this mapping; it must not read its own, potentially stale, environment.
+ *
+ * @param {string} path
+ * @returns {Record<string, string>}
+ */
+export function replaySecrets(path) {
+  if (typeof path !== 'string' || !path) throw new Error('replaySecrets needs a path');
+  const file = isAbsolute(path) ? path : resolve(process.cwd(), path);
+  const steps = stepList(readJsonFile(file, 'replay'), 'replay');
+  /** @type {Record<string, string>} */
+  const secrets = {};
+  for (const name of referencedSecretNames(steps)) {
+    if (!Object.hasOwn(process.env, name)) throw new Error(`Replay requires environment variable ${name}`);
+    secrets[name] = process.env[name] ?? '';
+  }
+  return secrets;
 }
 
 /** @param {string} file @param {unknown} value */
@@ -223,20 +320,46 @@ export function createFlows({project, tree, read, execute, parseSession, require
     return isAbsolute(path) ? path : resolve(project, path);
   }
 
-  /** @param {SemanticNode} node @param {SemanticScreen} screen @param {string} command */
-  function stableArgsForNode(node, screen, command) {
-    if (node.testId && countTestId(screen, node.testId) === 1) return ['--id', node.testId];
-    if (node.role && node.label && countRoleLabel(screen, node.role, node.label) === 1) return ['--role', node.role, '--name', node.label];
+  /** @param {SemanticNode} node @param {SemanticScreen} screen @param {string} command @returns {SelectorQuery} */
+  function stableSelectorForNode(node, screen, command) {
+    if (node.testId && countTestId(screen, node.testId) === 1) return {testId: node.testId};
+    if (node.role && node.label && countRoleLabel(screen, node.role, node.label) === 1) {
+      return {role: node.role, label: node.label, ...(node.labelSource ? {labelSource: node.labelSource} : {})};
+    }
     throw new Error(`Cannot record ${command}: the target has no unique testId and its role and label are not unique`);
   }
 
-  /** @param {SemanticScreen} screen @param {SelectorQuery | undefined} query @param {string} command */
-  function stableArgsForQuery(screen, query, command) {
+  /** @param {SemanticScreen} screen @param {SelectorQuery | undefined} query @param {string} command @returns {SelectorQuery} */
+  function stableSelectorForQuery(screen, query, command) {
     if (!query) throw new Error(`Cannot record ${command}: missing target`);
-    if (query.testId) return ['--id', query.testId];
-    if (query.role && query.label) return ['--role', query.role, '--name', query.label];
+    if (query.testId) return {testId: query.testId};
+    if (query.role && query.label) {
+      try {
+        const node = required(screen, query);
+        return {role: query.role, label: query.label, ...(node.labelSource ? {labelSource: node.labelSource} : {})};
+      } catch {
+        return {role: query.role, label: query.label, labelSource: 'name'};
+      }
+    }
     const node = required(screen, query);
-    return stableArgsForNode(node, screen, command);
+    return stableSelectorForNode(node, screen, command);
+  }
+
+  /** @param {SelectorQuery | undefined} selector @returns {SelectorQuery | undefined} */
+  function provenanceSelector(selector) {
+    if (!selector?.role || !selector.label || !selector.labelSource) return undefined;
+    return {role: selector.role, label: selector.label, labelSource: selector.labelSource};
+  }
+
+  /** @param {FlowStep} step @param {{target?: SelectorQuery, container?: SelectorQuery}} provenance @returns {FlowStep} */
+  function withProvenance(step, provenance) {
+    /** @type {StepSelectors} */
+    const selectors = {};
+    const target = provenanceSelector(provenance.target);
+    const container = provenanceSelector(provenance.container);
+    if (target) selectors.target = target;
+    if (container) selectors.container = container;
+    return Object.keys(selectors).length ? {...step, selectors} : step;
   }
 
   /** @param {SemanticNode} node @param {string} value @param {{secretNames: Map<string, string>, usedSecretNames: Set<string>}} state */
@@ -257,12 +380,13 @@ export function createFlows({project, tree, read, execute, parseSession, require
     if (!RECORDED_COMMANDS.has(name)) throw new Error(`Cannot record ${name}`);
     if (name === 'press' || name === 'tap' || name === 'fill') {
       const target = required(before, request.target ?? {});
-      const args = stableArgsForNode(target, before, name);
+      const selector = stableSelectorForNode(target, before, name);
+      const args = selectorArgs(selector);
       if (name === 'fill') {
         if (!recorder) throw new Error('Recording is not active');
         args.push(placeholderFor(target, request.value ?? '', recorder));
       }
-      return {command: name, args};
+      return withProvenance({command: name, args}, {target: selector});
     }
     if (name === 'wait') {
       if (request.condition === '--idle') {
@@ -270,9 +394,13 @@ export function createFlows({project, tree, read, execute, parseSession, require
         if (request.timeout !== undefined && request.timeout !== 5000) args.push('--timeout', String(request.timeout));
         return {command: 'wait', args};
       }
+      /** @type {SelectorQuery | undefined} */
+      let targetSelector;
+      /** @type {string[]} */
       let targetArgs;
       try {
-        targetArgs = stableArgsForQuery(request.condition === '--hidden' ? before : after, request.target, name);
+        targetSelector = stableSelectorForQuery(request.condition === '--hidden' ? before : after, request.target, name);
+        targetArgs = selectorArgs(targetSelector);
       } catch (error) {
         // A successful `wait --hidden` may have started with the target already absent. In that case the
         // explicit non-ref selector typed by the user is the only faithful representation left.
@@ -282,14 +410,23 @@ export function createFlows({project, tree, read, execute, parseSession, require
       const args = [...targetArgs];
       if (request.condition) args.push(request.condition);
       if (request.timeout !== undefined && request.timeout !== 5000) args.push('--timeout', String(request.timeout));
-      return {command: 'wait', args};
+      return withProvenance({command: 'wait', args}, {target: targetSelector});
     }
     if (name === 'scroll') {
       const args = [];
-      if (request.container) args.push(...stableArgsForQuery(before, request.container, name));
-      if (request.target) args.push('until', ...stableArgsForQuery(after, request.target, name));
-      else if (request.direction) args.push(request.direction);
-      return {command: 'scroll', args};
+      /** @type {SelectorQuery | undefined} */
+      let containerSelector;
+      /** @type {SelectorQuery | undefined} */
+      let targetSelector;
+      if (request.container) {
+        containerSelector = stableSelectorForQuery(before, request.container, name);
+        args.push(...selectorArgs(containerSelector));
+      }
+      if (request.target) {
+        targetSelector = stableSelectorForQuery(after, request.target, name);
+        args.push('until', ...selectorArgs(targetSelector));
+      } else if (request.direction) args.push(request.direction);
+      return withProvenance({command: 'scroll', args}, {target: targetSelector, container: containerSelector});
     }
     if (name === 'swipe') {
       if (!request.from || !request.to) throw new Error('Cannot record swipe: missing coordinates');
@@ -303,8 +440,32 @@ export function createFlows({project, tree, read, execute, parseSession, require
     throw new Error(`Cannot record ${name}`);
   }
 
-  /** @param {FlowStep[]} steps @param {string} kind @param {boolean} substitute */
-  async function runSteps(steps, kind, substitute) {
+  /** @param {unknown} value @param {FlowStep[]} steps @returns {Record<string, string>} */
+  function replaySecretMapping(value, steps) {
+    if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) {
+      throw new Error('replay secrets must be an object supplied by the invoking client');
+    }
+    const provided = /** @type {Record<string, unknown> | undefined} */ (value);
+    /** @type {Record<string, string>} */
+    const secrets = {};
+    // Even if a crafted socket request carries extra keys, only placeholders referenced by this file are read.
+    for (const name of referencedSecretNames(steps)) {
+      const secret = provided?.[name];
+      if (secret !== undefined && typeof secret !== 'string') throw new Error(`replay secret ${name} must be a string`);
+      if (typeof secret === 'string') secrets[name] = secret;
+    }
+    return secrets;
+  }
+
+  /** @param {{name: string, cwd?: unknown}} request */
+  function invokingCwd(request) {
+    if (request.cwd === undefined) return project;
+    if (typeof request.cwd !== 'string' || !isAbsolute(request.cwd)) throw new Error(`${request.name} needs the invoking client's absolute cwd`);
+    return request.cwd;
+  }
+
+  /** @param {FlowStep[]} steps @param {string} kind @param {Record<string, string> | undefined} secrets @param {string} cwd */
+  async function runSteps(steps, kind, secrets, cwd) {
     /** @type {any[]} */
     const results = [];
     /** @type {string[]} */
@@ -314,13 +475,16 @@ export function createFlows({project, tree, read, execute, parseSession, require
       /** @type {string[]} */
       let args;
       try {
-        args = substitute ? step.args.map(arg => substituteSecrets(arg, number, secretValues)) : [...step.args];
+        args = secrets ? step.args.map(arg => substituteSecrets(arg, number, secretValues, secrets)) : [...step.args];
       } catch (error) {
         throw new Error(redactedMessage(error, secretValues));
       }
       try {
         const parsed = parseSession(step.command, args);
-        // Batch and mapping files are explicit user input, but a failing host must still never echo a fill value.
+        if (step.command === 'screenshot' && typeof parsed.value === 'string' && !isAbsolute(parsed.value)) {
+          parsed.value = resolve(cwd, parsed.value);
+        }
+        // Batch and mapping files are explicit user input, but a failing host or result must still never echo a fill value.
         if (step.command === 'fill' && typeof parsed.value === 'string') secretValues.push(parsed.value);
         const result = await execute(parsed);
         results.push({step: number, command: step.command, result});
@@ -328,7 +492,7 @@ export function createFlows({project, tree, read, execute, parseSession, require
         throw new Error(`${kind} step ${number} (${step.command}) failed: ${redactedMessage(error, secretValues)}`);
       }
     }
-    return results;
+    return results.map(entry => ({...entry, result: redactedJson(entry.result, secretValues)}));
   }
 
   /** @param {string} file @param {string} kind */
@@ -532,15 +696,29 @@ export function createFlows({project, tree, read, execute, parseSession, require
     return {fields, submit};
   }
 
-  /** @param {SelectorQuery | undefined} query @param {number} stepNumber */
-  function exportLocator(query, stepNumber) {
+  /** @param {FlowStep} step @param {'target' | 'container'} key @param {SelectorQuery | undefined} query @param {number} stepNumber @returns {LabelSource | undefined} */
+  function exportLabelSource(step, key, query, stepNumber) {
+    const selector = step.selectors?.[key];
+    if (!selector) return undefined;
+    if (!query || query.role !== selector.role || query.label !== selector.label) {
+      throw new Error(`Export step ${stepNumber} selector provenance does not match its ${key}`);
+    }
+    return selector.labelSource;
+  }
+
+  /** @param {SelectorQuery | undefined} query @param {number} stepNumber @param {LabelSource | undefined} labelSource */
+  function exportLocator(query, stepNumber, labelSource) {
     if (!query) throw new Error(`Export step ${stepNumber} is missing a target`);
     if (query.testId) return `screen.getByTestId(${JSON.stringify(query.testId)})`;
     if (query.role && query.label) {
-      if (query.role === 'text') return `screen.getByText(${JSON.stringify(query.label)})`;
-      if (E2E_ROLES.has(query.role)) return `screen.getByRole(${JSON.stringify(query.role)}, ${JSON.stringify(query.label)})`;
-      if (query.role === 'pressable') return `screen.getByLabel(${JSON.stringify(query.label)})`;
-      throw new Error(`Export step ${stepNumber} uses semantic role ${JSON.stringify(query.role)}, which e2e cannot query without a testId`);
+      if (labelSource === 'placeholder') return `screen.getByPlaceholder(${JSON.stringify(query.label)})`;
+      if (labelSource === 'text') return `screen.getByText(${JSON.stringify(query.label)})`;
+      if (labelSource === 'name') {
+        if (E2E_ROLES.has(query.role)) return `screen.getByRole(${JSON.stringify(query.role)}, ${JSON.stringify(query.label)})`;
+        if (query.role === 'pressable' || query.role === 'text') return `screen.getByLabel(${JSON.stringify(query.label)})`;
+        throw new Error(`Export step ${stepNumber} uses semantic role ${JSON.stringify(query.role)}, which e2e cannot query without a testId`);
+      }
+      throw new Error(`Export step ${stepNumber} uses a role+label selector without recorded label provenance; re-record it with this version of petasos`);
     }
     if (query.ref) throw new Error(`Export step ${stepNumber} uses ephemeral ref ${query.ref}; record stable testId or unique role+label selectors`);
     throw new Error(`Export step ${stepNumber} uses a selector that is not stable enough for e2e`);
@@ -560,28 +738,28 @@ export function createFlows({project, tree, read, execute, parseSession, require
         throw new Error(`Export step ${number} (${step.command}) is invalid: ${error instanceof Error ? error.message : String(error)}`);
       }
       if (step.command === 'press' || step.command === 'tap') {
-        lines.push(`await ${exportLocator(parsed.target, number)}.tap()`);
+        lines.push(`await ${exportLocator(parsed.target, number, exportLabelSource(step, 'target', parsed.target, number))}.tap()`);
       } else if (step.command === 'fill') {
         const secret = WHOLE_SECRET_PATTERN.exec(parsed.value ?? '');
         if (!secret) throw new Error(`Export step ${number} fill does not use a PETASOS_SECRET placeholder; refusing to put a raw fill value in test source`);
         usesSecret = true;
-        lines.push(`await ${exportLocator(parsed.target, number)}.fill(secret(${JSON.stringify(secret[1])}))`);
+        lines.push(`await ${exportLocator(parsed.target, number, exportLabelSource(step, 'target', parsed.target, number))}.fill(secret(${JSON.stringify(secret[1])}))`);
       } else if (step.command === 'wait') {
         if (parsed.condition === '--idle') throw new Error(`Export step ${number} uses wait --idle, which has no e2e equivalent`);
-        const locator = exportLocator(parsed.target, number);
+        const locator = exportLocator(parsed.target, number, exportLabelSource(step, 'target', parsed.target, number));
         const options = parsed.timeout !== undefined && parsed.timeout !== 5000 ? `{ timeout: ${parsed.timeout} }` : '';
         const assertion = parsed.condition === '--hidden' ? 'toBeHidden' : parsed.condition === '--enabled' ? 'toBeEnabled' : 'toBeVisible';
         lines.push(`await expect(${locator}).${assertion}(${options})`);
       } else if (step.command === 'scroll') {
         if (parsed.target) {
-          const target = exportLocator(parsed.target, number);
+          const target = exportLocator(parsed.target, number, exportLabelSource(step, 'target', parsed.target, number));
           lines.push(parsed.container
-            ? `await ${exportLocator(parsed.container, number)}.scrollUntilVisible(${target})`
+            ? `await ${exportLocator(parsed.container, number, exportLabelSource(step, 'container', parsed.container, number))}.scrollUntilVisible(${target})`
             : `await screen.scrollUntilVisible(${target})`);
         } else {
           const direction = JSON.stringify(parsed.direction);
           lines.push(parsed.container
-            ? `await ${exportLocator(parsed.container, number)}.swipe({ direction: ${direction} })`
+            ? `await ${exportLocator(parsed.container, number, exportLabelSource(step, 'container', parsed.container, number))}.swipe({ direction: ${direction} })`
             : `await screen.swipe({ direction: ${direction} })`);
         }
       } else if (step.command === 'swipe') {
@@ -617,7 +795,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
 `;
   }
 
-  /** @param {{name: string, args?: string[]}} request */
+  /** @param {{name: string, args?: string[], cwd?: unknown, secrets?: unknown}} request */
   async function handle(request) {
     const args = request.args ?? [];
     if (!Array.isArray(args) || !args.every(arg => typeof arg === 'string')) throw new Error(`${request.name} args must be strings`);
@@ -629,7 +807,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
       if (args.length !== 1) throw new Error('usage: batch <path>');
       const file = sessionPath(args[0], 'batch');
       const steps = loadSteps(file, 'batch');
-      const results = await runSteps(steps, 'batch', false);
+      const results = await runSteps(steps, 'batch', undefined, invokingCwd(request));
       return {path: file, steps: results.length, results};
     }
     if (request.name === 'fill-form') {
@@ -665,7 +843,13 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
           throw new Error(`fill-form submit failed: ${redactedMessage(error, values)}`);
         }
       }
-      return {path: file, filled: completed.length, submitted, fields: completed, results};
+      return {
+        path: file,
+        filled: completed.length,
+        submitted,
+        fields: completed,
+        results: results.map(entry => ({...entry, result: redactedJson(entry.result, values)})),
+      };
     }
     if (request.name === 'record') {
       const [action, path, extra] = args;
@@ -691,7 +875,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
       if (args.length !== 1) throw new Error('usage: replay <path>');
       const file = sessionPath(args[0], 'replay');
       const steps = loadSteps(file, 'replay');
-      const results = await runSteps(steps, 'replay', true);
+      const results = await runSteps(steps, 'replay', replaySecretMapping(request.secrets, steps), invokingCwd(request));
       return {path: file, replayed: results.length, results};
     }
     if (request.name === 'export') {

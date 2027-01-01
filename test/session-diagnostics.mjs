@@ -11,6 +11,7 @@ const signal = () => new AbortController().signal;
 {
   assert.equal(sanitizeDiagnosticUrl('https://user:pass@example.test/path?q=secret#fragment'), 'https://example.test/path');
   assert.equal(sanitizeDiagnosticUrl('data:text/plain;base64,c2VjcmV0'), 'data:');
+  assert.equal(sanitizeDiagnosticText('image data:text/plain;base64,c2VjcmV0 done'), 'image data: done');
   const text = sanitizeDiagnosticText('token hunter2 at https://user:pass@example.test/cb?code=secret#x', ['hunter2']);
   assert.equal(text, 'token [redacted] at https://example.test/cb');
 }
@@ -24,11 +25,21 @@ const signal = () => new AbortController().signal;
   assert.doesNotMatch(JSON.stringify(result), /hunter2|private/);
 }
 
+{
+  const diagnostics = createSessionDiagnostics();
+  const failing = async () => { throw new Error('read failed data:text/plain;base64,c2VjcmV0'); };
+  await diagnostics.answer(failing, {id: 9, method: 'GET', url: 'data:text/plain;base64,c2VjcmV0'}, signal());
+  const result = await diagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(result.entries[0].url, 'data:');
+  assert.match(result.entries[0].error, /data:/);
+  assert.ok(!JSON.stringify(result).includes('c2VjcmV0'));
+}
+
 // Console diagnostics are bounded, sanitized at read time, and contain only warnings/errors.
 {
   const diagnostics = createSessionDiagnostics({secrets: ['hunter2']});
   diagnostics.recordConsole({level: 'info', message: 'ignored'});
-  diagnostics.recordConsole({level: 'warning', message: 'password hunter2 https://u:p@example.test/login?token=secret'});
+  diagnostics.recordConsole({level: 'warning', message: 'password hunter2 https://u:p@example.test/login?token=secret data:text/plain;base64,c2VjcmV0'});
   for (let i = 0; i < 205; i++) diagnostics.recordConsole({level: 'error', message: 'error ' + i});
   const result = await diagnostics.handle({name: 'logs', args: []}, noop);
   assert.equal(result.logs.length, 200);
@@ -38,6 +49,8 @@ const signal = () => new AbortController().signal;
   assert.ok(!JSON.stringify(result).includes('hunter2'));
   assert.ok(!JSON.stringify(result).includes('token=secret'));
   assert.ok(!JSON.stringify(result).includes('u:p@'));
+  assert.ok(!JSON.stringify(result).includes('c2VjcmV0'));
+  assert.ok(result.logs[0].message.includes('data:'));
 }
 
 // Network history keeps method, sanitized URL, status and error only. Overrides are deterministic and isolated.

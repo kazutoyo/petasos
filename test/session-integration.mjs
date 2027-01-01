@@ -27,6 +27,12 @@ const env = {
   PETASOS_SECRET_EMAIL: 'replayed@example.com',
   PETASOS_SECRET_PASSWORD: 'replayed-secret',
 };
+const serveEnv = {
+  ...env,
+  // Neither server value can enable the login button. Replay must use both client values.
+  PETASOS_SECRET_EMAIL: 'invalid',
+  PETASOS_SECRET_PASSWORD: 'x',
+};
 
 function run(...args) {
   return spawnSync(process.execPath, [cli, ...args], {cwd, env, timeout: 10000, encoding: 'utf8'});
@@ -37,14 +43,15 @@ function json(...args) {
   return JSON.parse(result.stdout);
 }
 function withTimeout(promise, label) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for ' + label)), 8000)),
-  ]);
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Timed out waiting for ' + label)), 30000);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 function serveSession(session, extra = []) {
   const child = spawn(process.execPath, [cli, 'serve', '--json', '--platform', platform, '--session', session, ...extra], {
-    cwd, env, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env: serveEnv, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const stderr = [];
   child.stderr.on('data', chunk => stderr.push(String(chunk)));

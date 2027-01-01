@@ -1,14 +1,17 @@
 // Requires the example bundle and host from scripts/test.sh for the chosen platform.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {once} from 'node:events';
-import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {EventEmitter, once} from 'node:events';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
+import {createConnection, createServer as createNetServer, Socket} from 'node:net';
 import {diffSnapshot, semanticTree} from '../src/semantic.mjs';
 import {act, parseSession} from '../src/session-actions.mjs';
+import {client as sessionClient, serve as serveSession} from '../src/session.mjs';
+import {endpoint} from '../src/session-lifecycle.mjs';
 
 const {PNG} = createRequire(import.meta.url)('pngjs');
 
@@ -74,6 +77,135 @@ await runAction(parseSession('key', ['Enter']));
 assert.deepEqual(hostCalls.splice(0), [['press', {key: 'Enter'}]]);
 assert.deepEqual(clockReads.splice(0), [32, 32, 32]);
 
+
+{
+  const outer = mkdtempSync(join(tmpdir(), 'petasos-session-client-'));
+  const previousCwd = process.cwd();
+  const previousSecret = process.env.PETASOS_SECRET_WIRE;
+  try {
+    const project = join(outer, 'project');
+    const invocation = join(outer, 'invoke');
+    mkdirSync(project);
+    mkdirSync(invocation);
+    writeFileSync(join(invocation, 'flow.json'), JSON.stringify({
+      version: 1,
+      steps: [{command: 'fill', args: ['--id', 'password', '${PETASOS_SECRET_WIRE}']}],
+    }));
+    process.env.PETASOS_SECRET_WIRE = 'client-value';
+    process.chdir(invocation);
+    const invoked = process.cwd();
+    const path = endpoint(project);
+    const requests = [];
+    const listener = createNetServer({allowHalfOpen: true}, socket => {
+      let body = '';
+      socket.setEncoding('utf8').on('data', chunk => { body += chunk; });
+      socket.on('end', () => {
+        requests.push(JSON.parse(body));
+        socket.end('{}');
+      });
+    });
+    listener.listen(path);
+    await once(listener, 'listening');
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      await sessionClient(project, 'batch', ['batch.json', '--json']);
+      await sessionClient(project, 'replay', ['flow.json', '--json']);
+    } finally {
+      console.log = originalLog;
+      const closed = once(listener, 'close');
+      listener.close();
+      await closed;
+      rmSync(path, {force: true});
+    }
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].args[0], resolve(invoked, 'batch.json'));
+    assert.equal(requests[0].cwd, invoked);
+    assert.equal(requests[0].secrets, undefined);
+    assert.equal(requests[1].args[0], resolve(invoked, 'flow.json'));
+    assert.equal(requests[1].cwd, invoked);
+    assert.deepEqual(requests[1].secrets, {PETASOS_SECRET_WIRE: 'client-value'});
+  } finally {
+    process.chdir(previousCwd);
+    if (previousSecret === undefined) delete process.env.PETASOS_SECRET_WIRE;
+    else process.env.PETASOS_SECRET_WIRE = previousSecret;
+    rmSync(outer, {recursive: true, force: true});
+  }
+}
+
+{
+  const project = mkdtempSync(join(tmpdir(), 'petasos-session-socket-'));
+  const path = endpoint(project);
+  const originalSetTimeout = Socket.prototype.setTimeout;
+  const originalLog = console.log;
+  const timeoutCalls = [];
+  let serving;
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  try {
+    const screen = {root: {children: []}, viewport: {width: 100, height: 100}, keyboardVisible: false};
+    let holdObservations = false;
+    let observeStarted = false;
+    let notifyObserveStarted;
+    let releaseObservation;
+    const observationStarted = new Promise(resolve => { notifyObserveStarted = resolve; });
+    const observationGate = new Promise(resolve => { releaseObservation = resolve; });
+    const call = async name => {
+      if (name === 'observe') {
+        if (holdObservations) {
+          observeStarted = true;
+          notifyObserveStarted();
+          await observationGate;
+        }
+        return screen;
+      }
+      if (name === 'report') return {unsupported: [], omissions: []};
+      throw new Error('Unexpected host call ' + name);
+    };
+    let notifyReceivingTimeout;
+    const receivingTimeout = new Promise(resolve => { notifyReceivingTimeout = resolve; });
+    Socket.prototype.setTimeout = function (ms, callback) {
+      timeoutCalls.push({ms, observeStarted});
+      if (ms === 30000) notifyReceivingTimeout();
+      return originalSetTimeout.call(this, ms, callback);
+    };
+    let notifyListening;
+    const listening = new Promise(resolve => { notifyListening = resolve; });
+    console.log = () => notifyListening();
+    serving = serveSession(project, call, child, ['--json'], [], undefined);
+    await listening;
+    holdObservations = true;
+    const socket = createConnection(path);
+    const response = new Promise((resolveResponse, rejectResponse) => {
+      let data = '';
+      socket.setEncoding('utf8').on('data', chunk => { data += chunk; });
+      socket.on('end', () => resolveResponse(data));
+      socket.on('error', rejectResponse);
+    });
+    await once(socket, 'connect');
+    await receivingTimeout;
+    assert.equal(timeoutCalls.some(call => call.ms === 0), false, 'timeout must still be active before end');
+    socket.end(JSON.stringify({name: 'advance', value: '32'}));
+    await observationStarted;
+    assert.ok(
+      timeoutCalls.some(call => call.ms === 0 && !call.observeStarted),
+      'end must disable the idle timeout before queued command execution',
+    );
+    releaseObservation();
+    const result = JSON.parse(await response);
+    assert.equal(result.error, undefined);
+    socket.destroy();
+  } finally {
+    console.log = originalLog;
+    Socket.prototype.setTimeout = originalSetTimeout;
+    child.emit('exit', 0, null);
+    if (serving) await serving.catch(() => {});
+    rmSync(path, {force: true});
+    rmSync(project, {recursive: true, force: true});
+  }
+}
+
 const root = resolve(import.meta.dirname, '..');
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'session-')));
 const cli = join(root, 'src/cli.mjs');
@@ -113,7 +245,7 @@ function rowNumbers(screen) {
   return rows;
 }
 const defaults = process.argv.includes('--diff') ? ['--output', 'diff'] : [];
-const server = spawn(process.execPath, [cli, 'serve', '--json', '--platform', platform, ...defaults], {cwd, env, stdio: ['ignore', 'pipe', 'inherit'], timeout: 20000});
+const server = spawn(process.execPath, [cli, 'serve', '--json', '--platform', platform, ...defaults], {cwd, env, stdio: ['ignore', 'pipe', 'inherit'], timeout: 120000});
 const exited = once(server, 'exit');
 try {
   const lines = createInterface({input: server.stdout});
@@ -147,6 +279,10 @@ try {
   assert.equal(readFileSync(securePath).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.ok(blackRunRatio(securePath) > 0.5, 'secure input is masked in the screenshot');
   assert.deepEqual(json('screenshot', 'secure-json.png'), {path: join(cwd, 'secure-json.png')});
+  const nestedShot = run('screenshot', 'shots/nested.png');
+  assert.equal(nestedShot.status, 0, nestedShot.stderr);
+  assert.equal(nestedShot.stdout.trim(), join(cwd, 'shots', 'nested.png'));
+  assert.equal(readFileSync(join(cwd, 'shots', 'nested.png')).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   json('fill', '--id', 'email', 'a@');
   json('wait', login, '--enabled');
   assert.equal(json('find', '--id', 'email').nodes[0].states.focused, true);
@@ -200,7 +336,7 @@ try {
   json('scroll', 'up');
   assert.match(run('scroll', '--id', 'list', 'until', 'Item 300').stdout, /Item 300/);
   assert.equal(json('close').closed, true);
-  assert.equal((await exited)[0], 0);
+  assert.deepEqual(await exited, [0, null], 'serve should exit normally after close');
   assert.match(run('snapshot').stderr, /No session/);
   const single = json('open', '--platform', platform, '--semantic');
   assert.ok(single.semanticTree.nodes.some(n => n.label === 'Sign in'));

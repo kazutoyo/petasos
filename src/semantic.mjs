@@ -13,6 +13,7 @@ export function semanticTree() {
       const {testId, id} = node;
       const role = node.scrollable ? 'scrollview' : node.role === 'generic' && node.pressable ? 'pressable' : node.role;
       const label = node.name || node.text || node.placeholder;
+      const labelSource = node.name ? 'name' : node.text ? 'text' : node.placeholder ? 'placeholder' : undefined;
       const control = INTERACTIVE_ROLES.has(role) || node.pressable || node.scrollable;
       const states = {...node.states};
       delete states.hidden;
@@ -27,7 +28,7 @@ export function semanticTree() {
         current.set(key, ref);
         targets.set(ref, {...node, states});
       }
-      return [{ref, role, label, testId, states, children: descendants()}];
+      return [{ref, role, label, ...(labelSource ? {labelSource} : {}), testId, states, children: descendants()}];
     }
     const nodes = root.children.flatMap(child => visit(child, false, undefined));
     previous = current;

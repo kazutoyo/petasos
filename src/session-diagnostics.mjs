@@ -9,7 +9,7 @@ const NETWORK_LIMIT = 200;
 const NATIVE_METHOD_LIMIT = 512;
 const TEXT_LIMIT = 4000;
 const NAME_LIMIT = 200;
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi;
+const URL_IN_TEXT = /\b(?:[a-z][a-z0-9+.-]*:\/\/|data:)[^\s<>"'`]+/gi;
 
 function withoutUrlSecrets(candidate) {
   let suffix = '';

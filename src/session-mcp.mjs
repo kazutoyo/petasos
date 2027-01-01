@@ -308,12 +308,39 @@ function redactText(text, secrets) {
   return text;
 }
 
-/** @param {unknown} value @param {string[]} secrets @returns {unknown} */
-function redactJson(value, secrets) {
-  if (typeof value === 'string') return redactText(value, secrets);
-  if (Array.isArray(value)) return value.map(item => redactJson(item, secrets));
+/** @param {string} text @param {string[]} secrets */
+function redactTextPreservingRefs(text, secrets) {
+  return text.split(/(@e\d+)/g).map(part =>
+    /^@e\d+$/.test(part) && !secrets.includes(part) ? part : redactText(part, secrets)
+  ).join('');
+}
+
+/** @param {string} line @param {string[]} secrets */
+function redactDiffLine(line, secrets) {
+  return line.replace(/"(?:\\.|[^"\\])*"/g, (token, offset) => {
+    if (line[offset - 1] === '#') return token;
+    try {
+      return JSON.stringify(redactText(JSON.parse(token), secrets));
+    } catch {
+      return token;
+    }
+  });
+}
+
+const REDACTED_STRING_KEYS = new Set(['label', 'value', 'text', 'message', 'error', 'reason']);
+const REDACTED_LIST_KEYS = new Set(['unanswered', 'unsupported', 'omissions']);
+
+/** @param {unknown} value @param {string[]} secrets @param {string | undefined} [key] @returns {unknown} */
+function redactJson(value, secrets, key) {
+  if (typeof value === 'string') {
+    if (key === 'line') return redactDiffLine(value, secrets);
+    if (key !== undefined && REDACTED_STRING_KEYS.has(key)) return redactText(value, secrets);
+    if (key !== undefined && REDACTED_LIST_KEYS.has(key)) return redactTextPreservingRefs(value, secrets);
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(item => redactJson(item, secrets, key));
   if (object(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [redactText(key, secrets), redactJson(item, secrets)]));
+    return Object.fromEntries(Object.entries(value).map(([childKey, item]) => [childKey, redactJson(item, secrets, childKey)]));
   }
   return value;
 }
@@ -321,7 +348,7 @@ function redactJson(value, secrets) {
 /** @param {unknown} error @param {string[]} secrets */
 function safeErrorMessage(error, secrets) {
   const raw = error instanceof Error ? error.message : String(error);
-  return redactText(raw, secrets).replace(/\s+$/, '').slice(0, 4000) || 'Session command failed';
+  return redactTextPreservingRefs(raw, secrets).replace(/\s+$/, '').slice(0, 4000) || 'Session command failed';
 }
 
 /** @param {unknown} id @param {unknown} result */

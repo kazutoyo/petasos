@@ -37,6 +37,7 @@ function Counter(){
   return h(RN.View,null,
     h(RN.Pressable,{testID:'covered',style:{height:44,margin:8,alignItems:'center',justifyContent:'center',backgroundColor:'#ddd'},onPress:function(){}},h(RN.Text,null,'Covered action')),
     h(RN.Pressable,{testID:'increment',style:{height:44,margin:8,marginTop:180,alignItems:'center',justifyContent:'center',backgroundColor:'#2563eb'},onPress:function(){setCount(count+1)}},h(RN.Text,null,'Increment')),
+    h(RN.Pressable,{testID:'alert',style:{height:44,margin:8,alignItems:'center',justifyContent:'center',backgroundColor:'#999'},onPress:function(){RN.Alert.alert('Delete item?','This cannot be undone.',[{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive'}])}},h(RN.Text,null,'Show alert')),
     h(RN.Text,{testID:'count'},'Count: '+count),
     count>0&&h(RN.Text,{testID:'extra'},'Extra'));
 }
@@ -163,8 +164,166 @@ try {
   assert.equal(uncovered.actionable, true);
   await assert.rejects(() => inspectSession({name: 'profile', action: 'stop'}, session()), /not running/);
 
+  // --- Synthetic controls: a modal Alert is a window of the operating system. ---
+  const alertButton = await inspectSession({name: 'inspect', target: {testId: 'alert'}}, session());
+  await command('perform', {id: alertButton.id, kind: 'tap'});
+  // The ref of an underlying control still resolves while the alert covers it. The modal window takes every touch.
+  const underneathModal = await inspectSession({name: 'explain', target: {testId: 'increment'}}, session());
+  assert.equal(underneathModal.actionable, false);
+  assert.equal(underneathModal.reason, 'covered by a window of the operating system');
+  assert.equal(underneathModal.coveringWindow.modal, true);
+  assert.ok(underneathModal.coveringWindow.frame.width > 0);
+
+  await snapshot(32);
+  const beforeInspection = JSON.stringify(screen);
+  const deleteLabel = platform === 'android' ? 'DELETE' : 'Delete';
+  const deleteButton = select(screen, {role: 'button', label: deleteLabel});
+  assert.ok(deleteButton.ref, 'the Delete dialog button has a session ref');
+
+  const deleteInspection = await inspectSession({name: 'inspect', target: {label: deleteLabel}}, session());
+  assert.equal(deleteInspection.ok, true);
+  assert.match(deleteInspection.id, /^window-\d+-/);
+  assert.equal(deleteInspection.synthetic, 'window-item');
+  assert.equal(deleteInspection.role, 'button');
+  assert.ok(deleteInspection.bounds.rect.width > 0 && deleteInspection.bounds.rect.height > 0);
+  assert.ok(deleteInspection.bounds.visibleRect.width > 0);
+  assert.equal(deleteInspection.hitTest.actionable, true);
+  assert.equal(deleteInspection.fiber.supported, false);
+  assert.equal(deleteInspection.fiber.reason, 'synthetic-control');
+
+  const deleteExplanation = await inspectSession({name: 'explain', target: {label: deleteLabel}}, session());
+  assert.equal(deleteExplanation.actionable, true);
+  assert.equal(deleteExplanation.synthetic, 'window-item');
+
+  // The title of the dialog is visible but has no press action, so interception cannot be answered for it.
+  const prefix = deleteInspection.id.match(/^window-\d+-/)[0];
+  const titleExplanation = await command('explain', {id: prefix + 'title'});
+  assert.equal(titleExplanation.actionable, null);
+  assert.equal(titleExplanation.unsupported.code, 'no-press-action');
+  const titleInspection = await command('inspect', {id: prefix + 'title'});
+  assert.equal(titleInspection.bounds.rect.width > 0, true);
+  assert.equal(titleInspection.hitTest.unsupported.code, 'no-press-action');
+
+  // Inspection does not mutate the session: the same snapshot answers afterwards, refs included.
+  await snapshot();
+  assert.equal(JSON.stringify(screen), beforeInspection);
+
+  await command('perform', {id: deleteInspection.id, kind: 'tap'});
+  await snapshot(32);
+  const afterDismissal = await inspectSession({name: 'explain', target: {testId: 'increment'}}, session());
+  assert.equal(afterDismissal.actionable, true);
+
   console.log('ok  session-inspect', platform);
 } finally {
   if (child.exitCode == null) child.kill();
   rmSync(work, {recursive: true, force: true});
+}
+
+// --- Actual host synthetic controls, without React: the compact date picker exposes its pills as header items and
+// opens a nonmodal popover window. The popover takes every touch while it is open, even though it is not modal. iOS only. ---
+if (platform === 'ios') {
+  const {requireHost, testerIn} = await import('../src/host.mjs');
+  function pickerFixture() {
+    const m = nativeFabricUIManager;
+    globalThis.RN$stopSurface = () => {};
+    globalThis.RN$AppRegistry = {getAppKeys: () => ['main'], runApplication(_, {rootTag}) {
+      let tag = 0;
+      const node = (type, props) => {
+        const f = {type, tag: 5, stateNode: {canonical: {currentProps: props, nativeTag: tag += 2}}};
+        f.stateNode.node = m.createNode(tag, type, rootTag, {collapsable: false, ...props.style}, f);
+        return f;
+      };
+      const noon = Date.UTC(2026, 11, 27, 0, 30);
+      const log = node('RCTView', {testID: 'log', accessible: true, accessibilityLabel: 'log', style: {height: 20, marginTop: 400}});
+      const picker = node('RNDateTimePicker', {date: noon, style: {}, timeZoneOffsetInMinutes: 540, testID: 'compact'});
+      log.sibling = picker;
+      const set = m.createChildSet(rootTag);
+      for (const f of [log, picker]) m.appendChildToSet(set, f.stateNode.node);
+      m.completeRoot(rootTag, set);
+      __REACT_DEVTOOLS_GLOBAL_HOOK__.onCommitFiberRoot(1, {containerInfo: rootTag, current: {child: log}});
+    }};
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'petasos-inspect-synthetic-'));
+  const pickerChild = await (async () => {
+    const js = join(dir, 'app.js'), bundle = join(dir, 'app.hbc');
+    writeFileSync(js, `(${pickerFixture})();`);
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', js, bundle], {cwd: root, stdio: 'inherit', env: {...process.env, PETASOS_RN: rn}});
+    const host = requireHost();
+    return spawn(testerIn(host), ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error'], {stdio: ['pipe', 'pipe', 'inherit']});
+  })();
+  const pickerLines = createInterface({input: pickerChild.stdout})[Symbol.asyncIterator]();
+  async function pickerCommand(name, arg) {
+    const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
+    pickerChild.stdin.write(Buffer.byteLength(source) + '\n' + source);
+    let result;
+    for (;;) {
+      const {value: line, done} = await pickerLines.next();
+      if (done) throw new Error('the host exited');
+      let message;
+      try { message = JSON.parse(line); } catch { continue; }
+      if (message.type === 'lc') result = message;
+      else if (message.type === 'repl-eval-complete') {
+        if (result?.ok) return result.value;
+        throw new Error(`${result?.code}: ${result?.error}`);
+      }
+    }
+  }
+  const walk = n => [n, ...n.children.flatMap(walk)];
+  try {
+    await pickerCommand('launch', {});
+    const nodes = async () => walk((await pickerCommand('observe', {advance: 32})).root).slice(1);
+    const pill = (await nodes()).find(n => String(n.id).startsWith('picker-') && n.role === 'button');
+    assert.ok(pill, 'the compact picker exposes a synthetic pill');
+
+    // The pill is a header item: accurate geometry, actionable, owner identity, and structured unsupported fiber.
+    const pillInspection = await pickerCommand('inspect', {id: pill.id});
+    assert.equal(pillInspection.synthetic, 'header-item');
+    assert.equal(pillInspection.role, 'button');
+    assert.ok(pillInspection.bounds.rect.width > 0 && pillInspection.bounds.rect.height > 0);
+    assert.ok(pillInspection.bounds.visibleRect.width > 0);
+    assert.equal(pillInspection.hitTest.actionable, true);
+    assert.equal(pillInspection.fiber.supported, false);
+    assert.equal(pillInspection.fiber.reason, 'synthetic-control');
+    assert.equal(pillInspection.fiber.owner.testId, 'compact');
+    assert.deepEqual(await pickerCommand('explain', {id: pill.id}).then(r => [r.actionable, r.synthetic]), [true, 'header-item']);
+
+    // The popover of the picker is a nonmodal window of the operating system. It still takes every touch.
+    await pickerCommand('perform', {id: pill.id, kind: 'tap'});
+    const withPopup = await nodes();
+    const log = withPopup.find(n => n.testId === 'log');
+    assert.ok(log, 'the app stays visible behind the nonmodal popover');
+    const underneath = await pickerCommand('explain', {id: log.id});
+    assert.equal(underneath.actionable, false);
+    assert.equal(underneath.reason, 'covered by a window of the operating system');
+    assert.equal(underneath.coveringWindow.modal, false);
+    const pillCovered = await pickerCommand('explain', {id: pill.id});
+    assert.equal(pillCovered.actionable, false);
+    assert.equal(pillCovered.reason, 'covered by a window of the operating system');
+
+    // A day in the popover calendar is a window item with accurate geometry and actionability.
+    const day = withPopup.find(n => /window-\d+-day-15$/.test(String(n.id)));
+    assert.ok(day, 'the popover calendar exposes days');
+    const dayInspection = await pickerCommand('inspect', {id: day.id});
+    assert.equal(dayInspection.synthetic, 'window-item');
+    assert.ok(dayInspection.bounds.rect.width > 0 && dayInspection.bounds.rect.height > 0);
+    assert.equal(dayInspection.hitTest.actionable, true);
+    assert.equal(dayInspection.hitTest.hitTarget.key, 'day-15');
+    assert.equal(dayInspection.fiber.supported, false);
+    assert.equal((await pickerCommand('explain', {id: day.id})).actionable, true);
+
+    // The dismiss region covers the whole screen outside the popover frame without being clipped by it.
+    const dismiss = withPopup.find(n => n.testId === 'PopoverDismissRegion');
+    assert.ok(dismiss, 'the popover exposes its dismiss region');
+    const dismissInspection = await pickerCommand('inspect', {id: dismiss.id});
+    assert.ok(dismissInspection.bounds.rect.width > dayInspection.bounds.rect.width, 'the dismiss region is not clipped to the popover frame');
+
+    await pickerCommand('perform', {id: dismiss.id, kind: 'tap'});
+    await nodes();
+    assert.equal((await pickerCommand('explain', {id: log.id})).actionable, true);
+    assert.equal((await pickerCommand('explain', {id: pill.id})).actionable, true);
+    console.log('ok  session-inspect synthetic host controls');
+  } finally {
+    if (pickerChild.exitCode == null) pickerChild.kill();
+    rmSync(dir, {recursive: true, force: true});
+  }
 }

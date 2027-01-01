@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {act, parseSession} from '../src/session-actions.mjs';
 import {semanticTree} from '../src/semantic.mjs';
-import {createFlows} from '../src/session-flows.mjs';
+import {createFlows, replaySecrets} from '../src/session-flows.mjs';
 
 const temporary = mkdtempSync(join(tmpdir(), 'petasos-flows-'));
 
@@ -59,7 +59,7 @@ function hostTree(state) {
   };
 }
 
-function createHarness(project) {
+function createHarness(project, resultFor) {
   const state = {values: {}, signedIn: false, calls: []};
   const host = hostTree(state);
   const tree = semanticTree();
@@ -91,7 +91,7 @@ function createHarness(project) {
     const before = await read();
     const screen = request.name === 'snapshot' || request.name === 'diff' ? before : await act(request, before, tree, read, call);
     await flows.record(request, before);
-    return screen;
+    return resultFor ? resultFor(request, screen) : screen;
   }
   flows = createFlows({project, tree, read, execute, parseSession, required});
   return {state, host, tree, read, execute, flows};
@@ -124,7 +124,7 @@ try {
 
   // fill-form consumes explicit selectors/values, fills in order and presses only the explicit submit.
   {
-    const harness = createHarness(temporary);
+    const harness = createHarness(temporary, request => ({echo: request.value}));
     const file = join(temporary, 'login-form.json');
     writeFileSync(file, JSON.stringify({
       fields: [
@@ -139,6 +139,8 @@ try {
     assert.equal(harness.state.signedIn, true);
     assert.deepEqual(harness.state.values, {email: 'me@example.com', password: 'hunter2'});
     assert.ok(!JSON.stringify({fields: result.fields}).includes('hunter2'));
+    assert.equal(result.results[1].result.echo, '[redacted]');
+    assert.ok(!JSON.stringify(result.results).includes('hunter2'));
   }
 
   // Recording rewrites refs and labels to stable selectors and writes placeholders instead of fill values.
@@ -162,6 +164,7 @@ try {
     assert.equal(saved.version, 1);
     assert.deepEqual(saved.steps.map(step => step.command), ['press', 'fill', 'fill', 'press']);
     assert.deepEqual(saved.steps[0].args, ['--role', 'button', '--name', 'Enable']);
+    assert.deepEqual(saved.steps[0].selectors.target, {role: 'button', label: 'Enable', labelSource: 'name'});
     assert.deepEqual(saved.steps[1].args, ['--id', 'email', '${PETASOS_SECRET_EMAIL}']);
     assert.deepEqual(saved.steps[2].args, ['--id', 'password', '${PETASOS_SECRET_PASSWORD}']);
     assert.deepEqual(saved.steps[3].args, ['--id', 'login']);
@@ -172,17 +175,35 @@ try {
     process.env.PETASOS_SECRET_EMAIL = 'replay@example.com';
     process.env.PETASOS_SECRET_PASSWORD = 'replay-secret';
     const harness = createHarness(temporary);
-    const result = await harness.flows.handle({name: 'replay', args: ['login.flow.json']});
+    const result = await harness.flows.handle({name: 'replay', args: ['login.flow.json'], secrets: replaySecrets(recording)});
     assert.equal(result.replayed, 4);
     assert.equal(harness.state.signedIn, true);
     assert.deepEqual(harness.state.values, {email: 'replay@example.com', password: 'replay-secret'});
   }
 
-  // Missing replay secrets identify only the variable, never another secret value.
+  // Replay never falls back to the server process environment, even when it happens to contain the names.
   {
-    delete process.env.PETASOS_SECRET_PASSWORD;
     const harness = createHarness(temporary);
-    await rejects(harness.flows.handle({name: 'replay', args: ['login.flow.json']}), /PETASOS_SECRET_PASSWORD/, ['replay@example.com']);
+    await rejects(harness.flows.handle({name: 'replay', args: ['login.flow.json']}), /PETASOS_SECRET_EMAIL/, ['replay@example.com', 'replay-secret']);
+  }
+
+  // replaySecrets reads only the placeholders referenced by the validated flow, and missing client variables
+  // identify only the variable, never another secret value.
+  {
+    process.env.PETASOS_SECRET_UNREFERENCED = 'unreferenced-value';
+    const secrets = replaySecrets(recording);
+    assert.deepEqual(Object.keys(secrets).sort(), ['PETASOS_SECRET_EMAIL', 'PETASOS_SECRET_PASSWORD']);
+    assert.equal(secrets.PETASOS_SECRET_EMAIL, 'replay@example.com');
+    assert.equal(secrets.PETASOS_SECRET_PASSWORD, 'replay-secret');
+    assert.ok(!Object.hasOwn(secrets, 'PETASOS_SECRET_UNREFERENCED'));
+    delete process.env.PETASOS_SECRET_UNREFERENCED;
+
+    delete process.env.PETASOS_SECRET_PASSWORD;
+    let missing;
+    try { replaySecrets(recording); } catch (error) { missing = error; }
+    assert.ok(missing, 'expected replaySecrets to reject a missing variable');
+    assert.match(missing.message, /PETASOS_SECRET_PASSWORD/);
+    assert.ok(!missing.message.includes('replay@example.com'));
     process.env.PETASOS_SECRET_PASSWORD = 'replay-secret';
   }
 
@@ -204,7 +225,7 @@ try {
     ]);
 
     const replayed = createHarness(temporary);
-    await replayed.flows.handle({name: 'replay', args: ['controls.flow.json']});
+    await replayed.flows.handle({name: 'replay', args: ['controls.flow.json'], secrets: replaySecrets(join(temporary, 'controls.flow.json'))});
     assert.deepEqual(replayed.state.calls.map(call => call.command), ['swipe', 'back', 'dismissKeyboard', 'press']);
 
     writeFileSync(join(temporary, 'navigation.flow.json'), JSON.stringify({version: 1, steps: saved.steps.slice(0, 2)}));
@@ -233,6 +254,48 @@ try {
     const raw = join(temporary, 'raw.flow.json');
     writeFileSync(raw, JSON.stringify({version: 1, steps: [{command: 'fill', args: ['--id', 'password', 'raw-secret']}]}));
     await rejects(harness.flows.handle({name: 'export', args: ['raw.flow.json', '--format', 'e2e']}), /refusing to put a raw fill value/, ['raw-secret']);
+  }
+
+  // Recording preserves whether a semantic label came from a name, text or placeholder, so export uses locators e2e actually installs.
+  {
+    const harness = createHarness(temporary);
+    const placeholderInput = {id: 'placeholder-input-node', role: 'textbox', placeholder: 'Work email', states: {}, children: []};
+    const textLink = {id: 'text-link-node', role: 'link', text: 'Read more', states: {}, children: []};
+    const namedLink = {id: 'named-link-node', role: 'link', name: 'Details', text: 'Read more', states: {}, children: []};
+    harness.host.nodes.placeholderInput = placeholderInput;
+    harness.host.nodes.textLink = textLink;
+    harness.host.nodes.namedLink = namedLink;
+    harness.host.root.children.push(placeholderInput, textLink, namedLink);
+    await harness.flows.handle({name: 'record', args: ['start', 'provenance.flow.json']});
+    await harness.execute(parseSession('fill', ['--role', 'textbox', '--name', 'Work email', 'typed@example.com']));
+    await harness.execute(parseSession('press', ['--role', 'link', '--name', 'Read more']));
+    await harness.execute(parseSession('press', ['--role', 'link', '--name', 'Details']));
+    await harness.flows.handle({name: 'record', args: ['stop']});
+    const saved = JSON.parse(readFileSync(join(temporary, 'provenance.flow.json'), 'utf8'));
+    assert.deepEqual(saved.steps[0].selectors.target, {role: 'textbox', label: 'Work email', labelSource: 'placeholder'});
+    assert.deepEqual(saved.steps[1].selectors.target, {role: 'link', label: 'Read more', labelSource: 'text'});
+    assert.deepEqual(saved.steps[2].selectors.target, {role: 'link', label: 'Details', labelSource: 'name'});
+
+    const exported = await harness.flows.handle({name: 'export', args: ['provenance.flow.json', '--format', 'e2e']});
+    assert.match(exported.source, /screen\.getByPlaceholder\("Work email"\)\.fill\(secret\("PETASOS_SECRET_WORK_EMAIL"\)\)/);
+    assert.match(exported.source, /screen\.getByText\("Read more"\)\.tap\(\)/);
+    assert.match(exported.source, /screen\.getByRole\("link", "Details"\)\.tap\(\)/);
+    assert.doesNotMatch(exported.source, /getByRole\("textbox", "Work email"\)/);
+    assert.doesNotMatch(exported.source, /getByRole\("link", "Read more"\)/);
+
+    const legacy = join(temporary, 'legacy-provenance.flow.json');
+    writeFileSync(legacy, JSON.stringify({version: 1, steps: [
+      {command: 'press', args: ['--role', 'link', '--name', 'Read more']},
+    ]}));
+    await rejects(harness.flows.handle({name: 'export', args: ['legacy-provenance.flow.json', '--format', 'e2e']}), /without recorded label provenance/);
+
+    const unsupported = join(temporary, 'unsupported-selector.flow.json');
+    writeFileSync(unsupported, JSON.stringify({version: 1, steps: [
+      {command: 'press', args: ['--role', 'scrollview', '--name', 'Feed'], selectors: {
+        target: {role: 'scrollview', label: 'Feed', labelSource: 'name'},
+      }},
+    ]}));
+    await rejects(harness.flows.handle({name: 'export', args: ['unsupported-selector.flow.json', '--format', 'e2e']}), /scrollview.*e2e cannot query/);
   }
 
   // Batch files are argv arrays, run in order through execute, and refuse recursion/lifecycle/unknown commands.
@@ -282,7 +345,89 @@ try {
     writeFileSync(join(temporary, 'leak.batch.json'), JSON.stringify([['fill', '--id', 'password', 'leak-me']]));
     const error = await rejects(echoFlows.handle({name: 'batch', args: ['leak.batch.json']}), /\[redacted\]/, ['leak-me']);
     assert.doesNotMatch(error.message, /leak-me/);
+    writeFileSync(join(temporary, 'leak.flow.json'), JSON.stringify({version: 1, steps: [
+      {command: 'fill', args: ['--id', 'password', '${PETASOS_SECRET_PASSWORD}']},
+    ]}));
+    await rejects(echoFlows.handle({
+      name: 'replay',
+      args: ['leak.flow.json'],
+      secrets: {PETASOS_SECRET_PASSWORD: 'replay-leak-me'},
+    }), /\[redacted\]/, ['replay-leak-me']);
     await rejects(echoFlows.handle({name: 'export', args: ['login.flow.json', '--format=e2e', 'extra']}), /usage: export/);
+  }
+
+  // Explicit {command,args} entries preserve args verbatim, while argv arrays retain their leading-petasos compatibility.
+  {
+    const seen = [];
+    const captureFlows = createFlows({
+      project: temporary,
+      tree: {targets: new Map()},
+      read: async () => ({nodes: []}),
+      execute: async request => { seen.push(request); return {}; },
+      parseSession,
+      required,
+    });
+    writeFileSync(join(temporary, 'explicit.batch.json'), JSON.stringify({version: 1, steps: [
+      {command: 'wait', args: ['petasos', '--visible']},
+      {command: 'wait', args: ['wait', '--visible']},
+      ['petasos', 'wait', 'array-target', '--visible'],
+    ]}));
+    const result = await captureFlows.handle({name: 'batch', args: ['explicit.batch.json']});
+    assert.equal(result.steps, 3);
+    assert.deepEqual(seen.map(request => request.target), [
+      {label: 'petasos'},
+      {label: 'wait'},
+      {label: 'array-target'},
+    ]);
+  }
+
+  // Relative nested screenshot paths resolve from the invoking client's cwd in both batch and replay.
+  {
+    const seen = [];
+    const captureFlows = createFlows({
+      project: temporary,
+      tree: {targets: new Map()},
+      read: async () => ({nodes: []}),
+      execute: async request => { seen.push(request); return {}; },
+      parseSession,
+      required,
+    });
+    writeFileSync(join(temporary, 'screenshot.flow.json'), JSON.stringify({version: 1, steps: [
+      {command: 'screenshot', args: ['nested.png']},
+    ]}));
+    const invoking = join(temporary, 'invoking-client-cwd');
+    await captureFlows.handle({name: 'batch', args: ['screenshot.flow.json'], cwd: invoking});
+    await captureFlows.handle({name: 'replay', args: ['screenshot.flow.json'], cwd: invoking, secrets: {}});
+    assert.deepEqual(seen.map(request => request.value), [join(invoking, 'nested.png'), join(invoking, 'nested.png')]);
+  }
+
+  // Fill values are redacted from successful nested results as well as failures, without renaming fixed result keys.
+  {
+    const echoFlows = createFlows({
+      project: temporary,
+      tree: {targets: new Map()},
+      read: async () => ({nodes: []}),
+      execute: async request => ({echo: request.value, nested: [request.value]}),
+      parseSession,
+      required,
+    });
+    writeFileSync(join(temporary, 'result-leak.batch.json'), JSON.stringify([['fill', '--id', 'password', 'batch-result-secret']]));
+    const batch = await echoFlows.handle({name: 'batch', args: ['result-leak.batch.json']});
+    assert.equal(batch.results[0].result.echo, '[redacted]');
+    assert.equal(batch.results[0].result.nested[0], '[redacted]');
+    assert.ok(!JSON.stringify(batch).includes('batch-result-secret'));
+
+    writeFileSync(join(temporary, 'result-leak.flow.json'), JSON.stringify({version: 1, steps: [
+      {command: 'fill', args: ['--id', 'password', '${PETASOS_SECRET_PASSWORD}']},
+    ]}));
+    const replay = await echoFlows.handle({
+      name: 'replay',
+      args: ['result-leak.flow.json'],
+      secrets: {PETASOS_SECRET_PASSWORD: 'replay-result-secret', PETASOS_SECRET_UNREFERENCED: 'not-used'},
+    });
+    assert.equal(replay.results[0].result.echo, '[redacted]');
+    assert.ok(!JSON.stringify(replay).includes('replay-result-secret'));
+    assert.ok(!JSON.stringify(replay).includes('not-used'));
   }
 
   // Recorder state is per createFlows/session instance.

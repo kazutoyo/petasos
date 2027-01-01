@@ -9,7 +9,7 @@
 - `replay` — replay a recording
 - `export` — render a recording as an e2e test source string
 
-The module exports:
+The module exports `createFlows` and `replaySecrets`:
 
 ```js
 const {handle, record} = createFlows({
@@ -22,13 +22,15 @@ const {handle, record} = createFlows({
 })
 ```
 
+`replaySecrets(path)` validates a flow file in the invoking client and returns only the `PETASOS_SECRET_*` values that file references. The client transport sends that mapping with a replay request; the session server never reads those variables from its own environment.
+
 `project` is the app working directory. Relative file paths used by the commands are resolved from that directory. `read()` returns the current semantic screen. `required(screen, query)` resolves one semantic node. Nested steps are run as normal serialized session requests with:
 
 ```js
 await execute(parseSession(name, args))
 ```
 
-`handle({name, args})` is async and returns JSON-serializable data. `args` does not include `--json`; the session router owns output formatting. `record(request, before)` is called by the router after a successful action, with the semantic screen that was current before that action. It returns information about whether the action was recorded. Recorder state is held in the `createFlows` closure, so separate sessions and tests do not share state.
+`handle({name, args})` is async and returns JSON-serializable data. `args` does not include `--json`; the session router owns output formatting. `record(request, before, after)` is called by the router after a successful action, with the semantic screens that were current before and after that action. Newly reached targets, such as those reached by a successful wait or scroll, come from `after`. It returns information about whether the action was recorded. Recorder state is held in the `createFlows` closure, so separate sessions and tests do not share state.
 
 ## Batch
 
@@ -47,9 +49,11 @@ The file is a JSON array of argv arrays. The first item in each argv is the sess
 ]
 ```
 
-An optional leading `petasos` in an argv is ignored. A top-level object with a `steps` array is also accepted. Each entry may alternatively be `{ "command": "press", "args": ["--id", "login"] }`.
+An optional leading `petasos` in an argv is ignored. A top-level object with a `steps` array is also accepted. Each entry may alternatively be `{ "command": "press", "args": ["--id", "login"] }`. In the explicit object form, `args` are already the command's arguments and are preserved verbatim; a leading `petasos` or repeated command name there is data, not an argv prefix to strip.
 
-Batch steps may use only session commands supported by the interactive session parser: `press`, `tap`, `fill`, `wait`, `find`, `scroll`, `swipe`, `back`, `keyboard`, `key`, `advance`, `screenshot`, `snapshot`, `diff`, `inspect`, `explain`, `profile`, `logs`, `network`, `native` and `clock`. Flow commands cannot be nested, `close` and other lifecycle operations are rejected, and unknown/arbitrary commands are rejected. A batch is limited to 100 steps. Execution stops at the first failure and the error is annotated with the one-based step number. Fill values from the batch are redacted if an underlying error message echoes them.
+Batch steps may use only session commands supported by the interactive session parser: `press`, `tap`, `fill`, `wait`, `find`, `scroll`, `swipe`, `back`, `keyboard`, `key`, `advance`, `screenshot`, `snapshot`, `diff`, `inspect`, `explain`, `profile`, `logs`, `network`, `native` and `clock`. Flow commands cannot be nested, `close` and other lifecycle operations are rejected, and unknown/arbitrary commands are rejected. A batch is limited to 100 steps. Execution stops at the first failure and the error is annotated with the one-based step number. Fill values from the batch are redacted if an underlying error message or serialized step result echoes them.
+
+A relative path in a nested `screenshot` step is resolved from the invoking client's current working directory, which the client transport sends as `cwd`. Already-absolute paths are unchanged.
 
 The result is:
 
@@ -177,7 +181,7 @@ The result contains the count, whether submission happened, safe selector metada
 }
 ```
 
-Errors never include submitted fill values.
+Errors and serialized step results never include submitted fill values.
 
 ## Recording
 
@@ -200,7 +204,10 @@ A recording looks like:
     },
     {
       "command": "press",
-      "args": ["--id", "login"]
+      "args": ["--role", "button", "--name", "Log in"],
+      "selectors": {
+        "target": {"role": "button", "label": "Log in", "labelSource": "name"}
+      }
     }
   ]
 }
@@ -214,6 +221,8 @@ When an action used an ephemeral semantic ref, the recorder resolves it against 
 2. otherwise `--role <role> --name <label>` when that role+label pair is unique on the screen
 
 If neither is available, recording that action fails loudly rather than saving an unstable selector. Add a test ID or a unique accessible label in the app.
+
+For a role+label selector the recorder also stores `selectors.target.labelSource` (and, for scroll, `selectors.container.labelSource` when needed). It records whether the semantic label came from the node's accessible `name`, visible `text`, or input `placeholder`. This metadata is what lets export choose the corresponding e2e locator later; it is not secret data.
 
 ### Secret placeholders
 
@@ -230,7 +239,7 @@ If the same typed value is used repeatedly it reuses one variable. Different val
 replay <path>
 ```
 
-Replay reads a recording, substitutes `${PETASOS_SECRET_*}` placeholders from `process.env`, and executes steps in order through the same serialized session execution path as interactive commands. For example:
+Replay reads a recording and substitutes `${PETASOS_SECRET_*}` placeholders from the invoking client's `process.env`, then executes steps in order through the same serialized session execution path as interactive commands. Only variables referenced by the validated flow are read and sent over the local session socket. The server's own environment is never a fallback, so restarting or editing the server environment cannot stalely change replay values. For example:
 
 ```sh
 PETASOS_SECRET_EMAIL=me@example.com \
@@ -238,7 +247,7 @@ PETASOS_SECRET_PASSWORD='correct horse battery staple' \
 petasos replay login.flow.json
 ```
 
-A missing variable fails before that step with the variable name. Secret values are redacted from errors. Replay is limited to 100 steps, stops on the first failure, rejects nested flow commands, lifecycle operations and unknown commands, and returns:
+A missing variable fails before replay with the variable name. Secret values are redacted from errors and serialized step results. Replay is limited to 100 steps, stops on the first failure, rejects nested flow commands, lifecycle operations and unknown commands. Relative nested `screenshot` paths resolve from the invoking client's current working directory. Replay returns:
 
 ```json
 {
@@ -305,6 +314,7 @@ Export refuses steps rather than emitting misleading code when there is no equiv
 - session `screenshot` paths (e2e screenshots are artifacts with their own naming)
 - ephemeral `@eN` refs
 - semantic roles that e2e cannot query, such as Petasos's synthetic `scrollview`, unless the step has a test ID
+- role+label selectors without recorded label provenance, because a guessed locator can target the wrong text channel; re-record those flows or use test IDs
 - raw fill values, because exported test source must contain secret placeholders rather than secrets
 
-For unique role+label selectors, standard accessibility roles become `screen.getByRole(role, name)`, text becomes `screen.getByText(label)`, and Petasos's synthetic `pressable` role becomes `screen.getByLabel(label)`. Test IDs always become `screen.getByTestId(id)` and are the most reliable selector choice.
+For unique role+label selectors, export uses the recorded provenance: an accessible `name` becomes `screen.getByRole(role, name)` for a standard accessibility role or `screen.getByLabel(label)` for Petasos's synthetic `pressable`/`text` roles, visible `text` becomes `screen.getByText(label)`, and an input `placeholder` becomes `screen.getByPlaceholder(label)`. Test IDs always become `screen.getByTestId(id)` and are the most reliable selector choice.

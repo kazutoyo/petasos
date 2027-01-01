@@ -21,7 +21,8 @@ for platform in ios android; do
 done
 wait
 report session-clock session-diagnostics session-flows session-lifecycle session-mcp inspect-ios inspect-android integration-ios integration-android
-run session-ios node test/session.mjs ios & run session-android node test/session.mjs android --diff &
+run session-ios node test/session.mjs ios & run session-android node test/session.mjs android --diff & wait
+report session-ios session-android
 run regression npm run test:regression & run gestures-native-view node test/gestures-native-view.mjs & run open-actions node test/open-actions.mjs & run screenshot-labels node test/screenshot-labels.mjs &
 run typecheck npm run typecheck & run compat node scripts/check-compat.mjs & run cli-ux node test/cli-ux.mjs & run contracts node test/contracts.mjs & run host-lifecycle node test/host-lifecycle.mjs & run rn-contracts node test/rn-contracts.mjs & run plugin-registry node test/plugin-registry.mjs & run module-isolation node test/module-isolation.mjs & run app-fonts node test/app-fonts.mjs & run modal node test/modal.mjs & run expo-ui node test/expo-ui.mjs & run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run expo-go node test/expo-go.mjs & run permissions node test/permissions.mjs & run dialogs node test/dialogs.mjs & run unsupported node test/unsupported.mjs & run stage1 node test/stage1.mjs & run stage2 node test/stage2.mjs & run stage3 node test/stage3.mjs & run draft node test/draft.mjs & run package node test/package.mjs & native=
 if has NITRO MMKV; then native=nitro; run nitro node test/nitro.mjs & else echo "skip  nitro (needs scripts/build-native.sh with an app that has MMKV)"; fi
@@ -36,5 +37,5 @@ else
   echo "skip  e2e-canary (needs a host built with example/Canary.js)"
 fi
 run network node test/network.mjs & run text node test/text.mjs $texts & run e2e-network sh -c 'cd adapters/e2e/example && ../../../node_modules/.bin/e2e run --config network.config.ts --output .e2e-network' & wait
-report session-ios session-android regression gestures-native-view open-actions screenshot-labels typecheck compat cli-ux contracts host-lifecycle rn-contracts plugin-registry module-isolation app-fonts modal assets svg image-loader intl keyboard expo expo-go expo-ui permissions dialogs unsupported stage1 stage2 stage3 draft package $native network text engine e2e e2e-network $canary
+report regression gestures-native-view open-actions screenshot-labels typecheck compat cli-ux contracts host-lifecycle rn-contracts plugin-registry module-isolation app-fonts modal assets svg image-loader intl keyboard expo expo-go expo-ui permissions dialogs unsupported stage1 stage2 stage3 draft package $native network text engine e2e e2e-network $canary
 exit $failed

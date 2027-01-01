@@ -153,11 +153,19 @@ export async function client(project, name, args) {
       : ['replay', 'export', 'batch', 'fill-form'].includes(name) ? 0 : -1;
     if (index >= 0 && request.args[index]) request.args[index] = resolve(request.args[index]);
   }
+  if (name === 'batch' || name === 'replay') {
+    request.cwd = process.cwd();
+    if (name === 'replay') {
+      const flowPath = /** @type {string} */ (request.args?.[0]);
+      request.secrets = await (await import('./session-flows.mjs')).replaySecrets(flowPath);
+    }
+  }
   display(await requestSession(project, request), request.json);
 }
 
 async function captureScreenshot(call, target) {
   if (!isAbsolute(target)) throw new Error('Expected an absolute screenshot path');
+  mkdirSync(dirname(target), {recursive: true});
   const temporary = mkdtempSync(join(dirname(target), '.petasos-screenshot-'));
   const file = join(temporary, 'screenshot.png');
   try {
@@ -258,6 +266,7 @@ export async function serve(project, call, child, flags, unanswered, diagnostics
       if (body.length > 1048576) socket.destroy();
     });
     socket.on('end', () => {
+      socket.setTimeout(0);
       if (!body) { socket.end(); return; }
       queue = queue.then(async () => {
         try { socket.end(JSON.stringify(await execute(JSON.parse(body)))); }
