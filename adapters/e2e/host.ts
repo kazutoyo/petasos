@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
-import { answer, type Network } from '../../src/network.mjs'
+import { sockets } from '../../src/sockets.mjs'
+import { answer, streams, type Network, type SocketMode } from '../../src/network.mjs'
 
 type Reply =
   | { ok: true, value: unknown, unsupported?: string[], virtualMs?: number, inFlight?: number, pending?: number }
@@ -14,7 +15,7 @@ type Reply =
 // Phones keep downloaded images on disk. These stay for as long as the worker runs, also when an app starts again.
 // The host reads the files itself: passing a megabyte of images through its JavaScript takes half a second.
 let imageDir: string | undefined
-type NetworkResponse = { id?: number, error?: string, status?: number, body?: string | null, file?: string, [key: string]: unknown }
+type NetworkResponse = { source?: ReadableStream<Uint8Array>, id?: number, error?: string, status?: number, body?: string | null, file?: string, [key: string]: unknown }
 const images = new Map<string, NetworkResponse>()
 function saveImage(response: NetworkResponse): NetworkResponse {
   if (!imageDir) {
@@ -26,7 +27,7 @@ function saveImage(response: NetworkResponse): NetworkResponse {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void) {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void, websocket: SocketMode = 'none') {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
@@ -45,6 +46,28 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     try { appendFileSync(profileFile, JSON.stringify({ at: performance.now(), ...entry }) + '\n', { mode: 0o600 }) } catch { /* Profiling is best-effort. */ }
   }
 
+  const receive = (event: object) => request('respond', event, {signal: attempt.signal, timeoutMs: hangMs},
+    {external: false, startTimerOnSend: true})
+  const streaming = streams(receive, error => { if (!stopping) fail(error.message) })
+  const events: unknown[] = []
+  let sending = false
+  async function drain() {
+    if (sending) return
+    sending = true
+    try {
+      while (events.length && !stopping && !failure) {
+        await receive({events: events.splice(0, 32)})
+      }
+    } catch (error) {
+      if (!stopping) fail(error instanceof EngineError ? error : String(error))
+    } finally { sending = false }
+  }
+  const connections = sockets(websocket, event => {
+    if (stopping || failure) return
+    if (events.length >= 1024) return fail('WebSocket event queue overflow')
+    events.push(event)
+    void drain()
+  })
   const transfers = new Map<number, AbortController>()
   let idle = Promise.withResolvers<void>()
   function finish(id: number) {
@@ -77,7 +100,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   createInterface({ input: child.stdout }).on('line', line => {
     let message
     try { message = JSON.parse(line) } catch { return log(line) }
-    if (message?.type === 'request') {
+    if (message?.type === 'socket') {
+      if (!stopping && !failure) connections.handle(message)
+    } else if (message?.type === 'request') {
       const { id } = message
       const controller = new AbortController()
       if (!transfers.size) idle = Promise.withResolvers<void>()
@@ -88,13 +113,22 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       const response: Promise<NetworkResponse> = known ? Promise.resolve({ ...known, id }) : answer(network, message, controller.signal)
       response.then(async response => {
         profile({ kind: 'network', id, method: message.method, ms: performance.now() - networkStarted, status: response.status, cached: !!known, failed: !!response.error })
-        if (controller.signal.aborted || failure) return
+        if (controller.signal.aborted || failure || stopping) {
+          await response.source?.cancel()
+          return
+        }
         if (message.image && 'status' in response && !('file' in response)) response = saveImage(response)
         if (image && 'status' in response && response.status === 200) images.set(image, response)
         if (response.error && typeof network === 'function') log(response.error)
-        await request('respond', response, { signal: attempt.signal, timeoutMs: hangMs }, { external: false, startTimerOnSend: true })
+        const {source, ...headers} = response
+        if (source) streaming.register(id, source, message.streaming === 'text')
+        try { await receive(headers) }
+        catch (error) { streaming.cancel(id); throw error }
       }).catch(error => fail(error instanceof EngineError ? error : error.message)).finally(() => finish(id))
+    } else if (message?.type === 'streamReady') {
+      streaming.ready(message.id)
     } else if (message?.type === 'abort') {
+      streaming.cancel(message.id)
       transfers.get(message.id)?.abort()
       finish(message.id)
     } else if (message?.type === 'lc') {
@@ -137,6 +171,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   child.stdin.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') fail(error.message) })
   child.on('error', error => fail('Petasos host failed: ' + error.message))
   const closed = new Promise<void>(resolve => child.once('close', (code, signal) => {
+    streaming.stop()
+    connections.stop()
     process.off('exit', kill)
     attempt.signal.removeEventListener('abort', abort)
     fail('Petasos host crashed with ' + (signal ?? 'exit code ' + code))
@@ -235,6 +271,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
 
   async function stop() {
     stopping = true
+    streaming.stop()
+    connections.stop()
     for (const controller of transfers.values()) controller.abort()
     transfers.clear()
     idle.resolve()

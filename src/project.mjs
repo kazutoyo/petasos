@@ -60,9 +60,18 @@ export function bundlePathOf(project, platform, modulesSpec) {
 export async function networkOf(project) {
   const file = join(project, 'network.mts');
   if (!existsSync(file)) return 'none';
-  const {network} = await import(pathToFileURL(file).href);
+  const {network, websocket} = await import(pathToFileURL(file).href);
+  if (network === 'device' || network === 'none') return network;
+  if (network === undefined && websocket !== undefined) return 'none';
   if (typeof network !== 'function') throw new Error(`${file} does not export a function with the name network`);
   return network;
+}
+export async function websocketOf(project) {
+  const file = join(project, 'network.mts');
+  if (!existsSync(file)) return 'none';
+  const {websocket = 'none'} = await import(pathToFileURL(file).href);
+  if (typeof websocket !== 'function' && websocket !== 'none' && websocket !== 'device') throw Error('Invalid websocket configuration');
+  return websocket;
 }
 /** @param {{platform?: string}} opts */
 function platformOf({platform = defaultPlatform}) {

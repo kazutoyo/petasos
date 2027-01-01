@@ -1,5 +1,5 @@
 import type { EngineHandle } from '@e2e-dev/core/engine'
-import type { Network } from '../../src/network.mjs'
+import type { Network, SocketMode } from '../../src/network.mjs'
 import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {
@@ -21,6 +21,8 @@ export interface PetasosOptions {
   modules?: string
   /** Answers the app's requests. Unless set, `petasos/network.mts` does, or `'none'` if `bundle` is set. `'device'` sends them from this computer. */
   network?: Network
+  /** Independent of HTTP. Use 'device' for a real test server, or a handler for offline pushes. */
+  websocket?: SocketMode
   /** The name that the app registered, if it registers more than one. */
   appKey?: string
   /** Initial props passed to the root component on launch (`AppRegistry.runApplication`). */
@@ -37,7 +39,7 @@ export interface PetasosOptions {
   /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
   screenshotDelayMs?: number
 }
-export type { DeviceProfile, Network }
+export type { DeviceProfile, Network, SocketMode }
 
 export type PermissionName = 'camera' | 'microphone' | 'photos' | 'contacts' | 'notifications' | 'calendar' | 'location' | 'reminders' | 'motion' | 'siri' | 'media-library' | 'tracking'
 /** The part of the `device` of `@e2e-dev/mobile` that works in petasos. */

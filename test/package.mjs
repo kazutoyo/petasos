@@ -16,7 +16,7 @@ try {
   const install = join(dir, 'node_modules/petasos');
   mkdirSync(install, {recursive: true});
   execFileSync('tar', ['-xzf', join(dir, filename), '-C', install, '--strip-components=1']);
-  for (const id of ['e2e', '@e2e-dev']) symlinkSync(join(root, 'node_modules', id), join(dir, 'node_modules', id));
+  for (const id of ['e2e', '@e2e-dev', 'ws']) symlinkSync(join(root, 'node_modules', id), join(dir, 'node_modules', id));
   const bin = join(install, JSON.parse(readFileSync(join(install, 'package.json'), 'utf8')).bin.petasos);
   const env = {...process.env, PETASOS_CACHE: join(dir, 'cache'), E2E_TELEMETRY_DISABLED: '1'};
   delete env.PETASOS_RN;

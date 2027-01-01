@@ -1,6 +1,7 @@
 // Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through adapters/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
-import {answer} from './network.mjs';
+import {sockets} from './sockets.mjs';
+import {answer, streams} from './network.mjs';
 import {formatOpenTargetError, redactFillValues, redactStepArg, resolveOpenTarget, sanitizeFillError} from './open-actions.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
@@ -11,7 +12,7 @@ import {pathToFileURL} from 'node:url';
 const [tester, bundle, flowPath, ...flags] = process.argv.slice(2);
 const quiet = flags.includes('--quiet');
 const shots = flags.find(f => f.startsWith('--shots='))?.slice(8);
-const {default: flow, network = 'none'} = await import(pathToFileURL(resolve(flowPath)).href);
+const {default: flow, network = 'none', websocket = 'none'} = await import(pathToFileURL(resolve(flowPath)).href);
 const t0 = performance.now();
 const childEnv = {...process.env};
 delete childEnv.PETASOS_OPEN_ACTIONS_FILE;
@@ -24,13 +25,43 @@ const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0, logsDropped = 0;
 const MAX_LOGS = 200;
 const pending = new Map(), unanswered = new Set(), logs = [];
+const events = [], acknowledgements = [];
+let overflow = false;
+function enqueue(event) {
+  if (events.length >= 1024) {
+    overflow = true;
+    child.kill();
+    return;
+  }
+  events.push(event);
+}
+const connections = sockets(websocket, enqueue);
+const streaming = streams(event => new Promise(resolve => {
+  enqueue(event);
+  acknowledgements.push(resolve);
+}), error => unanswered.add(error.message));
+async function deliverEvents() {
+  const batch = events.splice(0);
+  const ready = acknowledgements.splice(0);
+  try { await command('respond', {events: batch}); }
+  finally { for (const resolve of ready) resolve(undefined); }
+}
+child.once('close', streaming.stop);
+child.once('close', connections.stop);
 async function call(name, arg) {
+  if (events.length) await deliverEvents();
   const value = await command(name, arg);
-  while (pending.size) {
+  let batches = 0;
+  while (pending.size || (events.length && batches++ < 32)) {
+    if (!pending.size) { await deliverEvents(); continue; }
     const result = await Promise.race([...pending.values()].map(item => item.result));
-    pending.delete(result.id);
+    const {text} = pending.get(result.id);
     if (result.error) unanswered.add(result.error);
-    await command('respond', result);
+    const {source, ...headers} = result;
+    if (source) streaming.register(result.id, source, text);
+    try { await command('respond', headers); }
+    catch (error) { streaming.cancel(result.id); throw error; }
+    finally { pending.delete(result.id); }
   }
   return value;
 }
@@ -39,13 +70,17 @@ async function command(name, arg) {
   child.stdin.write(Buffer.byteLength(source) + '\n' + source);
   for (let result; ;) {
     const {value: line, done} = await lines.next();
-    if (done) throw new Error('the host exited');
+    if (done) throw new Error(overflow ? 'Network event queue overflow' : 'the host exited');
     let message;
     try { message = JSON.parse(line); } catch { message = {line}; }
-    if (message.type === 'request') {
+    if (message.type === 'socket') connections.handle(message);
+    else if (message.type === 'request') {
       const controller = new AbortController();
-      pending.set(message.id, {controller, result: answer(typeof network === 'function' ? network : 'none', message, controller.signal)});
+      pending.set(message.id, {controller, text: message.streaming === 'text', result: answer(network, message, controller.signal)});
+    } else if (message.type === 'streamReady') {
+      streaming.ready(message.id);
     } else if (message.type === 'abort') {
+      streaming.cancel(message.id);
       pending.get(message.id)?.controller.abort();
       pending.delete(message.id);
     } else if (message.type === 'lc') { result = message; virtualMs = message.virtualMs; }
@@ -150,6 +185,8 @@ for (const [name, arg, meta] of flow) {
   if (error && hostStopped()) break;
 }
 const totalMs = performance.now() - t0;
+streaming.stop();
+connections.stop();
 child.stdin.end();
 console.log(JSON.stringify({failed, steps: flow.length, firstScreenMs: +first.toFixed(1), totalMs: +totalMs.toFixed(1), virtualMs}));
 process.exitCode = failed ? 1 : 0;
