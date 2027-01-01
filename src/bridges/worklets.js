@@ -56,8 +56,9 @@
     // identifies the node for Petasos' synchronous renderer, so the identity is the useful approximation.
     if (target.createDetachedShadowNodeWrapper == null) fallbacks.createDetachedShadowNodeWrapper = wrapper => wrapper;
     // Hosts before 4.8 can have getSettledUpdates without hasPendingSettledUpdates and use an incompatible
-    // update shape. Report no settled updates rather than feeding that shape to the newer JS collector.
-    if (target.hasPendingSettledUpdates == null) {
+    // update shape. Only override when a Reanimated 4.8+ app runs on such a host; matching 4.7.x apps expect
+    // the host's own getSettledUpdates.
+    if (target.hasPendingSettledUpdates == null && globalThis.__petasos?.versionGte?.('react-native-reanimated', '4.8.0')) {
       fallbacks.getSettledUpdates = () => [];
       fallbacks.hasPendingSettledUpdates = () => false;
     }

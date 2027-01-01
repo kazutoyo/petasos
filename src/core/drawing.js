@@ -115,15 +115,19 @@
     const s = input.trim().toLowerCase();
     const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.exec(s)?.[1];
     if (hex) {
-      const full = hex.length <= 4 ? [...hex].map(c => c + c).join('') : hex;
-      const n = parseInt(full, 16);
-      return full.length === 8 ? n >>> 0 : (0xff000000 | n) >>> 0;
+      const rgba = hex.length <= 4 ? [...hex].map(c => c + c).join('') : hex;
+      return parseInt((rgba.slice(6) || 'ff') + rgba.slice(0, 6), 16) >>> 0;
     }
     const rgb = /^rgba?\(([^)]+)\)$/.exec(s)?.[1];
     if (rgb) {
       const parts = rgb.split(',').map(part => part.trim());
       if (parts.length < 3) return null;
-      const channel = part => part.endsWith('%') ? Math.round(parseFloat(part) * 2.55) : Math.round(parseFloat(part));
+      const clamp = v => Math.max(0, Math.min(255, v));
+      const channel = part => {
+        const raw = parseFloat(part);
+        if (!Number.isFinite(raw)) return NaN;
+        return clamp(Math.round(part.endsWith('%') ? raw * 2.55 : raw));
+      };
       const [r, g, b] = parts.slice(0, 3).map(channel);
       const a = parts.length > 3 ? Math.round(Math.max(0, Math.min(1, parseFloat(parts[3]))) * 255) : 255;
       if ([r, g, b, a].some(v => !Number.isFinite(v))) return null;
@@ -146,11 +150,27 @@
     }
     return args;
   }
-  const position = (part, index, count) => {
-    const pct = /(-?\d+(?:\.\d+)?)%/.exec(part)?.[1];
-    if (pct != null) return Math.max(0, Math.min(1, Number(pct) / 100));
-    return count === 1 ? 0 : index / (count - 1);
-  };
+  function parseStop(part) {
+    const m = /^([a-z]+\([^)]*\)|\S+)(?:\s+(-?\d+(?:\.\d+)?)%)?\s*$/i.exec(part.trim());
+    if (!m) return {color: null, at: null};
+    const at = m[2] != null ? Math.max(0, Math.min(1, Number(m[2]) / 100)) : null;
+    return {color: cssColor(m[1]), at};
+  }
+  function resolveStops(stops) {
+    if (!stops.length) return stops;
+    if (stops[0].at == null) stops[0].at = 0;
+    if (stops.at(-1).at == null) stops.at(-1).at = 1;
+    let prev = 0;
+    for (let i = 1; i < stops.length; i++) {
+      if (stops[i].at == null) continue;
+      if (i > prev + 1) {
+        const start = stops[prev].at, end = stops[i].at, span = i - prev;
+        for (let k = prev + 1; k < i; k++) stops[k].at = start + (end - start) * (k - prev) / span;
+      }
+      prev = i;
+    }
+    return stops;
+  }
   function linearGradient(value, width, height) {
     const body = /^\s*linear-gradient\((.*)\)\s*$/is.exec(value)?.[1];
     if (!body) return null;
@@ -158,10 +178,13 @@
     let angle = 180;
     if (/^-?\d+(?:\.\d+)?deg$/i.test(args[0])) angle = parseFloat(args.shift());
     else if (/^to\s+/i.test(args[0])) {
-      const direction = args.shift().slice(2).trim();
-      angle = {top: 0, right: 90, bottom: 180, left: 270}[direction] ?? (direction.includes('top') ? 0 : direction.includes('bottom') ? 180 : 180);
+      const words = args.shift().slice(2).trim().toLowerCase().split(/\s+/);
+      const x = words.includes('right') ? 1 : words.includes('left') ? -1 : 0;
+      const y = words.includes('bottom') ? 1 : words.includes('top') ? -1 : 0;
+      if (x && y) angle = Math.atan2(x * height, -y * width) * 180 / Math.PI;
+      else if (x || y) angle = Math.atan2(x, -y) * 180 / Math.PI;
     }
-    const stops = args.map((part, i) => ({color: cssColor(part.replace(/\s+[-\d.]+%.*$/, '')), at: position(part, i, args.length)}));
+    const stops = resolveStops(args.map(parseStop));
     if (stops.length < 2 || stops.some(stop => stop.color == null)) return null;
     const radians = angle * Math.PI / 180, dx = Math.sin(radians), dy = -Math.cos(radians);
     const half = Math.abs(dx) * width / 2 + Math.abs(dy) * height / 2;
@@ -169,11 +192,10 @@
     return {gradient: stops.map(stop => stop.color), stops: stops.map(stop => stop.at),
       line: [cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half], rect: [0, 0, width, height]};
   }
-  const flattened = style => Array.isArray(style) ? Object.assign({}, ...style.filter(v => v && typeof v === 'object')) : style && typeof style === 'object' ? style : {};
   p.cssBackground = f => {
     const {width, height} = view.rect(f, false);
     if (!(width > 0) || !(height > 0)) return null;
-    const style = flattened(view.props(f).style);
+    const style = view.style(view.props(f));
     const value = style.experimental_backgroundImage ?? style.backgroundImage;
     const first = Array.isArray(value) ? value[0] : value;
     return typeof first === 'string' && first.includes('linear-gradient') ? linearGradient(first, width, height) : null;

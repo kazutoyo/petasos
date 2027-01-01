@@ -8,14 +8,15 @@ import vm from 'node:vm';
 const root = resolve(import.meta.dirname, '..');
 const load = rel => readFileSync(join(root, rel), 'utf8');
 
-function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height = 874} = {}) {
+function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height = 874, colorScheme = 'light'} = {}) {
   const scheduled = [];
   const emitted = [];
   const nativePropsCalls = [];
+  const presentations = [];
   const box = (x, y, w, h, r = 0) => `BOX(${x},${y},${w},${h},${r})`;
   const p = {
     frame: 16,
-    device: {width, height, osVersion, insets: {top: 62, bottom: 34, left: 0, right: 0}},
+    device: {width, height, osVersion, colorScheme, insets: {top: 62, bottom: 34, left: 0, right: 0}},
     plain: new Set(),
     views: Object.create(null),
     draws: Object.create(null),
@@ -23,16 +24,20 @@ function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height 
     modules: Object.create(null),
     expoModules: Object.create(null),
     expoModule(name, impl) { p.expoModules[name] = impl; },
+    registerPresentation(entry) { presentations.push(entry); return () => {}; },
     image: {sourceOf: () => null, bind: () => false},
+    omit() {},
+    unsupported(name) { throw new Error('unsupported: ' + name); },
     box,
     after(ms, fn) { scheduled.push({ms, fn}); },
     view: {
       tag: f => f.stateNode.nativeTag,
       props: f => f.memoizedProps ?? {},
-      style: props => (Array.isArray(props.style) ? Object.assign({}, ...props.style) : props.style ?? {}),
+      style: props => Object.assign({}, ...[props.style].flat(Infinity).filter(v => v && typeof v === 'object')),
       rect: (f, includeTransform = true) => (includeTransform && f.transformedRect ? f.transformedRect : f.rect),
       children: f => f.children ?? [],
       find: tag => byTag.get(tag),
+      within: (a, b) => a === b || !!b.children?.includes(a),
       emit: (f, type, payload) => emitted.push({tag: f.stateNode.nativeTag, type, payload}),
     },
   };
@@ -40,6 +45,7 @@ function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height 
   const sandbox = {
     __petasos: p,
     __petasosConfig: {platform},
+    __petasosSkiaCircles: true,
     nativeFabricUIManager: {
       setNativeProps(node, props) { nativePropsCalls.push({node, props}); },
     },
@@ -47,7 +53,7 @@ function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height 
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   const run = rel => vm.runInContext(load(rel), sandbox, {filename: rel});
-  return {p, byTag, scheduled, emitted, nativePropsCalls, run};
+  return {p, byTag, scheduled, emitted, nativePropsCalls, presentations, sandbox, run};
 }
 
 // 1. bottom-sheet.js: bottom-anchored frame, scrim, rounded path, untransformed rect, open/close lifecycle.
@@ -142,7 +148,7 @@ function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height 
   console.log('ok  core/drawing cssBackground linear-gradient');
 }
 
-// 4. svg.js: linear gradient midpoint fill and radial gradient circle rings.
+  // 4. svg.js: linear gradient midpoint fill and radial gradient circle rings.
 {
   const {p, run} = makeSandbox();
   run('src/modules/svg.js');
@@ -157,14 +163,133 @@ function makeSandbox({platform = 'ios', osVersion = '18.6', width = 402, height 
         children: [
           {type: 'RNSVGLinearGradient', memoizedProps: {name: 'lg', gradient: [0, 0xff0000ff, 1, 0xff00ff00]}, children: []},
           {type: 'RNSVGRadialGradient', memoizedProps: {name: 'rg', cx: '50%', cy: '50%', rx: '50%', ry: '50%', gradient: [0, 0x800088ff, 1, 0x00ffffff]}, children: []},
+          {type: 'RNSVGRadialGradient', memoizedProps: {name: 'rgClear', cx: '50%', cy: '50%', rx: '50%', ry: '50%', gradient: [0, 0x00000000, 1, 0x00000000]}, children: []},
+          {type: 'RNSVGRadialGradient', memoizedProps: {name: 'rgOffset', cx: '75%', cy: '50%', rx: '50%', ry: '50%', gradient: [0, 0xffff0000, 1, 0xff0000ff]}, children: []},
         ],
       },
       {type: 'RNSVGPath', memoizedProps: {d: 'M0 0H100V100H0Z', fill: {type: 1, brushRef: 'lg'}, propList: ['fill']}, children: []},
-      {type: 'RNSVGCircle', memoizedProps: {cx: 50, cy: 50, r: 40, fill: {type: 1, brushRef: 'rg'}, propList: ['fill']}, children: []},
+      {type: 'RNSVGCircle', memoizedProps: {cx: 50, cy: 50, r: 40, fill: {type: 1, brushRef: 'rg'}, fillOpacity: 0.5, stroke: 0xff000000, strokeWidth: 2, propList: ['fill', 'fillOpacity', 'stroke', 'strokeWidth']}, children: []},
+      {type: 'RNSVGCircle', memoizedProps: {cx: 50, cy: 50, r: 40, fill: {type: 1, brushRef: 'rgClear'}, propList: ['fill']}, children: []},
+      {type: 'RNSVGCircle', memoizedProps: {cx: 50, cy: 50, r: 20, fill: {type: 1, brushRef: 'rgOffset'}, propList: ['fill']}, children: []},
     ],
   };
   const ops = p.draws.RNSVGSvgView(svg);
   assert.equal(ops[0].fill, 0xff008080, 'linear gradient path fill uses midpoint color');
-  assert.equal(ops.length, 1 + 27, 'radial gradient circle expands into 27 non-zero concentric rings');
-  console.log('ok  svg gradient defs and radial circle fallback');
+  // 26 non-transparent annuli (outer transparent stop skipped) + stroke op + 0 ops for all-clear + 1 midpoint op for offset gradient.
+  assert.equal(ops.length, 1 + 26 + 1 + 1);
+  assert.equal(ops[1].evenOdd, true, 'radial rings are non-overlapping annuli');
+  assert.equal(ops[1].fillOpacity, 0.5, 'fillOpacity applied once per ring');
+  assert.equal(ops[27].stroke, 0xff000000, 'stroke preserved after radial fill');
+  assert.equal(ops[27].width, 2);
+  assert.equal(ops[28].fill, 0xff800080, 'offset radial gradient falls back to midpoint inside circle');
+  console.log('ok  svg gradient defs, radial annuli, transparency, bounds, and stroke');
+}
+
+// 5. bottom-sheet.js: sizing prop updates & presentation registry blocking.
+{
+  const {p, byTag, scheduled, emitted, nativePropsCalls, presentations, run} = makeSandbox({osVersion: '27.2'});
+  run('src/modules/bottom-sheet.js');
+  const TYPE = 'ViewManagerAdapter_BottomSheet';
+  assert.equal(presentations.length, 1);
+  const f = {
+    type: TYPE,
+    stateNode: {canonical: {}, node: {id: 'bs2'}, nativeTag: 22},
+    memoizedProps: {fullHeight: false},
+    rect: {x: 0, y: 0, width: 402, height: 320},
+  };
+  byTag.set(22, f);
+  assert.equal(presentations[0].current(), null);
+  p.views[TYPE](f);
+  for (const job of scheduled.splice(0)) job.fn();
+  assert.equal(presentations[0].current(), f);
+  assert.equal(nativePropsCalls.at(-1).props.height, 320);
+
+  f.memoizedProps = {fullHeight: true};
+  p.views[TYPE](f);
+  for (const job of scheduled.splice(0)) job.fn();
+  assert.equal(nativePropsCalls.at(-1).props.height, 874 - 62);
+  assert.equal(emitted.filter(e => e.type === 'presentationSizeChange').length, 2);
+
+  assert.equal(presentations[0].outside({target: {}}), true);
+  assert.equal(presentations[0].current(), null);
+  console.log('ok  bottom-sheet sizing prop updates and presentation registry');
+}
+
+// 6. expo-drawing.js: GlassView auto/omitted colorScheme resolves from device.colorScheme.
+{
+  const {p, run} = makeSandbox({colorScheme: 'light'});
+  run('src/modules/expo-drawing.js');
+  const autoGlass = {memoizedProps: {glassEffectStyle: 'regular'}, rect: {x: 0, y: 0, width: 100, height: 50}};
+  assert.equal(p.draws.ViewManagerAdapter_ExpoGlassEffect_GlassView(autoGlass)[1].fill, 0x7affffff);
+  autoGlass.memoizedProps.colorScheme = 'auto';
+  assert.equal(p.draws.ViewManagerAdapter_ExpoGlassEffect_GlassView(autoGlass)[1].fill, 0x7affffff);
+  autoGlass.memoizedProps.colorScheme = 'dark';
+  assert.equal(p.draws.ViewManagerAdapter_ExpoGlassEffect_GlassView(autoGlass)[1].fill, 0xd8101828);
+  console.log('ok  GlassView resolves auto/omitted colorScheme from device');
+}
+
+// 7. core/drawing.js: alpha-hex RGBA->ARGB, RGB clamping, stop parsing, compound directions, stop interpolation, nested style arrays.
+{
+  const {p, run} = makeSandbox();
+  run('src/core/drawing.js');
+  const view = (style, w = 100, h = 100) => ({memoizedProps: {style}, rect: {x: 0, y: 0, width: w, height: h}});
+  const bg1 = p.cssBackground(view([{opacity: 1}, [{experimental_backgroundImage: 'linear-gradient(#ff000080, #00f8)'}]]));
+  assert.equal(bg1.gradient[0], 0x80ff0000);
+  assert.equal(bg1.gradient[1], 0x880000ff);
+  const bg2 = p.cssBackground(view({experimental_backgroundImage: 'linear-gradient(rgb(300, -10, 0), rgb(0%, 0%, 100%))'}));
+  assert.equal(bg2.gradient[0], 0xffff0000);
+  assert.equal(bg2.gradient[1], 0xff0000ff);
+  assert.deepEqual([...bg2.stops], [0, 1]);
+  const bg3 = p.cssBackground(view({experimental_backgroundImage: 'linear-gradient(to top right, red 20%, green, blue 60%)'}));
+  assert.deepEqual([...bg3.stops], [0.2, 0.4, 0.6]);
+  assert.ok(Math.abs(bg3.line[0] - 0) < 1e-6 && Math.abs(bg3.line[1] - 100) < 1e-6);
+  assert.ok(Math.abs(bg3.line[2] - 100) < 1e-6 && Math.abs(bg3.line[3] - 0) < 1e-6);
+  console.log('ok  core/drawing CSS colors, directions, stop resolution, and nested styles');
+}
+
+// 8. skia.js: shared-value selectors, shared blur style, and StaticContainer PictureRecorder path.
+{
+  const {p, sandbox, run} = makeSandbox();
+  run('src/modules/svg.js');
+  run('src/modules/skia.js');
+  p.modules.RNSkiaModule.install();
+  const sv = {value: {radius: 10}};
+  const styleSv = {value: 'normal'};
+  const rec = sandbox.SkiaApi.Recorder();
+  rec.savePaint({color: '#ff0000'});
+  rec.pushBlurMaskFilter({blur: 4, style: styleSv});
+  rec.drawCircle({cx: 20, cy: 20, r: {__sv: sv, __key: 'radius'}});
+  sandbox.SkiaViewApi.setJsiProperty(1, 'recorder', rec);
+  const f1 = {memoizedProps: {nativeID: '1'}};
+  assert.equal(p.draws.SkiaPictureView(f1)[0].r, 10);
+  assert.equal(p.draws.SkiaPictureView(f1)[0].blur, 4);
+  styleSv.value = 'solid';
+  assert.equal(p.draws.SkiaPictureView(f1)[0].blur, 0);
+
+  const pr = sandbox.SkiaApi.PictureRecorder();
+  const canvas = pr.beginRecording();
+  const paint = sandbox.SkiaApi.Paint();
+  paint.setColor(sandbox.SkiaApi.Color('#00ff00'));
+  paint.setMaskFilter(sandbox.SkiaApi.MaskFilter.MakeBlur(0, 3));
+  canvas.drawCircle(15, 25, 12, paint);
+  const pic = pr.finishRecordingAsPicture();
+  sandbox.SkiaViewApi.setJsiProperty(2, 'picture', pic);
+  const f2 = {memoizedProps: {nativeID: '2'}};
+  assert.equal(p.draws.SkiaPictureView(f2)[0].r, 12);
+  assert.equal(p.draws.SkiaPictureView(f2)[0].fill, 0xff00ff00);
+  assert.equal(p.draws.SkiaPictureView(f2)[0].blur, 3);
+  console.log('ok  skia selectors, shared blur style, and PictureRecorder');
+}
+
+// 9. worklets.js: preserve host getSettledUpdates when app is not Reanimated 4.8+.
+{
+  const {p, sandbox, run} = makeSandbox();
+  p.versionGte = () => false;
+  sandbox.__reanimatedModuleProxy = {getSettledUpdates: () => [{id: 1}]};
+  run('src/bridges/worklets.js');
+  assert.deepEqual([...sandbox.__reanimatedModuleProxy.getSettledUpdates()], [{id: 1}]);
+  p.versionGte = (pkg, min) => pkg === 'react-native-reanimated' && min === '4.8.0';
+  sandbox.__reanimatedModuleProxy = {getSettledUpdates: () => [{id: 1}]};
+  assert.deepEqual([...sandbox.__reanimatedModuleProxy.getSettledUpdates()], []);
+  console.log('ok  worklets shim preserves getSettledUpdates on matching 4.7.x host');
 }

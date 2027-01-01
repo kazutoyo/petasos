@@ -82,7 +82,8 @@
     if (!(width > 0) || !(height > 0)) return null;
     const glass = typeof props.glassEffectStyle === 'string' ? props.glassEffectStyle : props.glassEffectStyle?.style ?? 'regular';
     if (glass === 'none') return null;
-    const dark = (props.colorScheme ?? 'auto') !== 'light';
+    const scheme = props.colorScheme == null || props.colorScheme === 'auto' ? p.device.colorScheme : props.colorScheme;
+    const dark = scheme === 'dark';
     const wash = color(props.tintColor) ?? (dark ? glass === 'clear' ? 0x55101828 : 0xd8101828 : glass === 'clear' ? 0x30ffffff : 0x7affffff);
     const radius = Math.max(0, Math.min(Number(style.borderRadius) || 0, width / 2, height / 2));
     const path = box(0, 0, width, height, radius);

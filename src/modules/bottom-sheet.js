@@ -31,6 +31,35 @@
     view.emit(f, 'stateChange', {state: 'closed'});
   }
 
+  const topSheet = () => {
+    for (const tag of [...open.keys()].reverse()) {
+      const f = view.find(tag);
+      if (!f) { open.delete(tag); continue; }
+      const s = states.get(f.stateNode.canonical);
+      if (s?.presented && !s.closed) return {f, s};
+    }
+    return null;
+  };
+
+  p.registerPresentation?.({
+    id: 'bsky.bottom-sheet',
+    layer: 'popup',
+    current: () => topSheet()?.f ?? null,
+    outside({target}) {
+      const active = topSheet();
+      if (!active) return false;
+      if (target && view.within(target, active.f)) return false;
+      if (!view.props(active.f).preventDismiss) close(active.f, active.s);
+      return true;
+    },
+    back() {
+      const active = topSheet();
+      if (!active) return 'pass';
+      if (!view.props(active.f).preventDismiss) close(active.f, active.s);
+      return 'handled';
+    },
+  });
+
   const dismiss = tag => {
     const f = view.find(tag);
     if (f) close(f, states.get(f.stateNode.canonical));
@@ -41,20 +70,12 @@
     ViewPrototypes: {BottomSheet: {dismiss() { dismiss(this.nativeTag); }}},
   });
 
-  function present(tag, key) {
-    const f = view.find(tag);
-    if (!f || f.stateNode.canonical !== key) return;
-    const s = states.get(key);
-    if (!s || s.closed || s.presented) return;
-    const rect = view.rect(f), props = view.props(f);
-    if (!(rect.width > 0) || !(rect.height > 0)) {
-      if ((s.retries = (s.retries ?? 0) + 1) < 12) p.after(p.frame, () => present(tag, key));
-      return;
-    }
+  const sizingKey = props => `${!!props.fullHeight}:${props.minHeight ?? ''}:${props.maxHeight ?? ''}`;
 
+  function applyFrame(f, s, props) {
     const width = device.width;
     const available = device.height - device.insets.top;
-    let height = Math.min(rect.height, available);
+    let height = Math.min(s.baseHeight, available);
     if (props.maxHeight != null) height = Math.min(height, props.maxHeight);
     if (props.minHeight != null) height = Math.max(height, Math.min(props.minHeight, available));
     if (props.fullHeight) height = available;
@@ -64,21 +85,40 @@
     height = clamp(height, 1, available);
     const frame = {position: 'absolute', left: 0, top: device.height - height, width, height, right: 'auto', bottom: 'auto'};
     s.frame = {...frame, y: frame.top};
-    s.presented = true;
+    s.sizing = sizingKey(props);
     globalThis.nativeFabricUIManager.setNativeProps(f.stateNode.node, frame);
-
     const insets = {...device.insets};
     view.emit(f, 'presentationSizeChange', {width, height, isPopover: false, safeAreaInsets: insets, bottomOffset: 0});
     view.emit(f, 'snapPointChange', {snapPoint: props.fullHeight ? 2 : 1});
+  }
+
+  function present(tag, key) {
+    const f = view.find(tag);
+    if (!f || f.stateNode.canonical !== key) return;
+    const s = states.get(key);
+    if (!s || s.closed) return;
+    const props = view.props(f);
+    if (s.presented) {
+      if (s.sizing !== sizingKey(props)) applyFrame(f, s, props);
+      return;
+    }
+    const rect = view.rect(f);
+    if (!(rect.width > 0) || !(rect.height > 0)) {
+      if ((s.retries = (s.retries ?? 0) + 1) < 12) p.after(p.frame, () => present(tag, key));
+      return;
+    }
+    s.baseHeight = rect.height;
+    s.presented = true;
+    applyFrame(f, s, props);
     view.emit(f, 'stateChange', {state: 'open'});
   }
 
   views[TYPE] = f => {
-    const key = f.stateNode.canonical, tag = view.tag(f);
+    const key = f.stateNode.canonical, tag = view.tag(f), props = view.props(f);
     let s = states.get(key);
     if (!s) states.set(key, s = {presented: false, closed: false});
     if (!open.has(tag)) open.set(tag, s);
-    if (!s.presented && !s.closed) p.after(0, () => present(tag, key));
+    if (!s.closed && (!s.presented || s.sizing !== sizingKey(props))) p.after(0, () => present(tag, key));
     return false;
   };
 

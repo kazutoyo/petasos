@@ -12,6 +12,7 @@
     return object;
   }
   p.hybrid = hybrid;
+  p.registerHybrid = obj => { objects.add(obj); return obj; };
   let installed;
   modules.NitroModules = {
     install() {

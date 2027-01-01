@@ -132,12 +132,13 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     const width = Math.min(maxW, p.device.width), step = width / items.length;
     control.draw.push({path: p.box(0, 0, width, height, height / 2), fill: 0x33777777});
     const parts = items.map((child, i) => {
-      const {a: item, mods: {tag}} = read(child, 'picker');
+      const {a: item, mods: {tag, testID}} = read(child, 'picker');
       if (kind(child) !== 'TextView' || tag == null) fail('PickerView.tag');
       const selected = tag === a.selection, draw = [];
       if (selected) draw.push({path: p.box(2, 2, step - 4, height - 4, height / 2 - 2), fill: 0xff666666});
       draw.push({text: item.text, size: 15, color: 0xffffffff, rect: [0, 0, step, height]});
-      const props = {role: 'button', accessibilityLabel: item.text, accessibilityState: {selected}};
+      const id = testID ?? item.testID;
+      const props = {...(id != null && {testID: id}), role: 'button', accessibilityLabel: item.text, accessibilityState: {selected}};
       p.controls.set(child, {props, draw, press() {
         if (!selected) view.emit(f, 'selectionChange', {selection: tag});
         return true;

@@ -5,10 +5,13 @@
   ['CoreModule', 'MedicationModule', 'WorkoutsModule', 'CharacteristicTypeModule',
     'QuantityTypeModule', 'CategoryTypeModule', 'CorrelationTypeModule', 'ElectrocardiogramModule',
     'HeartbeatSeriesModule', 'StateOfMindModule'].forEach(name => {
-    const instance = p.wrapModule('HealthKit.' + name, p.hybrid(name, name === 'CoreModule' ? {
+    const raw = p.hybrid(name, name === 'CoreModule' ? {
       isHealthDataAvailable: () => false,
       isHealthDataAvailableAsync: async () => false,
-    } : {}));
+    } : {});
+    const instance = p.wrapModule('HealthKit.' + name, raw);
+    raw.equals = other => other === instance;
+    p.registerHybrid?.(instance);
     p.hybrids[name] = () => instance;
   });
 })();
