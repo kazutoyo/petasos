@@ -92,7 +92,7 @@ Do not change versions only for petasos. You can [build a host for your app](CON
 
 ### Answer the app's requests
 
-The app's requests never reach a server. You answer them in `petasos/network.mts`. A request without an answer fails, and `open` lists it:
+By default, the app runs offline. You answer them in `petasos/network.mts`. A request without an answer fails, and `open` lists it:
 
 ```ts
 export function network(request: Request) {
@@ -100,6 +100,8 @@ export function network(request: Request) {
   if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
 }
 ```
+
+See [WebSocket and HTTP streaming](adapters/e2e/README.md#websocket-and-http-streaming) to mock server pushes, stream SSE responses or connect to a test server.
 
 ## Use it with a coding agent
 

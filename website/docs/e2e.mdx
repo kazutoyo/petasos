@@ -52,6 +52,7 @@ All options in `petasos(options)` are optional:
 | `clock` | `string \| number` | Fixed virtual clock (ISO-8601 string or epoch ms). |
 | `initialProps` | `Record<string, unknown>` | Initial props passed to the root component on launch. |
 | `network` | `Network` | Custom handler function, `'none'`, or `'device'` (defaults to `petasos/network.mts`, or `'none'` when `bundle` is set). |
+| `websocket` | `SocketMode` | Connection handler, `'none'`, or `'device'`. Independent of HTTP. |
 | `optimize` | `boolean` | Optimize Hermes bytecode during `prepare`. |
 | `allowMismatch` | `boolean` | Allow mismatched C++ host versions for investigation. |
 | `bundle` | `string` | Path to a pre-packed `.hbc` bundle. |
@@ -72,6 +73,42 @@ export function network(request: Request) {
   }
 }
 ```
+
+## WebSocket and HTTP streaming
+
+This offline chat echoes each message and pushes `Welcome` after 500 virtual milliseconds. The HTTP handler returns two server-sent events (SSE) at `/events`.
+
+```ts
+import { petasos } from 'petasos/e2e'
+
+const engine = petasos({
+  websocket(socket) {
+    if (socket.url !== 'wss://example.test/chat') return socket.fail()
+    socket.accept()
+    socket.onMessage(data => socket.send(data))
+    socket.send('Welcome', { delay: 500 })
+  },
+  network(request) {
+    if (new URL(request.url).pathname !== '/events') return
+    const encoder = new TextEncoder()
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: first\n\n'))
+        controller.enqueue(encoder.encode('data: second\n\n'))
+        controller.close()
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } })
+  },
+})
+```
+
+To reach a test server, replace either handler independently with `websocket: 'device'` for WS/WSS or `network: 'device'` for HTTP/HTTPS. Requests originate on the machine running the tests. Use test credentials.
+
+To share handlers with `petasos open`, export `websocket` and `network` from `petasos/network.mts`. If you supply a prepacked `bundle`, repack it and pass both options directly.
+
+- Read bytes with `response.body.getReader()` in Expo Fetch. With XHR, set `onprogress` before `send()` and read the new portion of `responseText`.
+- Streaming works across content types, including SSE, NDJSON and binary downloads. One chunk may contain several records or part of one. The app handles framing and reconnection.
+- `x-petasos-delay` delays headers and the first body read. Tests continue while connections remain open, so assert on the expected screen update. Stop delivery with `reader.cancel()`, `xhr.abort()` or `socket.close()`.
 
 ## Scrolling & Virtual Time
 

@@ -137,11 +137,46 @@ petasos({
 })
 ```
 
-petasos removes `x-petasos-delay` and delivers the response after that many virtual milliseconds. Before advancing time on a poll, the engine waits up to 300 real milliseconds for pending answers.
+Petasos removes `x-petasos-delay` and delays response delivery by that many virtual milliseconds. For streams this delays the headers and the first read. Before advancing time on a poll, the engine waits up to 300 real milliseconds for pending answers.
 
 `network: 'none'` lets all requests fail. `network: 'device'` sends real HTTP and HTTPS requests from this computer, so only use it with a test server.
 
-Responses are buffered. There is no device cookie jar, HTTP cache, file upload from a URI or WebSocket connection. Nitro storage and prefetch entries live only for the host process.
+### WebSocket and HTTP streaming
+
+WebSockets default to offline. Set `websocket: 'device'` to connect to a test server over `ws:` or `wss:` from this computer. This is independent of `network: 'device'`. For offline tests supply a handler that accepts or rejects each socket. You can also export `websocket` from `petasos/network.mts` for the CLI and project builds.
+
+```ts
+petasos({
+  websocket(socket) {
+    if (socket.url !== 'wss://example.test/chat') return socket.fail('Unknown endpoint')
+    socket.accept()
+    socket.onMessage(data => socket.send(data))
+    socket.send('Welcome', { delay: 500 })
+  },
+  network(request) {
+    if (request.url === 'https://example.test/events') {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: hello\n\n'))
+          controller.close()
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } })
+    }
+  },
+})
+```
+
+A mock can send strings or Uint8Arrays, close the socket, and register cleanup with `socket.onClose(fn)`. Message delays use virtual milliseconds. Real servers run on wall time. Use e2e assertions to wait for pushes as `petasos open` only processes events during its steps.
+
+HTTP streaming works with real servers and mock `Response` bodies regardless of `Content-Type` or `Content-Length`. This includes SSE, NDJSON, plain text and binary downloads. The client handles message framing and reconnection. A chunk can contain part of one message or several messages.
+
+- With Expo Fetch, use `response.body.getReader()` to receive byte chunks. Calling `text()` or `arrayBuffer()` waits for the entire body.
+- With React Native XHR, register `onprogress` before sending. Text accumulates in `responseText`, including UTF-8 characters split across chunks. Binary requests report progress and return the assembled result on completion.
+- Cancel a reader or call `xhr.abort()` to stop delivery. After headers arrive, open streams do not hold up network idle checks. Wait for the expected UI update explicitly. The host releases remaining connections when it stops.
+
+Requests without incremental updates, including image loads, still use buffered delivery. Repack older bundles to enable these bridges.
+
+There is no device cookie jar, HTTP cache or file upload from a URI. Nitro storage and prefetch entries live only for the host process.
 
 ## Your own bundle
 
