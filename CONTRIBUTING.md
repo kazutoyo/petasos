@@ -82,3 +82,59 @@ node test/gestures.mjs <app directory>
 1. On main, run `npm version patch` (or `minor`). It commits the new version and adds the tag.
 2. `git push --follow-tags`. [npm.yml](.github/workflows/npm.yml) tests the tag and then waits.
 3. Approve the `npm` environment: open the run on GitHub in a browser, also on a phone, and choose "Review deployments". The job then publishes the version.
+
+## Navigation, gestures and timings
+
+The optional SDK 58 suite bundles the Expo app with Metro. It exercises React Navigation
+bottom tabs, a native stack, modal dismissal and back navigation. The gesture test uses
+Gesture Handler and waits for a Reanimated timing completion on the UI thread.
+
+```sh
+npm ci --prefix adapters/e2e/regression/native
+npm run test:libraries
+npm run benchmark -- 5
+```
+
+Use the SDK 58 host in .rn or set PETASOS_RN. The benchmark bundles once and runs each
+test five times by default with one worker and no retries. The measurements include
+app restart, assertions and screenshot capture, excluding bundling. The macOS host
+job uploads the raw samples, median and nearest-rank p95 in the regression-timings
+artifact. Compare runs from the same OS and architecture. With five runs p95 is the maximum.
+
+For device parity, rebuild the native app after installing dependencies, then use
+`REGRESSION_LIBRARIES=1 npm run test:device -- ios` or replace ios with android.
+Set E2E_DEVICE to the simulator UDID or emulator serial. For an Android emulator
+with a 1080 x 2400 display at 420 dpi, set
+`PETASOS_DEVICE='{"width":411.43,"height":914.29,"scale":2.625}'`.
+Omit REGRESSION_LIBRARIES to run the original four cases.
+
+## Offline application smoke test
+
+[Bluesky flow](test/bluesky-flow.mjs) expects the Bluesky E2E build with its test controls
+and app-specific mocks. It opens the custom hosting provider form without submitting it.
+Set PETASOS_RN to the matching host and BLUESKY_HBC to the packed iOS bundle.
+
+```sh
+node src/run.mjs "$PETASOS_RN/private/react-native-fantom/build/tester-opt/fantom_tester" "$BLUESKY_HBC" test/bluesky-flow.mjs --quiet
+```
+
+## React Native Skia
+
+The mounted pixel checks in `node test/svg.mjs` exercise both SVG and the Skia
+recorder. To check the React Native Skia 2.14 integration, bundle
+[test/skia-app.js](test/skia-app.js) as an Expo entry in an app with Skia and
+Reanimated installed. Pack with `--app=<app directory>` and capture a screenshot
+after launch. The 200-point canvas has a half-opacity red circle at (60, 60),
+a blue circle at (140, 140) and a green outline at (140, 60).
+
+## Earthcolor offline startup
+
+[Earthcolor flow](test/earthcolor-flow.mjs) uses a fresh Japanese iOS install
+at the default 402 × 874 viewport. Pack the Expo iOS bundle with `--app` pointing
+to Earthcolor and `--assets` pointing to its exported assets. The test expects the
+bundled ¥500 offer and 35% default volume. HealthKit reports unavailable and the
+store stays disconnected. The flow does not initiate a purchase.
+
+```sh
+node src/run.mjs "$PETASOS_RN/private/react-native-fantom/build/tester-opt/fantom_tester" "$EARTHCOLOR_HBC" test/earthcolor-flow.mjs
+```

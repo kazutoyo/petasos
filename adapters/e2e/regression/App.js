@@ -59,16 +59,17 @@ function Pages() {
 
 const screens = {Inputs, Presses, Pages};
 
-export default function App() {
+export default function App({extraScreens}) {
+  const cases = {...screens, ...extraScreens};
   const [name, setName] = React.useState(null);
-  const Screen = screens[name];
+  const Screen = cases[name];
   return <View style={s.root}>
     <Text style={s.kicker}>PETASOS   /   REGRESSION</Text>
     <Text style={s.heading}>{name || 'Test cases'}</Text>
     {Screen ? <>
       <Action id="back" title="All cases" onPress={() => setName(null)} />
       <Screen />
-    </> : Object.keys(screens).map(key =>
+    </> : Object.keys(cases).map(key =>
       <Action key={key} id={key} title={key} onPress={() => setName(key)} />)}
   </View>;
 }

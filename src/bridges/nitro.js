@@ -12,8 +12,13 @@
     return object;
   }
   p.hybrid = hybrid;
+  let installed;
   modules.NitroModules = {
     install() {
+      if (installed) {
+        globalThis.NitroModulesProxy = installed;
+        return;
+      }
       const error = p.native.NitroModules?.install();
       if (error) return error;
       const real = globalThis.NitroModulesProxy;
@@ -27,7 +32,7 @@
         // Libraries box the proxy itself to use it in worklets. Other runtimes can only take the host's own.
         box: obj => objects.has(obj) ? {unbox: () => obj} : real ? real.box(obj === globalThis.NitroModulesProxy ? real : obj) : p.unsupported('NitroModules.box'),
       };
-      globalThis.NitroModulesProxy = new Proxy(methods, {get(target, key) {
+      installed = globalThis.NitroModulesProxy = new Proxy(methods, {get(target, key) {
         if (Object.hasOwn(target, key)) return target[key];
         const value = real?.[key];
         return typeof value === 'function' ? value.bind(real) : value;

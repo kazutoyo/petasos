@@ -8,11 +8,15 @@
     if (p.native.PetasosState) return storage = p.native.PetasosState;
     // Compatibility with older prebuilt hosts that only expose MMKV through Nitro.
     if (p.native.NitroModules) {
-      if (!globalThis.NitroModulesProxy) {
+      let proxy = globalThis.NitroModulesProxy;
+      if (!proxy) {
         const error = nativeModuleProxy.NitroModules.install();
         if (error) throw new Error('Failed to install NitroModules for device state: ' + error);
+        // An internal storage lookup must not look like a second app installation
+        // to nitro-core. The bridge reuses this proxy on the app's first install.
+        proxy = globalThis.NitroModulesProxy;
+        delete globalThis.NitroModulesProxy;
       }
-      const proxy = globalThis.NitroModulesProxy;
       if (proxy?.hasHybridObject?.('MMKVFactory') && proxy?.hasHybridObject?.('MMKVPlatformContext')) {
         const factory = proxy.createHybridObject('MMKVFactory');
         factory.initializeMMKV(proxy.createHybridObject('MMKVPlatformContext').getBaseDirectory());

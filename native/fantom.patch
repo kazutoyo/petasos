@@ -157,11 +157,12 @@ diff --git a/packages/react-native/ReactCommon/react/nativemodule/core/ReactComm
 index 574d2f7..ee97dc2 100644
 --- a/packages/react-native/ReactCommon/react/nativemodule/core/ReactCommon/TurboModuleBinding.cpp
 +++ b/packages/react-native/ReactCommon/react/nativemodule/core/ReactCommon/TurboModuleBinding.cpp
-@@ -148,7 +148,8 @@ void TurboModuleBinding::install(
+@@ -148,7 +148,9 @@ void TurboModuleBinding::install(
      return;
    }
  
 -  defineReadOnlyGlobal(
++  runtime.global().setProperty(runtime, "__petasosSkiaCircles", true);
 +  // petasos: writable, so that stand-ins also reach code that uses NativeModules.
 +  runtime.global().setProperty(
        runtime,

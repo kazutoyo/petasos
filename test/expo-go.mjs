@@ -5,6 +5,39 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {answer} from '../src/network.mjs';
 
+async function checkSQLite(restarted) {
+  const sqlite = expo.modules.ExpoSQLite;
+  const db = new sqlite.NativeDatabase('test.db', {});
+  await db.initAsync();
+  const equal = (a, b) => {
+    if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(JSON.stringify({a, b}));
+  };
+  const statement = () => new sqlite.NativeStatement();
+  if (!restarted) {
+    await db.execAsync('CREATE TABLE t (name TEXT UNIQUE, data BLOB); PRAGMA user_version = 2;');
+    const insert = await db.prepareAsync(statement(), 'INSERT INTO t VALUES (?, ?)');
+    const result = await insert.runAsync(db, {0: '東京'}, {1: new Uint8Array([0, 255])}, true);
+    equal([result.lastInsertRowId, result.changes], [1, 1]);
+    equal(await insert.stepAsync(db), null);
+    await insert.runAsync(db, {0: 'B', 1: null}, {}, true);
+    await insert.finalizeAsync(db);
+    await db.execAsync("BEGIN; INSERT INTO t VALUES ('C', NULL); ROLLBACK;");
+  }
+  const query = await db.prepareAsync(statement(), 'SELECT name, data FROM t WHERE rowid >= $id ORDER BY rowid');
+  const run = id => query.runAsync(db, {$id: id}, {}, false);
+  const first = (await run(1)).firstRowValues;
+  equal(await query.getColumnNamesAsync(), ['name', 'data']);
+  equal([first[0], Array.from(first[1])], ['東京', [0, 255]]);
+  equal(await query.getAllAsync(db), [['B', null]]);
+  equal((await run(3)).firstRowValues, null);
+  equal((await run(2)).firstRowValues, ['B', null]);
+  await query.resetAsync(db);
+  equal(await query.stepAsync(db), ['B', null]);
+  await query.finalizeAsync(db);
+  await db.closeAsync();
+  if (restarted) await sqlite.deleteDatabaseAsync('test.db');
+}
+
 async function check(restarted) {
   const m = expo.modules, ios = __petasosConfig.platform === 'ios';
   function equal(value, expected) {
@@ -26,12 +59,22 @@ async function check(restarted) {
   const proxy = globalThis.NitroModulesProxy;
   const saved = new m.FileSystem.FileSystemFile(m.FileSystem.documentDirectory + 'copy');
   equal(saved.exists, restarted);
+  equal(globalThis.NitroModulesProxy, proxy);
   if (restarted) {
     equal(proxy === NitroModulesProxy, true);
     equal(NitroModulesProxy.hasHybridObject('NitroFetch'), true);
   }
   equal(m.ExpoSecureStore.getValueWithKeySync('saved', {}), restarted ? 'secret' : null);
   equal(await call('multiGet', ['saved']), [['saved', restarted ? 'value' : null]]);
+  equal(await m.ExpoOnsideModule.checkInstallationFromOnsideAsync(), null);
+  equal(await m.ExpoIap.initConnection(), false);
+  equal(await m.ExpoIap.endConnection(), true);
+  if (ios) {
+    const core = __petasos.hybrids.CoreModule();
+    equal(core.isHealthDataAvailable(), false);
+    equal(await core.isHealthDataAvailableAsync(), false);
+    equal(typeof __petasos.hybrids.CategoryTypeModule().saveCategorySample.bind, 'function');
+  }
   const picker = m.ExponentImagePicker;
   equal((await picker.getCameraPermissionsAsync()).status, restarted ? 'denied' : 'undetermined');
   if (restarted) {
@@ -169,8 +212,9 @@ const dir = mkdtempSync(join(tmpdir(), 'expo-go-'));
 try {
   for (const platform of ['ios', 'android']) {
     const js = join(dir, 'test.js'), packed = join(dir, 'test.hbc');
-    for (const [device, restarted] of [['one', false], ['one', true], ['two', false], ['one', false], [null, false], [null, false]]) {
-      writeFileSync(js, `(${check})(${restarted}).then(() => expo.modules.Passed, e => expo.modules[String(e) + e.stack]);`);
+    for (const [device, restarted] of [['sqlite', false], ['sqlite', true], ['one', false], ['one', true], ['two', false], ['one', false], [null, false], [null, false]]) {
+      const test = device === 'sqlite' ? checkSQLite : check;
+      writeFileSync(js, `(${test})(${restarted}).then(() => expo.modules.Passed, e => expo.modules[String(e) + e.stack]);`);
       execFileSync(process.execPath, ['src/pack.mjs', platform, js, packed]);
       const query = '$$petasos("report")';
       const output = execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'],
@@ -179,7 +223,7 @@ try {
       assert.equal(readdirSync(dir).some(name => name.startsWith('petasos.')), false);
       const report = JSON.parse(output.split('\n').find(l => l.includes('"type":"lc"'))).value;
       assert.equal(report.expo.missingModules.at(-1), 'Passed');
-      assert.deepEqual(report.unsupported, restarted ? [] : ['ExpoLocation.getCurrentPositionAsync', 'ExpoMediaLibrary.getAssetsAsync',
+      assert.deepEqual(report.unsupported, test === checkSQLite || restarted ? [] : ['ExpoLocation.getCurrentPositionAsync', 'ExpoMediaLibrary.getAssetsAsync',
         platform === 'ios' ? 'ExpoContactsNext.ContactNext.getAll' : 'ExpoContactsNext.Contact.getAll', 'ExpoSMS.isAvailableAsync']);
     }
     console.log('PASS Expo Go storage, permissions and platform modules on ' + platform);

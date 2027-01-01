@@ -1,6 +1,7 @@
 // Draws what the stand-ins put on a view, see petasos.draws in src/driver.js, and decodes images,
 // with macOS or with Skia.
 // Included by ImageRenderer.cpp.
+#include <include/core/SkBlurTypes.h>
 #include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkGradientShader.h>
 #include <include/effects/SkImageFilters.h>
@@ -186,7 +187,19 @@ void paintOperation(SkCanvas& canvas, const folly::dynamic& op, const AssetPathM
     const auto at = [&](int i) { return static_cast<float>((*matrix)[i].asDouble()); };
     canvas.concat(SkMatrix::MakeAll(at(0), at(2), at(4), at(1), at(3), at(5), 0, 0, 1));
   }
-  if (const auto* gradient = op.get_ptr("gradient")) {
+  if (op.count("circle")) {
+    const bool stroke = op.count("stroke");
+    const auto value = SkColor4f::FromColor(argb(op[stroke ? "stroke" : "fill"]));
+    paint.setColor4f({value.fR, value.fG, value.fB, value.fA * alpha}, nullptr);
+    if (stroke) {
+      paint.setStyle(SkPaint::kStroke_Style);
+      paint.setStrokeWidth(number(op, "width", 1));
+    }
+    if (const float sigma = number(op, "blur"); sigma > 0) {
+      paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma));
+    }
+    canvas.drawCircle(number(op, "cx"), number(op, "cy"), number(op, "r"), paint);
+  } else if (const auto* gradient = op.get_ptr("gradient")) {
     std::vector<SkColor> colors;
     std::vector<SkScalar> stops;
     for (const auto& c : *gradient) colors.push_back(argb(c));

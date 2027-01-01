@@ -99,9 +99,25 @@ try {
           makeNode('RNSVGPath', {d: 'M150 0H200V100H150Z', fill: 'rgb(., 15, 25)', propList: ['fill']}),
           makeNode('RNSVGPath', {d: 'M150 0H200V100H150Z', fill: 'rgba(15, 25, 255, -1)', propList: ['fill']}),
         ]);
+        nativeModuleProxy.RNSkiaModule.install();
+        const recorder = SkiaApi.Recorder();
+        recorder.savePaint({opacity: 0.5});
+        recorder.savePaint({color: '#ff0000'});
+        recorder.pushBlurMaskFilter({blur: 2, style: 'normal'});
+        recorder.drawCircle({cx: {value: 25}, cy: 15, r: 10});
+        recorder.restorePaint();
+        recorder.restorePaint();
+        recorder.savePaint({style: 'stroke', color: 'blue', strokeWidth: 4});
+        recorder.drawCircle({cx: 75, cy: 15, r: 10});
+        recorder.restorePaint();
+        SkiaViewApi.setJsiProperty(42, 'recorder', recorder);
+        recorder.dispose();
+        const canvas = makeNode('SkiaPictureView', {
+          nativeID: '42', style: {position: 'absolute', left: 0, top: 0, width: 200, height: 100},
+        });
         const root = makeNode(VIEW, {
           style: {position: 'absolute', left: 0, top: 0, width: 200, height: 100, backgroundColor: 0xffffffff},
-        }, [svg]);
+        }, [svg, canvas]);
         const rootSet = m.createChildSet(rootTag);
         m.appendChildToSet(rootSet, root.stateNode.node);
         m.completeRoot(rootTag, rootSet);
@@ -114,13 +130,14 @@ try {
   for (const platform of ['ios', 'android']) {
     const hbc = join(dir, `${platform}.hbc`);
     execFileSync(process.execPath, [
-      join(root, 'src/pack.mjs'), platform, probeJs, hbc, '--modules=svg', '--allow-mismatch',
+      join(root, 'src/pack.mjs'), platform, probeJs, hbc, '--modules=skia', '--allow-mismatch',
     ], {cwd: root, env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''}});
     const shot = join(dir, `${platform}.png`);
     const cmds = [
       '$$petasos("launch", {"width": 200, "height": 100, "scale": 1})',
       '$$petasos("observe", {})',
       `$$petasos("screenshot", ${JSON.stringify(shot)})`,
+      'print("CIRCLES:" + !!globalThis.__petasosSkiaCircles)',
       'print("OPS:" + JSON.stringify(globalThis.__svgOps))',
     ];
     const run = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {
@@ -136,6 +153,16 @@ try {
       assert.equal(r.ok, true, `${platform}: command #${i} failed: ${r.error ?? JSON.stringify(r)}`);
     }
     assert.ok(existsSync(shot), `${platform}: screenshot PNG was not written`);
+
+    const center = pngPixel(shot, 25, 15);
+    assert.ok(Math.abs(center[0] - 160) <= 2 && Math.abs(center[1] - 40) <= 2, center);
+    assert.deepEqual(pngPixel(shot, 75, 15), [128, 128, 128, 255]);
+    assert.deepEqual(pngPixel(shot, 85, 15), [0, 0, 255, 255]);
+    const nativeCircles = run.stdout.includes('CIRCLES:true');
+    if (nativeCircles) {
+      const edge = pngPixel(shot, 36, 15);
+      assert.ok(edge[0] > 64 && edge[0] < center[0], 'expected a blurred outer edge');
+    }
 
     // Verify parsed draw ops
     const opsLine = run.stdout.split('\n').find(l => l.startsWith('OPS:'));
@@ -153,7 +180,7 @@ try {
     assert.deepEqual(pngPixel(shot, 75, 50), [128, 128, 128, 255], `${platform}: rgb(50%,50%,50%) pixel mismatch`);
     assert.deepEqual(pngPixel(shot, 125, 50), [0, 65, 128, 255], `${platform}: rgb(-1,65,128) pixel mismatch`);
     assert.deepEqual(pngPixel(shot, 175, 50), [255, 255, 255, 255], `${platform}: transparent/invalid region should remain white`);
-    console.log(`ok  svg mounted screenshot & CSS color parsing (${platform})`);
+    console.log(`ok  SVG and Skia screenshot (${platform}, ${nativeCircles ? 'native circles + blur' : 'path fallback'})`);
   }
 } finally {
   rmSync(dir, {recursive: true, force: true});

@@ -107,6 +107,78 @@
 
   const box = p.box = (x, y, w, h, r = 0) => { r = Math.min(r, w / 2, h / 2); return `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`; };
 
+  // React Native CSS linear gradients arrive in experimental_backgroundImage as a style string.
+  // The host already paints a linear gradient rectangle; parse the CSS subset RN documents.
+  function cssColor(input) {
+    if (typeof input === 'number') return input >>> 0;
+    if (typeof input !== 'string') return null;
+    const s = input.trim().toLowerCase();
+    const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.exec(s)?.[1];
+    if (hex) {
+      const full = hex.length <= 4 ? [...hex].map(c => c + c).join('') : hex;
+      const n = parseInt(full, 16);
+      return full.length === 8 ? n >>> 0 : (0xff000000 | n) >>> 0;
+    }
+    const rgb = /^rgba?\(([^)]+)\)$/.exec(s)?.[1];
+    if (rgb) {
+      const parts = rgb.split(',').map(part => part.trim());
+      if (parts.length < 3) return null;
+      const channel = part => part.endsWith('%') ? Math.round(parseFloat(part) * 2.55) : Math.round(parseFloat(part));
+      const [r, g, b] = parts.slice(0, 3).map(channel);
+      const a = parts.length > 3 ? Math.round(Math.max(0, Math.min(1, parseFloat(parts[3]))) * 255) : 255;
+      if ([r, g, b, a].some(v => !Number.isFinite(v))) return null;
+      return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+    }
+    const named = {black: 0xff000000, white: 0xffffffff, transparent: 0, red: 0xffff0000, green: 0xff008000, blue: 0xff0000ff};
+    return named[s] ?? null;
+  }
+  function splitArgs(input) {
+    const args = [];
+    let depth = 0, start = 0;
+    for (let i = 0; i <= input.length; i++) {
+      const c = input[i];
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+      if ((c === ',' && !depth) || i === input.length) {
+        args.push(input.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    return args;
+  }
+  const position = (part, index, count) => {
+    const pct = /(-?\d+(?:\.\d+)?)%/.exec(part)?.[1];
+    if (pct != null) return Math.max(0, Math.min(1, Number(pct) / 100));
+    return count === 1 ? 0 : index / (count - 1);
+  };
+  function linearGradient(value, width, height) {
+    const body = /^\s*linear-gradient\((.*)\)\s*$/is.exec(value)?.[1];
+    if (!body) return null;
+    const args = splitArgs(body);
+    let angle = 180;
+    if (/^-?\d+(?:\.\d+)?deg$/i.test(args[0])) angle = parseFloat(args.shift());
+    else if (/^to\s+/i.test(args[0])) {
+      const direction = args.shift().slice(2).trim();
+      angle = {top: 0, right: 90, bottom: 180, left: 270}[direction] ?? (direction.includes('top') ? 0 : direction.includes('bottom') ? 180 : 180);
+    }
+    const stops = args.map((part, i) => ({color: cssColor(part.replace(/\s+[-\d.]+%.*$/, '')), at: position(part, i, args.length)}));
+    if (stops.length < 2 || stops.some(stop => stop.color == null)) return null;
+    const radians = angle * Math.PI / 180, dx = Math.sin(radians), dy = -Math.cos(radians);
+    const half = Math.abs(dx) * width / 2 + Math.abs(dy) * height / 2;
+    const cx = width / 2, cy = height / 2;
+    return {gradient: stops.map(stop => stop.color), stops: stops.map(stop => stop.at),
+      line: [cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half], rect: [0, 0, width, height]};
+  }
+  const flattened = style => Array.isArray(style) ? Object.assign({}, ...style.filter(v => v && typeof v === 'object')) : style && typeof style === 'object' ? style : {};
+  p.cssBackground = f => {
+    const {width, height} = view.rect(f, false);
+    if (!(width > 0) || !(height > 0)) return null;
+    const style = flattened(view.props(f).style);
+    const value = style.experimental_backgroundImage ?? style.backgroundImage;
+    const first = Array.isArray(value) ? value[0] : value;
+    return typeof first === 'string' && first.includes('linear-gradient') ? linearGradient(first, width, height) : null;
+  };
+
   // --- Text for draw operations ---
   // A private surface lets Yoga measure a real paragraph, without adding anything to the app tree.
   // Reuse the driver's NativeFantomCxx instance. A second instance starts allocating surface IDs at 1 again.

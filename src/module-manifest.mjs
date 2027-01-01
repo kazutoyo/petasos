@@ -15,6 +15,7 @@ export const CORE_FILES = [
 ];
 
 export const BRIDGE_FILES = [
+  'bridges/worklets.js',
   'bridges/gestures.js',
   'bridges/nitro.js',
 ];
@@ -55,6 +56,7 @@ export const MODULES = [
       'expo-application',
       'expo-file-system',
       'expo-secure-store',
+      'expo-sqlite',
       'expo-location',
       'expo-notifications',
       'expo-clipboard',
@@ -127,11 +129,47 @@ export const MODULES = [
     requires: [],
   },
   {
+    id: 'healthkit',
+    apiVersion: MODULE_API_VERSION,
+    files: ['modules/healthkit.js'],
+    packages: ['@kingstinct/react-native-healthkit'],
+    requires: [],
+  },
+  {
+    id: 'expo-iap',
+    apiVersion: MODULE_API_VERSION,
+    files: ['modules/expo-iap.js'],
+    packages: ['expo-iap'],
+    requires: ['expo'],
+  },
+  {
+    id: 'bottom-sheet',
+    apiVersion: MODULE_API_VERSION,
+    needsExpoPrelude: true,
+    files: ['modules/bottom-sheet.js'],
+    packages: ['@bsky.app/bottom-sheet'],
+    requires: ['expo'],
+  },
+  {
     id: 'svg',
     apiVersion: MODULE_API_VERSION,
     files: ['modules/svg.js'],
     packages: ['react-native-svg'],
     requires: [],
+  },
+  {
+    id: 'slider',
+    apiVersion: MODULE_API_VERSION,
+    files: ['modules/slider.js'],
+    packages: ['@react-native-community/slider'],
+    requires: ['svg'],
+  },
+  {
+    id: 'skia',
+    apiVersion: MODULE_API_VERSION,
+    files: ['modules/skia.js'],
+    packages: ['@shopify/react-native-skia'],
+    requires: ['svg'],
   },
   {
     id: 'lottie',
