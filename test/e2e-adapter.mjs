@@ -34,8 +34,9 @@ const tree = () => ({
   ]},
 });
 const reply = value => {
-  const pending = delayedUntil > virtualMs ? 1 : 0;
-  console.log(JSON.stringify({type: 'lc', ok: true, value, virtualMs, inFlight: 0, pending}));
+  const inFlight = mode === 'in-flight' ? 1 : 0;
+  const pending = inFlight + (delayedUntil > virtualMs ? 1 : 0);
+  console.log(JSON.stringify({type: 'lc', ok: true, value, virtualMs, inFlight, pending}));
   console.log(JSON.stringify({type: 'repl-eval-complete'}));
 };
 const record = (cmd, arg) => appendFileSync(${JSON.stringify(commandLog)}, JSON.stringify({cmd, arg}) + '\\n');
@@ -59,7 +60,8 @@ function run(cmd, arg) {
   if (cmd === 'swipe') {
     swipes++;
     outsideWidth += 3;
-    virtualMs += (mode === 'clipped' || mode === 'counter' ? 1200 : (arg?.ms ?? 100)) + 16;
+    if (mode === 'slow-clock') virtualMs += 16;
+    else if (mode !== 'frozen') virtualMs += (mode === 'clipped' || mode === 'counter' ? 1200 : (arg?.ms ?? 100)) + 16;
     let swipeMoved = false;
     if (((mode === 'move-then-stop' || mode === 'legacy') && moved < 3) || (mode === 'clipped' && moved < 3)) {
       moved++;
@@ -175,9 +177,9 @@ try {
   }
 
   // #19: unchanged rows in the swipe path accumulate virtual time and end scrolling after 3 seconds.
-  {
-    const profile = join(dir, 'swipe.jsonl');
-    const options = baseOptions('stable');
+  for (const [platform, step] of [['ios', 222], ['android', 123]]) {
+    const profile = join(dir, platform + '-swipe.jsonl');
+    const options = {...baseOptions('stable'), platform};
     options.env.PETASOS_PROFILE = profile;
     const engine = petasos(options);
     await engine.startAttempt(attemptCtx());
@@ -197,12 +199,32 @@ try {
     assert.ok(error, 'stable list should reach swipe end detection');
     assert.equal(error.code, 'NOT_ACTIONABLE');
     assert.match(error.message, /Swiping down moves nothing any more after 3\d\d\dms of virtual time/);
-    assert.ok(completed >= 12 && completed <= 24, `unexpected number of virtual swipes: ${completed}`);
+    assert.equal(completed, Math.ceil(3000 / step));
     await engine.endAttempt(attemptCtx());
     const backoffs = waits(profile);
-    assert.deepEqual(backoffs.slice(0, 5).map(r => r.limitMs), [25, 50, 100, 200, 200]);
+    const scheduled = backoffs.reduce((sum, r) => sum + r.limitMs, 0);
+    console.log(platform, completed, 'swipes, scheduled backoff (ms)', scheduled);
+    assert.ok(scheduled <= 250);
+    assert.equal(backoffs.length, completed - 2);
     assert.ok(backoffs.every((r, i) => r.reason === 'stalled-swipe' && r.elapsedMs > 0 &&
-      r.stallCount === i + 2 && r.virtualMs === r.stallCount * 222));
+      r.stallCount === i + 2 && r.virtualMs === r.stallCount * step));
+  }
+
+  // #60: keep conservative backoff when movement, timing or network idleness is uncertain.
+  for (const mode of ['frozen', 'slow-clock', 'legacy', 'burst', 'in-flight']) {
+    const profile = join(dir, mode + '.jsonl');
+    const options = baseOptions(mode);
+    options.env.PETASOS_PROFILE = profile;
+    const engine = petasos(options);
+    await engine.startAttempt(attemptCtx());
+    await engine.observe(opCtx());
+    for (let i = 0; i < (mode === 'legacy' ? 8 : 5); i++) {
+      if (mode === 'burst') await swipeDown(engine);
+      await swipeDown(engine);
+      await engine.observe(opCtx());
+    }
+    await engine.endAttempt(attemptCtx());
+    assert.deepEqual(waits(profile).map(r => r.limitMs), [25, 50, 100]);
   }
 
   {
