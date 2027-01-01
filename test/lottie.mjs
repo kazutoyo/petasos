@@ -129,7 +129,16 @@ function bundle(platform) {
   const prebuilt = join(process.env.PETASOS_RN ?? '.rn', 'bundles', `index-${platform}.js`);
   const input = existsSync(prebuilt) ? prebuilt : join(fantom, `petasos-${platform}`, 'app.js');
   const example = readFileSync(input, 'utf8');
-  const source = example + appModule(dependencies(example));
+  // RN 0.77 iOS replaces eager configs with broken lazy getters if ViewManagerNames is present.
+  const check = `
+    (function() {
+      var constants = globalThis.RN$LegacyInterop_UIManager_getConstants();
+      if (!constants.LottieAnimationView) throw Error('Missing eager Lottie config');
+      if (${platform === 'ios'} ? 'ViewManagerNames' in constants : !constants.ViewManagerNames.includes('LottieAnimationView'))
+        throw Error('Unexpected ViewManagerNames on ${platform}');
+    })();
+  `;
+  const source = check + example + appModule(dependencies(example));
   const js = join(root, `lottie-${platform}.js`);
   const hbc = js + '.hbc';
   writeFileSync(js, source);

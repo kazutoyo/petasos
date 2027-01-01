@@ -52,18 +52,20 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     if (!transfers.size) idle.resolve()
   }
 
-  async function waitForNetwork(ms: number) {
+  async function waitForNetwork(ms: number, beforeObserve = false) {
     if (!transfers.size) return
+    const startedAt = performance.now()
     const expired = Promise.withResolvers<void>()
     const timer = setTimeout(expired.resolve, ms)
     await Promise.race([expired.promise, idle.promise])
     clearTimeout(timer)
+    if (beforeObserve) profile({ kind: 'wait', reason: 'pre-observe-network', limitMs: ms, elapsedMs: performance.now() - startedAt })
   }
 
-  function log(text: string) {
+  function log(text: string, level: 'info' | 'warning' | 'error' = 'info') {
     tail.push(text.slice(-1024))
     if (tail.length > 8) tail.shift()
-    attempt.appLog({ source: 'console', level: 'info', text })
+    attempt.appLog({ source: 'console', level, text })
   }
 
   function fail(message: string | EngineError, code: 'ENGINE_FAILURE' | 'CANCELLED' = 'ENGINE_FAILURE') {
@@ -120,6 +122,10 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
         }
       }
       pending = reply = undefined
+    } else if (message?.type === 'console-log' && typeof message.message === 'string') {
+      const level = String(message.level).toLowerCase()
+      log(message.message, level === 'warn' || level === 'warning' ? 'warning'
+        : level === 'error' || level === 'fatal' ? 'error' : 'info')
     } else log(line)
   })
 
@@ -144,6 +150,9 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     context: EngineCleanupContext,
     { external = true, startTimerOnSend = false }: { external?: boolean, startTimerOnSend?: boolean } = {},
   ) {
+    const requestId = profileFile ? randomUUID() : undefined
+    const queuedAt = performance.now()
+    let sent = false
     const result = Promise.withResolvers<unknown>()
     let callerSettled = false
     const cancel = () => {
@@ -165,6 +174,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       if (callerSettled) return
       callerSettled = true
       if (callerTimer !== undefined) clearTimeout(callerTimer)
+      profile({ kind: 'caller-timeout', requestId, command, external, phase: sent ? 'sent' : 'queued',
+        timeoutMs: context.timeoutMs, elapsedMs: performance.now() - queuedAt })
       if (postLaunchExternal) {
         return result.reject(new EngineError(
           'OPERATION_TIMEOUT',
@@ -184,7 +195,6 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     if (!startTimerOnSend) armCallerTimer()
     context.signal.addEventListener('abort', cancel, { once: true })
     if (context.signal.aborted || attempt.signal.aborted) cancel()
-    const queuedAt = performance.now()
     queue = queue.then(async () => {
       if (failure) return result.reject(failure)
       // Check monotonic deadline before dispatch in case synchronous work delayed the timer callback.
@@ -194,7 +204,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       if (startTimerOnSend) armCallerTimer()
       const startedAt = performance.now()
       const queueMs = startedAt - queuedAt
-      profile({ kind: 'command-start', command, queueMs, external })
+      sent = true
+      profile({ kind: 'command-start', requestId, command, queueMs, external })
       const answered = pending = Promise.withResolvers<unknown>()
       answered.promise.then(result.resolve, result.reject)
       const source = `$$petasos("${command}", ${JSON.stringify(arg)})`
@@ -211,7 +222,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       } catch {
         // Already forwarded to `result` (or `failure` if detached); keep the queue chain alive.
       } finally {
-        profile({ kind: 'command', command, queueMs, runMs: performance.now() - startedAt, totalMs: performance.now() - queuedAt, external, ok })
+        profile({ kind: 'command', requestId, command, queueMs, runMs: performance.now() - startedAt, totalMs: performance.now() - queuedAt, external, ok })
         if (watchdog !== undefined) clearTimeout(watchdog)
       }
     }).catch(result.reject)
@@ -238,7 +249,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     delayed: Math.max(0, lastPending - lastInFlight),
   })
   return {
-    request, waitForNetwork, stop,
+    request, waitForNetwork, stop, profile,
     virtualMs: () => lastVirtualMs,
     pending: networkPending,
     hasPendingWork: () => transfers.size > 0 || networkPending().delayed > 0,

@@ -38,7 +38,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs",
+    "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs && node test/mcp.mjs",
     "test:regression": "node test/regression-comparison.mjs && node adapters/e2e/regression/run.mjs",
     "test:device": "node adapters/e2e/regression/compare.mjs",
     "test:libraries": "REGRESSION_LIBRARIES=1 node adapters/e2e/regression/run.mjs",

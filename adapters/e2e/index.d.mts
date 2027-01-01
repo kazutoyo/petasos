@@ -30,6 +30,10 @@ export interface PetasosOptions {
   env?: Record<string, string>
   /** Optional cap on virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the full gap. */
   maxPollAdvanceMs?: number
+  /** Continue scrolling after coordinate swipes. Defaults to true. */
+  coordinateSwipeMomentum?: boolean
+  /** Virtual milliseconds between video captures. A positive multiple of 16, default 32. */
+  videoFrameIntervalMs?: number
   /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
   screenshotDelayMs?: number
 }

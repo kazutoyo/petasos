@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   ConfigurationError, defineEngine, EngineError, resolveExpression, TestError, type EngineAttemptContext, type EngineCleanupContext,
@@ -30,6 +30,10 @@ export interface PetasosOptions {
   initialProps?: Record<string, unknown>
   env?: Record<string, string>
   maxPollAdvanceMs?: number
+  /** Continue scrolling after coordinate swipes. Defaults to true. */
+  coordinateSwipeMomentum?: boolean
+  /** Virtual milliseconds between video captures. A positive multiple of 16, default 32. */
+  videoFrameIntervalMs?: number
   /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
   screenshotDelayMs?: number
 }
@@ -70,6 +74,11 @@ const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../pac
 const cli = join(import.meta.dirname, '../../src/cli.mjs')
 
 export function petasos(options: PetasosOptions = {}) {
+  const { coordinateSwipeMomentum = true, videoFrameIntervalMs = 32 } = options
+  if (typeof coordinateSwipeMomentum !== 'boolean')
+    throw badConfig('petasos coordinateSwipeMomentum must be a boolean')
+  if (!Number.isSafeInteger(videoFrameIntervalMs) || videoFrameIntervalMs <= 0 || videoFrameIntervalMs % 16 !== 0)
+    throw badConfig('petasos videoFrameIntervalMs must be a positive multiple of 16')
   if (options.screenshotDelayMs !== undefined && (!Number.isFinite(options.screenshotDelayMs) || options.screenshotDelayMs < 0))
     throw badConfig('petasos screenshotDelayMs must be a finite non-negative number')
   if (options.maxPollAdvanceMs !== undefined && (!Number.isFinite(options.maxPollAdvanceMs) || options.maxPollAdvanceMs < 500))
@@ -88,11 +97,13 @@ export function petasos(options: PetasosOptions = {}) {
   let files: string | undefined
   let host: ReturnType<typeof spawnHost>
   let lastRead: number | undefined
-  let video: { frames: string, startedAt: string } | undefined
+  let video: { frames: string, startedAt: string, intervalMs: number } | undefined
   let screenshotStageDir: string | undefined
   let snapshot: EngineSnapshot | undefined
   let observeSeq = 0
   let hostGen = 0
+  let pendingMcpOpen = false
+  let currentPollScope: (() => unknown) | undefined
   let stalledSwipe: {
     key: string, fingerprint: string, observedSeq: number, count: number,
     virtualMs: number, swipeVirtualMs: number, pendingSwipes: number,
@@ -134,6 +145,7 @@ export function petasos(options: PetasosOptions = {}) {
   }
 
   async function observe(context: Context, poll = true) {
+    pendingMcpOpen = false
     const now = performance.now()
     // Six 500ms steps reach 3s in ~400ms at e2e's 100ms cadence, with
     // six chances to see a 3s toast. Keep up with slower real-time polls.
@@ -142,7 +154,7 @@ export function petasos(options: PetasosOptions = {}) {
     const advance = elapsed && maxPollAdvanceMs !== undefined ? Math.min(elapsed, maxPollAdvanceMs) : elapsed
     const remaining = budget(context)
     const noNetworkWait = (options.env?.PETASOS_NO_NETWORK_WAIT ?? process.env.PETASOS_NO_NETWORK_WAIT) === '1'
-    if (advance && !noNetworkWait) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2))
+    if (advance && !noNetworkWait) await host.waitForNetwork(Math.min(300, context.timeoutMs / 2), true)
     const { root, viewport, keyboardVisible } = await host.request('observe', { advance }, remaining()) as {
       root: HostNode, viewport: EngineSnapshot['viewport'], keyboardVisible: boolean
     }
@@ -156,10 +168,18 @@ export function petasos(options: PetasosOptions = {}) {
   function act(command: string, arg: unknown, context: Context): Promise<void>
   function act(command: string, arg: unknown, context: Context, collect: true): Promise<unknown>
   async function act(command: string, arg: unknown, context: Context, collect = false) {
+    pendingMcpOpen = false
+    const previousRead = lastRead
     lastRead = undefined
     if (command !== 'swipe') stalledSwipe = undefined
-    const result = await host.request(command, arg, context)
-    if (collect) return result
+    try {
+      const result = await host.request(command, arg, context)
+      if (collect) return result
+    } catch (error) {
+      // A stale target triggers another poll, even if no polling read preceded the action.
+      if (error instanceof EngineError && error.code === 'NODE_STALE') lastRead = previousRead ?? performance.now()
+      throw error
+    }
   }
 
   async function launch(context: Context, states = permissions) {
@@ -198,8 +218,12 @@ export function petasos(options: PetasosOptions = {}) {
   }
 
   // A relaunched app goes on in the same video.
-  function record(context: Context) {
-    return host.request('record', { dir: video!.frames, next: readdirSync(video!.frames).length }, context)
+  async function record(context: Context) {
+    const capture = video!
+    const reply = await host.request('record', { dir: capture.frames, next: readdirSync(capture.frames).length, intervalMs: videoFrameIntervalMs }, context)
+    // Older packed drivers return only the frame index and always capture every 32 ms.
+    capture.intervalMs = typeof reply === 'object' && reply !== null && 'intervalMs' in reply &&
+      reply.intervalMs === videoFrameIntervalMs ? videoFrameIntervalMs : 32
   }
 
   async function cleanup() {
@@ -267,6 +291,7 @@ export function petasos(options: PetasosOptions = {}) {
 
   async function restart(context: Context, reset = false, states?: typeof permissions) {
     stalledSwipe = undefined
+    pendingMcpOpen = false
     const remaining = budget(context)
     await checkUnsupported(Math.min(5000, remaining().timeoutMs), context.signal)
     try {
@@ -365,6 +390,7 @@ export function petasos(options: PetasosOptions = {}) {
       stalledSwipe = fresh
     }
     stalledSwipe ??= fresh
+    const { count: stallCount, virtualMs } = stalledSwipe
     const gen = hostGen
     const beforeVirtualMs = host.virtualMs()
     const nominalMs = platform === 'ios' ? 206 : 107
@@ -382,7 +408,12 @@ export function petasos(options: PetasosOptions = {}) {
     }
     if (waitMs > 0 && gen === hostGen && !host.failed() && !context.signal.aborted) {
       const left = deadline - performance.now()
-      if (left > waitMs + 50) await cancellableDelay(waitMs, context.signal)
+      if (left > waitMs + 50) {
+        const { profile } = host
+        const startedAt = performance.now()
+        await cancellableDelay(waitMs, context.signal)
+        profile({ kind: 'wait', reason: 'stalled-swipe', limitMs: waitMs, elapsedMs: performance.now() - startedAt, stallCount, virtualMs })
+      }
     }
   }
 
@@ -448,6 +479,16 @@ export function petasos(options: PetasosOptions = {}) {
       try {
         // startAttempt has no operation budget.
         await launch({ signal: context.signal, timeoutMs: 10_000 })
+        // e2e 0.26 opens pinned apps via restart before MCP's first observation. Its SPI
+        // exposes no session kind, so match only the standalone mcp/<target>-<attemptId> layout.
+        pendingMcpOpen = !!context.attemptId && basename(dirname(context.artifactsDir)) === 'mcp'
+          && basename(context.artifactsDir).endsWith(`-${context.attemptId}`)
+        // e2e runs test bodies and hooks in a poll scope, but not the automatic
+        // app.open(). If this runner lacks that helper, honor every restart.
+        if (pendingMcpOpen && !currentPollScope) {
+          const scope = await import('@e2e-dev/core/lib/expect/poll-scope').catch(() => undefined)
+          currentPollScope = scope?.currentPollScope
+        }
       } catch (error) {
         await cleanup()
         throw error
@@ -502,7 +543,7 @@ export function petasos(options: PetasosOptions = {}) {
     async performAt(from, action, context) {
       if (action.kind !== 'swipe') stalledSwipe = undefined
       if (action.kind === 'tap') return act('tapAt', from, context)
-      if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500, settle: true }, context)
+      if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500, momentum: coordinateSwipeMomentum, settle: true }, context)
       if (action.kind === 'swipe') {
         const remaining = budget(context)
         const { viewport } = snapshot ?? await observe(context, false)
@@ -518,7 +559,13 @@ export function petasos(options: PetasosOptions = {}) {
     session: {
       // No `open`: like a device, app.open() relaunches the app and app.linkBase turns a path into a link.
       openLink: (url, context) => act('openLink', { url }, context), back: context => act('back', undefined, context),
-      restart: context => restart(context), reset: context => restart(context, true),
+      async restart(context) {
+        const automatic = pendingMcpOpen && currentPollScope !== undefined && currentPollScope() === undefined
+        pendingMcpOpen = false
+        if (!automatic || host.failed()) return restart(context)
+        context.signal.throwIfAborted()
+      },
+      reset: context => restart(context, true),
     },
     artifacts: {
       async screenshot(label, context) {
@@ -546,18 +593,18 @@ export function petasos(options: PetasosOptions = {}) {
       },
       // The video plays in the app's time, as it would look on a phone, and not in the shorter time the test took.
       async startVideo(context) {
-        video = { frames: mkdtempSync(join(tmpdir(), 'petasos-video-')), startedAt: new Date().toISOString() }
+        video = { intervalMs: videoFrameIntervalMs, frames: mkdtempSync(join(tmpdir(), 'petasos-video-')), startedAt: new Date().toISOString() }
         await record(context)
       },
       async stopVideo(context) {
-        const { frames, startedAt } = video!
+        const { frames, startedAt, intervalMs } = video!
         await host.request('record', undefined, context)
         video = undefined
         try {
           if (!readdirSync(frames).length) return []
           const path = `video/${crypto.randomUUID()}.mp4`
           mkdirSync(resolve(attempt.artifactsDir, 'video'), { recursive: true })
-          await promisify(execFile)('ffmpeg', ['-v', 'error', '-framerate', String(1000 / 32), '-i', join(frames, '%06d.png'),
+          await promisify(execFile)('ffmpeg', ['-v', 'error', '-framerate', `1000/${intervalMs}`, '-i', join(frames, '%06d.png'),
             '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-pix_fmt', 'yuv420p', resolve(attempt.artifactsDir, path)], { signal: context.signal })
             .catch(error => { throw new EngineError('ENGINE_FAILURE', error.code === 'ENOENT' ? 'Recording a video needs ffmpeg on the PATH' : error.message, { retryable: false }) })
           return [{ path, startedAt }]

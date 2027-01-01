@@ -92,11 +92,11 @@
       host.produceFramesForDuration(FRAME);
       globalThis.__petasosUI?.(perfStart + now, true);
       flush();
-      if (recording && surface != null && now % (2 * FRAME) === 0) screenshot(`${recording.dir}/${String(recording.next++).padStart(6, '0')}.png`);
+      if (recording && surface != null && now % (recording.intervalMs ?? 2 * FRAME) === 0) screenshot(`${recording.dir}/${String(recording.next++).padStart(6, '0')}.png`);
     }
   }
   let redactSecureFields = false;
-  let recording = null; // {dir, next}: every second frame is saved as dir/<next>.png
+  let recording = null; // {dir, next, intervalMs}: defaults to capturing every second frame
   function screenshot(path) {
     const drawing = (globalThis.__petasosDrawing = ios ? {layerShadows: true} : {});
     for (const [tag, f] of byTag ?? []) {
@@ -316,7 +316,8 @@
     // The bridgeless UIManager copies entries of the constants object onto itself. Supplying this one there is
     // what exposes it as UIManager.getDefaultEventTypes, which the view-config normalizer requires.
     globalThis.RN$LegacyInterop_UIManager_getConstants = () => ({
-      ViewManagerNames: Object.keys(nativeViewConfigs),
+      // RN 0.77 iOS would replace eager configs with getters for an Android-only method.
+      ...(!ios && {ViewManagerNames: Object.keys(nativeViewConfigs)}),
       getDefaultEventTypes: () => ({}),
       ...nativeViewConfigs,
     });
@@ -809,15 +810,15 @@
     if (type === 'touchCancel') return petasos.view.emit(f, type, payload);
     return send(f, type, payload);
   }
-  let activeTouches = 0;
+  let activeTouchPath;
   function finger(target, point, scroller) {
     const tag = tagOf(target), path = touchedTags(target);
-    activeTouches++;
+    activeTouchPath = path;
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
-      activeTouches--;
+      activeTouchPath = undefined;
       flushDeferredScrolls();
     };
     touch(target, 'touchStart', point, true);
@@ -1021,7 +1022,7 @@
     if (!s?.frame.height || old === s.inset.top) return false;
     rested.set(tag, s.inset.top);
     if (Math.abs(s.y + old) > 0.5) return false;
-    if (activeTouches) scrollTo(f, s.x, -s.inset.top);
+    if (activeTouchPath) scrollTo(f, s.x, -s.inset.top);
     else host.enqueueScrollEvent(f.stateNode.node, {x: s.x, y: -s.inset.top, zoomScale: 1});
     return true;
   };
@@ -1036,8 +1037,8 @@
     return deferred ? {...info, x: deferred.x, y: deferred.y} : info;
   }
   const clamp = (v, max, min = 0) => Math.min(Math.max(min, v), max);
-  // Fantom's typed enqueueScrollEvent cannot carry responderIgnoreScroll. While a finger is down, deliver
-  // programmatic scrolls as dynamic events that carry it, and defer the shadow-state update until the touch ends.
+  // Fantom's typed enqueueScrollEvent cannot carry responderIgnoreScroll. Defer shadow updates for
+  // unrelated scrollers only. A scroller on the touch path must be able to cancel the press.
   const deferredScrolls = new Map();
   function flushDeferredScrolls() {
     if (!deferredScrolls.size) return;
@@ -1072,7 +1073,7 @@
     // Fantom defaults zoomScale to 0, which makes VirtualizedList jump to the end. Devices send 1.
     const to = {x: clamp(x, s.maxX), y: clamp(y, s.maxY, s.minY)};
     if (userTriggered) flushDeferredScrolls();
-    if (!userTriggered && activeTouches) {
+    if (!userTriggered && activeTouchPath && !activeTouchPath.includes(tagOf(f))) {
       deferredScrolls.set(tagOf(f), to);
       scrollEvent(f, 'scroll', undefined, {responderIgnoreScroll: true}, CONTINUOUS);
       return;
@@ -1510,7 +1511,11 @@
     report() { return {unsupported: [...lacking], turboModules: [...missing], ignored: [...petasos.ignored], empty: [...emptied], expo: petasos.expo, ...(omissions.size && {omissions: [...omissions]}), ...(unhandledRejections.size && {unhandledRejections: [...unhandledRejections.values()]}), ...(config.minified && {minified: true})}; },
     screenshot,
     // Starts or, without an argument, stops a recording. Answers with the number of the next frame.
-    record(arg) { const next = recording?.next ?? 0; recording = arg ?? null; return next; },
+    record(arg) {
+      const next = recording?.next ?? 0;
+      recording = arg ?? null;
+      return arg?.intervalMs ? {next, intervalMs: arg.intervalMs} : next;
+    },
   };
   globalThis.$$petasos = (name, arg) => {
     const reply = o => host.reportTestSuiteResultsJSON(JSON.stringify({
@@ -1528,7 +1533,7 @@
       }
       reply({ok: true, value});
     } catch (e) {
-      activeTouches = 0;
+      activeTouchPath = undefined;
       deferredScrolls.clear();
       reply({ok: false, code: e?.code ?? 'INTERNAL', error: String(e?.message ?? e) + (lacking.size ? `\nNot in petasos: ${[...lacking].join(', ')}` : ''), stack: String((crash ?? e)?.stack).slice(0, 1500)});
     }

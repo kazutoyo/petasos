@@ -117,11 +117,12 @@ const opCtx = timeoutMs => ({signal: AbortSignal.timeout(timeoutMs + 2000), time
 try {
   // 1. Caller deadline < host watchdog rejects with OPERATION_TIMEOUT, keeps host alive, and skips unsent queued commands (#18)
   {
+    const profile = join(dir, 'timeouts.jsonl');
     const engine = petasos({
       tester: fakeHost,
       bundle: join(dir, 'dummy.hbc'),
       platform: 'ios',
-      env: {PETASOS_HOST_TIMEOUT_MS: '2000'},
+      env: {PETASOS_HOST_TIMEOUT_MS: '2000', PETASOS_PROFILE: profile},
     });
     const ctx = attemptCtx();
     await engine.startAttempt(ctx);
@@ -141,6 +142,17 @@ try {
     // Verify queued tapAt was never written to host stdin
     const cmds = JSON.parse(readFileSync(cmdLog, 'utf8'));
     assert.equal(cmds.some(c => c.cmd === 'tapAt'), false, 'expired queued command must not be sent');
+
+    // #57: a late success belongs to the sent request, never to the expired tap.
+    const rows = readFileSync(profile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const timeouts = rows.filter(r => r.kind === 'caller-timeout');
+    assert.deepEqual(timeouts.map(r => [r.command, r.phase, r.timeoutMs]), [['swipe', 'sent', 60], ['tapAt', 'queued', 80]]);
+    for (const row of timeouts) assert.ok(row.requestId && row.elapsedMs > 0);
+    const [sent, queued] = timeouts;
+    assert.notEqual(sent.requestId, queued.requestId);
+    assert.deepEqual(rows.filter(r => r.requestId === sent.requestId).map(r => r.kind), ['command-start', 'caller-timeout', 'command']);
+    assert.equal(rows.find(r => r.requestId === sent.requestId && r.kind === 'command').ok, true);
+    assert.equal(rows.filter(r => r.requestId === queued.requestId).length, 1);
 
     await engine.settleAttempt(opCtx(2000));
     await engine.endAttempt(ctx);

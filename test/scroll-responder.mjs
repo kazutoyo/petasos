@@ -1,5 +1,5 @@
 // Regression test for https://github.com/kazutoyo/petasos/issues/40: a programmatic sibling scroll must not
-// steal the responder from a press that caused it, while real user drags still cancel presses.
+// steal the responder from a press that caused it, while ancestor scrolls (#50) and real drags still cancel presses.
 // The prebuilt host has no Metro, so this appends one unminified Metro module to the checked example bundle.
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -31,18 +31,21 @@ function appModule({react, reactNative}) {
 __d((function(g,r,i,a,m,e,d){
 var React=r(d[0]), RN=r(d[1]), h=React.createElement;
 function App() {
-  var strip=React.useRef(null);
-  var state=React.useState({immediate:0,animated:0,drag:0}), presses=state[0], setPresses=state[1];
+  var strip=React.useRef(null), page=React.useRef(null);
+  var state=React.useState({immediate:0,animated:0,ancestor:0,drag:0}), presses=state[0], setPresses=state[1];
   var scrollState=React.useState(0), scrolls=scrollState[0], setScrolls=scrollState[1];
   var flagState=React.useState('none'), scrollFlag=flagState[0], setScrollFlag=flagState[1];
-  function press(key){setPresses(function(p){var next={immediate:p.immediate,animated:p.animated,drag:p.drag};next[key]++;return next})}
+  function press(key){setPresses(function(p){var next=Object.assign({},p);next[key]++;return next})}
   function trigger(animated){return function(){if(strip.current)strip.current.scrollTo({x:animated?240:120,y:0,animated:animated})}}
   function button(key,animated,label){return h(RN.Pressable,{testID:key,onTouchStart:trigger(animated),onPress:function(){press(key)}},h(RN.Text,{style:{padding:18,fontSize:18}},label))}
-  return h(RN.ScrollView,{style:{flex:1,backgroundColor:'white'},contentContainerStyle:{paddingTop:30,paddingBottom:800}},
+  return h(RN.ScrollView,{ref:page,style:{flex:1,backgroundColor:'white'},contentContainerStyle:{paddingTop:30,paddingBottom:800}},
     button('immediate',false,'immediate'),
     button('animated',true,'animated'),
     h(RN.ScrollView,{ref:strip,horizontal:true,testID:'strip',style:{height:70},scrollEventThrottle:16,onScroll:function(e){setScrolls(function(n){return n+1});setScrollFlag(String(e.nativeEvent.responderIgnoreScroll))}},
       h(RN.View,{style:{width:600,height:60}},h(RN.View,{testID:'strip-child',style:{marginLeft:200,width:100,height:60,backgroundColor:'#eee'}}))),
+    h(RN.Pressable,{testID:'ancestor',onPress:function(){press('ancestor')},
+      onTouchStart:function(){requestAnimationFrame(function(){page.current.scrollTo({y:120,animated:true})})}},
+      h(RN.Text,{style:{padding:18,fontSize:18}},'ancestor')),
     h(RN.Pressable,{testID:'drag',onPress:function(){press('drag')}},h(RN.Text,{style:{padding:18,fontSize:18}},'drag')),
     h(RN.Text,{testID:'counts',style:{margin:12}},JSON.stringify({presses:presses,scrolls:scrolls,flag:scrollFlag})),
     h(RN.View,{style:{height:700}}));
@@ -153,7 +156,13 @@ async function run(platform) {
     const backwards = await send('swipe', {from: {x: strip.x + 250, y: strip.y + 20}, to: {x: strip.x + 300, y: strip.y + 20}, ms: 100, momentum: false, settle: true});
     assert.equal(backwards.moved, true, 'host did not report actual horizontal movement');
 
+    const initialY = byTestId((await send('observe', {})).root, 'ancestor').rect.y;
+    const tapped = await press('ancestor');
     const before = (await send('observe', {})).root;
+    const delta = initialY - byTestId(before, 'ancestor').rect.y;
+    assert.ok(Math.abs(delta - 120) < 1, `expected ancestor to scroll 120 points, got ${delta}`);
+    assert.equal(tapped.after.counts.presses.ancestor, 0, 'ancestor scroll did not cancel the press');
+
     const drag = findByText(before, 'drag');
     await send('swipe', {from: {x: drag.rect.x + 40, y: drag.rect.y + 10}, to: {x: drag.rect.x + 40, y: drag.rect.y - 50}, ms: 300, settle: true});
     result = counts((await send('observe', {})).root);
@@ -161,7 +170,7 @@ async function run(platform) {
   } finally {
     app.close();
   }
-  console.log(`PASS ${platform} programmatic sibling scroll responder isolation`);
+  console.log(`PASS ${platform} sibling and ancestor scroll responder behavior`);
 }
 
 try {

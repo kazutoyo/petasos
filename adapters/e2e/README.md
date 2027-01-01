@@ -59,6 +59,8 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 | `modules` | Runtime modules to pack (e.g. `'core'`, `'all'`, `'expo,screens'`, `'-expo-ui'`). By default auto-detected from `package.json` |
 | `bundle` | A bundle that is packed already. Then the run does not bundle the app, and `network` is `'none'` unless you set it. See [Your own bundle](#your-own-bundle) |
 | `env` | Environment variables for the host |
+| `coordinateSwipeMomentum` | Defaults to `true`. Set to `false` to stop a coordinate swipe (`screen.swipe({from, to})`) at finger release. Directional swipes and `scrollUntilVisible` are unaffected |
+| `videoFrameIntervalMs` | Virtual milliseconds between video frames. Use a positive multiple of 16. The default is 32 (31.25 fps). At 96 (about 10.4 fps) the recorder captures one third as many frames with the same playback speed. The simulation still advances in 16 ms steps. Older bundles fall back to 32 ms for both capture and playback. Repack to change the interval |
 | `maxPollAdvanceMs` | Optional cap on the virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the whole gap |
 | `appKey` | The name that the app registered, if it registers more than one |
 | `tester` | Another host program |
@@ -66,7 +68,7 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 ## What tests can do
 
 - Each attempt gets a fresh process and storage directory.
-- `app.open()` relaunches the app, as on a device. `app.open('path')` opens a link made from the target's `linkBase`. `app.restart()` keeps the storage and `app.clearState()` empties it.
+- A plain MCP `open_session` uses the app launched at attempt startup. Once the first screen is available, `app.open()` relaunches the app, as on a device. `app.open('path')` opens a link made from the target's `linkBase`. `app.restart()` keeps the storage and `app.clearState()` empties it.
 - `app.back()` is the hardware button on Android and a swipe from the edge on iOS.
 - What is off screen cannot be found, as on a device. Scroll to it first, for example with `scrollUntilVisible`.
 - A test fails with `the app crashed` on an error that ends a release build of the app on a phone, also while the bundle loads.
@@ -165,7 +167,13 @@ export PETASOS_RN=/path/to/petasos/.rn
 
 `PETASOS_CACHE` names another directory for the downloaded host. Prepare it with `npx petasos fetch` for a machine without internet access. `fetch` compares the SHA-256 of the file with the one in `host.json` and unpacks nothing else.
 
-For suite profiling, `PETASOS_PROFILE=/path/to/log.jsonl` appends command and network timing entries as JSONL. Network entries omit URLs and error messages. New files use mode `0600`. For benchmarking, `PETASOS_NO_NETWORK_WAIT=1` skips the pre-observe network idle wait.
+For suite profiling, `PETASOS_PROFILE=/path/to/log.jsonl` appends JSONL timing entries. New files use mode `0600`. Entries omit command arguments, URLs, response bodies and error messages.
+
+- Match `command-start`, `command` and `caller-timeout` by `requestId`. The `command` entry reports the host result, so a late reply can still have `ok: true`. A timeout records the caller budget (`timeoutMs`), elapsed time since enqueue (`elapsedMs`) and phase (`queued` or `sent`). An expired queued command is skipped and has no start or completion entry.
+- A `network` entry measures a transfer. A `wait` entry with reason `pre-observe-network` measures how long a poll waited for outstanding transfers.
+- A `wait` entry with reason `stalled-swipe` records backoff after a swipe, including the consecutive stall count (`stallCount`) and accumulated virtual time (`virtualMs`). Both wait reasons include the requested limit (`limitMs`) and actual wall time (`elapsedMs`).
+
+For benchmarking, `PETASOS_NO_NETWORK_WAIT=1` skips the pre-observe network idle wait.
 
 ## Compare with a device
 

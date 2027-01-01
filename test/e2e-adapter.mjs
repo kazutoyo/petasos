@@ -41,7 +41,16 @@ const reply = value => {
 const record = (cmd, arg) => appendFileSync(${JSON.stringify(commandLog)}, JSON.stringify({cmd, arg}) + '\\n');
 function run(cmd, arg) {
   record(cmd, arg);
+  if (cmd === 'launch' && mode === 'logs') {
+    for (const level of ['info', 'warn', 'warning', 'error', 'fatal'])
+      console.log(JSON.stringify({type: 'console-log', level, message: 'probe-' + level}));
+    console.log('plain output');
+  }
   if (cmd === 'launch') return reply({});
+  if (cmd === 'perform' && mode === 'stale' && virtualMs < 1000) {
+    console.log(JSON.stringify({type: 'lc', ok: false, code: 'NODE_STALE', error: 'View is gone'}));
+    return console.log(JSON.stringify({type: 'repl-eval-complete'}));
+  }
   if (cmd === 'observe') {
     virtualMs += arg?.advance ?? 0;
     if (delayedUntil && virtualMs >= delayedUntil) delayedRows = true;
@@ -108,6 +117,7 @@ const baseOptions = mode => ({
   env: {...process.env, ADAPTER_FAKE_MODE: mode},
   network: async () => new Response('[]', {headers: {'x-petasos-delay': '4000'}}),
 });
+const waits = file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.kind === 'wait');
 async function start(mode) {
   const engine = petasos(baseOptions(mode));
   await engine.startAttempt(attemptCtx());
@@ -116,9 +126,61 @@ async function start(mode) {
 const swipeDown = (engine, timeoutMs = 5000) => engine.perform({id: 'list'}, {kind: 'swipe', direction: 'down', momentum: 'slow'}, opCtx(timeoutMs));
 
 try {
+  // #53: only coordinate swipes can opt out of momentum.
+  for (const coordinateSwipeMomentum of [undefined, false, true]) {
+    const engine = petasos({...baseOptions('stable'), coordinateSwipeMomentum});
+    await engine.startAttempt(attemptCtx());
+    await engine.observe(opCtx());
+    await engine.performAt({x: 80, y: 400}, {kind: 'swipeTo', target: {x: 80, y: 200}, durationMs: 400}, opCtx());
+    await swipeDown(engine);
+    await engine.endAttempt(attemptCtx());
+    const commands = readFileSync(commandLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const [coordinate, directional] = commands.filter(c => c.cmd === 'swipe').slice(-2);
+    assert.equal(coordinate.arg.momentum ?? true, coordinateSwipeMomentum ?? true);
+    assert.equal(coordinate.arg.ms, 400);
+    assert.equal(coordinate.arg.settle, true);
+    assert.equal(directional.arg.momentum, true);
+  }
+  assert.throws(() => petasos({coordinateSwipeMomentum: 'false'}), /coordinateSwipeMomentum/);
+  for (const value of [0, -16, 15, 16.5, 33, NaN, Infinity])
+    assert.throws(() => petasos({videoFrameIntervalMs: value}), /videoFrameIntervalMs/);
+
+  // #51: stale retries advance time until the row stabilizes. A successful tap resets polling.
+  {
+    const engine = petasos({...baseOptions('stale'), maxPollAdvanceMs: 500});
+    await engine.startAttempt(attemptCtx());
+    const tap = () => engine.perform({id: 'row0'}, {kind: 'tap'}, opCtx());
+    await engine.observe(opCtx());
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(tap(), {code: 'NODE_STALE'});
+      await engine.observe(opCtx());
+    }
+    await tap();
+    await engine.observe(opCtx());
+    await engine.endAttempt(attemptCtx());
+    const reads = readFileSync(commandLog, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(c => c.cmd === 'observe');
+    assert.deepEqual(reads.slice(-4).map(c => c.arg.advance), [0, 500, 500, 0]);
+  }
+
+  // #52: the report receives console messages without the host protocol envelope.
+  {
+    const logs = [];
+    const engine = petasos(baseOptions('logs'));
+    await engine.startAttempt({...attemptCtx(), appLog: entry => logs.push(entry)});
+    await engine.endAttempt(attemptCtx());
+    assert.deepEqual(logs.map(({level, text}) => [level, text]), [
+      ['info', 'probe-info'], ['warning', 'probe-warn'], ['warning', 'probe-warning'],
+      ['error', 'probe-error'], ['error', 'probe-fatal'], ['info', 'plain output'],
+    ]);
+  }
+
   // #19: unchanged rows in the swipe path accumulate virtual time and end scrolling after 3 seconds.
   {
-    const engine = await start('stable');
+    const profile = join(dir, 'swipe.jsonl');
+    const options = baseOptions('stable');
+    options.env.PETASOS_PROFILE = profile;
+    const engine = petasos(options);
+    await engine.startAttempt(attemptCtx());
     await engine.observe(opCtx());
     let error;
     let completed = 0;
@@ -137,6 +199,10 @@ try {
     assert.match(error.message, /Swiping down moves nothing any more after 3\d\d\dms of virtual time/);
     assert.ok(completed >= 12 && completed <= 24, `unexpected number of virtual swipes: ${completed}`);
     await engine.endAttempt(attemptCtx());
+    const backoffs = waits(profile);
+    assert.deepEqual(backoffs.slice(0, 5).map(r => r.limitMs), [25, 50, 100, 200, 200]);
+    assert.ok(backoffs.every((r, i) => r.reason === 'stalled-swipe' && r.elapsedMs > 0 &&
+      r.stallCount === i + 2 && r.virtualMs === r.stallCount * 222));
   }
 
   {
@@ -252,9 +318,10 @@ try {
   for (const flag of ['0', '1']) {
     const options = baseOptions('stable');
     const response = Promise.withResolvers();
+    const profile = join(dir, 'network-' + flag + '.jsonl');
     const engine = petasos({
       ...options,
-      env: {...options.env, PETASOS_NO_NETWORK_WAIT: flag},
+      env: {...options.env, PETASOS_NO_NETWORK_WAIT: flag, PETASOS_PROFILE: profile},
       network: () => response.promise,
     });
     await engine.startAttempt(attemptCtx());
@@ -266,6 +333,13 @@ try {
       await poll;
       await engine.observe(opCtx());
       const commands = readFileSync(commandLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      const blocked = waits(profile);
+      assert.equal(blocked.length, flag === '1' ? 0 : 1);
+      if (flag === '0') {
+        assert.equal(blocked[0].reason, 'pre-observe-network');
+        assert.equal(blocked[0].limitMs, 300);
+        assert.ok(blocked[0].elapsedMs >= 0);
+      }
       const reads = commands.slice(commands.findLastIndex(c => c.cmd === 'perform') + 1);
       assert.equal(reads[0].arg.advance, 0);
       assert.deepEqual(reads.map(c => c.cmd), flag === '1'
