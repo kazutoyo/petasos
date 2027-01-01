@@ -119,11 +119,12 @@ for (const platform of ['ios', 'android']) {
   const hook = bootDriver({platform}).sandbox.__REACT_DEVTOOLS_GLOBAL_HOOK__;
   const first = {}, second = {};
   const a = hook.inject(first), b = hook.inject(second);
-  assert.notEqual(a, b);
+  assert.ok(b > a);
   assert.equal(hook.renderers.get(a), first);
   assert.equal(hook.renderers.get(b), second);
   hook.renderers.delete(a);
-  assert.notEqual(hook.inject({}), b);
+  const c = hook.inject({});
+  assert.ok(c > b);
   assert.equal(hook.renderers.get(b), second);
 }
 
