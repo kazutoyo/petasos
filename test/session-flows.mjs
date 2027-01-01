@@ -298,6 +298,21 @@ try {
     await rejects(harness.flows.handle({name: 'export', args: ['unsupported-selector.flow.json', '--format', 'e2e']}), /scrollview.*e2e cannot query/);
   }
 
+  {
+    const harness = createHarness(temporary);
+    await harness.flows.handle({name: 'record', args: ['start', 'hidden-provenance.flow.json']});
+    await harness.execute(parseSession('wait', ['--role', 'textbox', '--name', 'Work email', '--hidden']));
+    await harness.flows.handle({name: 'record', args: ['stop']});
+    const saved = JSON.parse(readFileSync(join(temporary, 'hidden-provenance.flow.json'), 'utf8'));
+    assert.deepEqual(saved.steps, [
+      {command: 'wait', args: ['--role', 'textbox', '--name', 'Work email', '--hidden']},
+    ]);
+
+    const replayed = createHarness(temporary);
+    await replayed.flows.handle({name: 'replay', args: ['hidden-provenance.flow.json'], secrets: {}});
+    await rejects(harness.flows.handle({name: 'export', args: ['hidden-provenance.flow.json', '--format', 'e2e']}), /without recorded label provenance/);
+  }
+
   // Batch files are argv arrays, run in order through execute, and refuse recursion/lifecycle/unknown commands.
   {
     const harness = createHarness(temporary);
@@ -428,6 +443,51 @@ try {
     assert.equal(replay.results[0].result.echo, '[redacted]');
     assert.ok(!JSON.stringify(replay).includes('replay-result-secret'));
     assert.ok(!JSON.stringify(replay).includes('not-used'));
+  }
+
+  {
+    const echoFlows = createFlows({
+      project: temporary,
+      tree: {targets: new Map()},
+      read: async () => ({nodes: []}),
+      execute: async request => ({
+        ref: '@e1',
+        role: 'textbox',
+        testId: 'stable-e1',
+        labelSource: 'name',
+        type: 'added',
+        path: '/tmp/e2e/one',
+        label: request.value,
+        value: request.value,
+        text: request.value,
+        placeholder: request.value,
+        echo: request.value,
+        nested: [{ref: '@e1', role: 'textbox', testId: 'stable-e1', labelSource: 'name', echo: request.value}],
+        changes: [{type: 'added', line: `@e1 textbox ${JSON.stringify(request.value)} #"stable-e1" focused`}],
+        unanswered: [`payload ${request.value} at @e1`],
+        diagnostics: {message: `fill ${request.value} at @e1`, error: `bad ${request.value}`},
+      }),
+      parseSession,
+      required,
+    });
+    writeFileSync(join(temporary, 'schema-redaction.batch.json'), JSON.stringify([['fill', '--id', 'password', 'e']]));
+    const batch = await echoFlows.handle({name: 'batch', args: ['schema-redaction.batch.json']});
+    const result = batch.results[0].result;
+    assert.equal(result.ref, '@e1');
+    assert.equal(result.role, 'textbox');
+    assert.equal(result.testId, 'stable-e1');
+    assert.equal(result.labelSource, 'name');
+    assert.equal(result.type, 'added');
+    assert.equal(result.path, '/tmp/e2e/one');
+    assert.equal(result.label, '[redacted]');
+    assert.equal(result.value, '[redacted]');
+    assert.equal(result.text, '[redacted]');
+    assert.equal(result.placeholder, '[redacted]');
+    assert.equal(result.echo, '[redacted]');
+    assert.deepEqual(result.nested, [{ref: '@e1', role: 'textbox', testId: 'stable-e1', labelSource: 'name', echo: '[redacted]'}]);
+    assert.deepEqual(result.changes, [{type: 'added', line: '@e1 textbox "[redacted]" #"stable-e1" focused'}]);
+    assert.deepEqual(result.unanswered, ['payload [redacted] at @e1']);
+    assert.deepEqual(result.diagnostics, {message: 'fill [redacted] at @e1', error: 'bad [redacted]'});
   }
 
   // Recorder state is per createFlows/session instance.

@@ -14,6 +14,12 @@ const signal = () => new AbortController().signal;
   assert.equal(sanitizeDiagnosticText('image data:text/plain;base64,c2VjcmV0 done'), 'image data: done');
   const text = sanitizeDiagnosticText('token hunter2 at https://user:pass@example.test/cb?code=secret#x', ['hunter2']);
   assert.equal(text, 'token [redacted] at https://example.test/cb');
+  for (const secret of ['a', 'd', 't']) {
+    const shortSecret = sanitizeDiagnosticText('data:text/plain;base64,c2VjcmV0 https://user:pass@example.test/path?code=secret#fragment', [secret]);
+    for (const forbidden of ['c2VjcmV0', 'user:pass', 'code=secret', 'fragment']) {
+      assert.ok(!shortSecret.includes(forbidden), `${secret} leaked ${forbidden}: ${shortSecret}`);
+    }
+  }
 }
 
 // A failed request can echo the submitted value in both its path and error text.

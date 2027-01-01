@@ -31,11 +31,11 @@ function withoutUrlSecrets(candidate) {
 }
 
 /**
- * Remove URL credentials, queries and fragments, then redact values submitted through fill/type.
+ * Remove URL credentials, queries, fragments and data payloads, then redact values submitted through fill/type.
  * @param {unknown} text @param {Iterable<string>} [secrets]
  */
 export function sanitizeDiagnosticText(text, secrets = []) {
-  return redactFillValues(String(text), secrets).replace(URL_IN_TEXT, withoutUrlSecrets).slice(0, TEXT_LIMIT);
+  return redactFillValues(String(text).replace(URL_IN_TEXT, withoutUrlSecrets), secrets).slice(0, TEXT_LIMIT);
 }
 
 /** The request URL form kept in diagnostics: scheme, host and path only. */

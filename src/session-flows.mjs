@@ -2,6 +2,7 @@
 // The session server owns serialization; this module only builds and runs nested session requests.
 import {mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {basename, dirname, extname, isAbsolute, resolve} from 'node:path';
+import {redactSessionJson, redactedErrorMessage} from './session-redaction.mjs';
 
 /** @typedef {'name' | 'text' | 'placeholder'} LabelSource */
 /** @typedef {{ref?: string, role?: string, label?: string, labelSource?: LabelSource, testId?: string, states?: Record<string, any>, children?: SemanticNode[]}} SemanticNode */
@@ -37,37 +38,6 @@ const E2E_ROLES = new Set([
   'separator', 'group', 'article', 'figure', 'form', 'status', 'alert', 'dialog', 'alertdialog', 'main',
   'navigation', 'banner', 'contentinfo', 'complementary', 'region',
 ]);
-
-/** @param {string} value */
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** @param {string} text @param {Iterable<string>} values */
-function redactText(text, values) {
-  const secrets = [...new Set([...values].filter(value => value.length > 0))].sort((a, b) => b.length - a.length);
-  if (!secrets.length) return text;
-  const pattern = new RegExp(secrets.map(escapeRegExp).join('|'), 'g');
-  return text.replace(pattern, '[redacted]');
-}
-
-/** @param {unknown} error @param {Iterable<string>} values */
-function redactedMessage(error, values) {
-  return redactText(error instanceof Error ? error.message : String(error), values);
-}
-
-/** @param {unknown} value @param {Iterable<string>} values */
-function redactedJson(value, values) {
-  if (typeof value === 'string') return redactText(value, values);
-  if (Array.isArray(value)) return value.map(item => redactedJson(item, values));
-  if (value && typeof value === 'object') {
-    /** @type {Record<string, unknown>} */
-    const copy = {};
-    for (const [key, child] of Object.entries(value)) copy[key] = redactedJson(child, values);
-    return copy;
-  }
-  return value;
-}
 
 /** @param {SemanticScreen} screen @param {(node: SemanticNode) => boolean} predicate */
 function flatten(screen, predicate = () => true) {
@@ -338,7 +308,7 @@ export function createFlows({project, tree, read, execute, parseSession, require
         const node = required(screen, query);
         return {role: query.role, label: query.label, ...(node.labelSource ? {labelSource: node.labelSource} : {})};
       } catch {
-        return {role: query.role, label: query.label, labelSource: 'name'};
+        return {role: query.role, label: query.label};
       }
     }
     const node = required(screen, query);
@@ -477,7 +447,7 @@ export function createFlows({project, tree, read, execute, parseSession, require
       try {
         args = secrets ? step.args.map(arg => substituteSecrets(arg, number, secretValues, secrets)) : [...step.args];
       } catch (error) {
-        throw new Error(redactedMessage(error, secretValues));
+        throw new Error(redactedErrorMessage(error, secretValues));
       }
       try {
         const parsed = parseSession(step.command, args);
@@ -489,10 +459,10 @@ export function createFlows({project, tree, read, execute, parseSession, require
         const result = await execute(parsed);
         results.push({step: number, command: step.command, result});
       } catch (error) {
-        throw new Error(`${kind} step ${number} (${step.command}) failed: ${redactedMessage(error, secretValues)}`);
+        throw new Error(`${kind} step ${number} (${step.command}) failed: ${redactedErrorMessage(error, secretValues)}`);
       }
     }
-    return results.map(entry => ({...entry, result: redactedJson(entry.result, secretValues)}));
+    return results.map(entry => ({...entry, result: redactSessionJson(entry.result, secretValues)}));
   }
 
   /** @param {string} file @param {string} kind */
@@ -829,7 +799,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
           const result = await execute(parseSession('fill', [...selectorArgs(field.query), field.value]));
           results.push({step: number, command: 'fill', result});
         } catch (error) {
-          throw new Error(`fill-form field ${number} failed: ${redactedMessage(error, values)}`);
+          throw new Error(`fill-form field ${number} failed: ${redactedErrorMessage(error, values)}`);
         }
         completed.push({step: number, command: 'fill', selector: stableQuery(field.query) ?? {}});
       }
@@ -840,7 +810,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
           results.push({step: results.length + 1, command: 'press', result});
           submitted = true;
         } catch (error) {
-          throw new Error(`fill-form submit failed: ${redactedMessage(error, values)}`);
+          throw new Error(`fill-form submit failed: ${redactedErrorMessage(error, values)}`);
         }
       }
       return {
@@ -848,7 +818,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
         filled: completed.length,
         submitted,
         fields: completed,
-        results: results.map(entry => ({...entry, result: redactedJson(entry.result, values)})),
+        results: results.map(entry => ({...entry, result: redactSessionJson(entry.result, values)})),
       };
     }
     if (request.name === 'record') {

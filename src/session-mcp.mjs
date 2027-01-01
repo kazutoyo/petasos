@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {redactedErrorMessage, redactSessionJson} from './session-redaction.mjs';
 
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const LATEST_PROTOCOL_VERSION = '2025-11-25';
@@ -300,55 +301,9 @@ const definitions = [
 const byName = new Map(definitions.map(definition => [definition.name, definition]));
 const listedTools = definitions.map(({name, title, description, inputSchema, annotations}) => ({name, title, description, inputSchema, annotations}));
 
-/** @param {string} text @param {string[]} secrets */
-function redactText(text, secrets) {
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    if (secret) text = text.split(secret).join('[redacted]');
-  }
-  return text;
-}
-
-/** @param {string} text @param {string[]} secrets */
-function redactTextPreservingRefs(text, secrets) {
-  return text.split(/(@e\d+)/g).map(part =>
-    /^@e\d+$/.test(part) && !secrets.includes(part) ? part : redactText(part, secrets)
-  ).join('');
-}
-
-/** @param {string} line @param {string[]} secrets */
-function redactDiffLine(line, secrets) {
-  return line.replace(/"(?:\\.|[^"\\])*"/g, (token, offset) => {
-    if (line[offset - 1] === '#') return token;
-    try {
-      return JSON.stringify(redactText(JSON.parse(token), secrets));
-    } catch {
-      return token;
-    }
-  });
-}
-
-const REDACTED_STRING_KEYS = new Set(['label', 'value', 'text', 'message', 'error', 'reason']);
-const REDACTED_LIST_KEYS = new Set(['unanswered', 'unsupported', 'omissions']);
-
-/** @param {unknown} value @param {string[]} secrets @param {string | undefined} [key] @returns {unknown} */
-function redactJson(value, secrets, key) {
-  if (typeof value === 'string') {
-    if (key === 'line') return redactDiffLine(value, secrets);
-    if (key !== undefined && REDACTED_STRING_KEYS.has(key)) return redactText(value, secrets);
-    if (key !== undefined && REDACTED_LIST_KEYS.has(key)) return redactTextPreservingRefs(value, secrets);
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(item => redactJson(item, secrets, key));
-  if (object(value)) {
-    return Object.fromEntries(Object.entries(value).map(([childKey, item]) => [childKey, redactJson(item, secrets, childKey)]));
-  }
-  return value;
-}
-
 /** @param {unknown} error @param {string[]} secrets */
 function safeErrorMessage(error, secrets) {
-  const raw = error instanceof Error ? error.message : String(error);
-  return redactTextPreservingRefs(raw, secrets).replace(/\s+$/, '').slice(0, 4000) || 'Session command failed';
+  return redactedErrorMessage(error, secrets).replace(/\s+$/, '').slice(0, 4000) || 'Session command failed';
 }
 
 /** @param {unknown} id @param {unknown} result */
@@ -452,7 +407,7 @@ export async function mcp(send, options = {}) {
       try {
         const result = await send(plan.command, plan.args);
         if (!object(result)) throw new Error('Invalid session response');
-        respond(id, toolSuccess(redactJson(result, plan.secrets)));
+        respond(id, toolSuccess(redactSessionJson(result, plan.secrets)));
       } catch (error) {
         respond(id, toolFailure(safeErrorMessage(error, plan.secrets)));
       }

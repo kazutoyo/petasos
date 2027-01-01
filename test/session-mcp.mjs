@@ -123,6 +123,18 @@ for (const secret of ['e', '1', 'id']) {
   assert.equal(content.unanswered[0], 'payload [redacted] at @e1');
 }
 
+result = await callTool('fill', {selector: {testId: 'password'}, value: 'alice@e1.com'});
+assert.equal(result.structuredContent.unanswered[0], 'payload [redacted] at @e1');
+assert.equal(result.structuredContent.nodes[0].ref, '@e1');
+assert.ok(!JSON.stringify(result).includes('alice@e1.com'));
+
+fillMode = 'error';
+result = await callTool('fill', {selector: {testId: 'password'}, value: 'p@e2ssword'});
+assert.equal(result.isError, true);
+assert.equal(result.content[0].text, 'Could not fill @e1 with [redacted]\n[redacted]');
+assert.ok(!JSON.stringify(result).includes('p@e2ssword'));
+fillMode = 'echo';
+
 fillMode = 'diff';
 result = await callTool('fill', {selector: {testId: 'password'}, value: 'e', diff: true});
 assert.deepEqual(result.structuredContent.changes, [
