@@ -197,11 +197,15 @@ petasos runs JavaScript and C++. It cannot run Swift, Objective-C, Kotlin or Jav
 <details>
 <summary><b>Modules with a mock</b></summary>
 
-- **Expo:** Apple Authentication, Application, Asset, Audio, Background Fetch, Background Task, Battery, Blur, Brightness, Calendar, Cellular, Clipboard, Constants, Contacts, Crypto, Device, Document Picker, Fetch, File System, Font, Haptics, Image, Image Picker, Intent Launcher, Keep Awake, Linear Gradient, Linking, Localization, Location, Media Library, Navigation Bar, Network, Notifications, Print, Router with native stacks and tabs, Screen Capture, Screen Orientation, Secure Store, Sensors, Sharing, Speech, Splash Screen, Status Bar, Store Review, Symbols, System UI, Task Manager, Tracking Transparency, UI, Updates, Video, Web Browser
+- **Expo:** Apple Authentication, Application, Asset, Audio, Background Fetch, Background Task, Battery, Blur, Brightness, Calendar, Cellular, Clipboard, Constants, Contacts, Crypto, Device, Document Picker, Fetch, File System, Font, Haptics, Image, Image Picker, Intent Launcher, Keep Awake, Linear Gradient, Linking, Localization, Location, Media Library, Navigation Bar, Network, Notifications, Print, Router with native stacks and tabs, Screen Capture, Screen Orientation, Secure Store, Sensors, Sharing, Speech, Splash Screen, SQLite (async subset), Status Bar, Store Review, Symbols, System UI, Task Manager, Tracking Transparency, UI, Updates, Video, Web Browser
 - **Community:** AsyncStorage, DateTimePicker, Device Info, Edge to Edge, Keyboard Controller, Lottie, NetInfo, Pager View, Safe Area Context, Screens, SVG
 - **React Native Firebase:** App, Analytics, Auth, Crashlytics, Messaging, Remote Config
 
-Not there yet, among others: Camera, Maps, Skia, SQLite, Stripe and WebView.
+React Native Skia 2.14 supports on-screen circles with solid fills, strokes, group opacity and Reanimated shared values. Hosts with native circle drawing also support normal blur masks. Older hosts draw the same geometry as paths and report omitted masks. Runtime effect compilation returns `null` so apps can use their fallback. This subset does not implement custom shaders, image factories, fonts or snapshots.
+
+Not there yet, among others: Camera, Maps, Stripe and WebView.
+
+Expo SQLite uses sql.js inside Hermes for async SQL execution, prepared statements, queries and transactions on a shared connection. Named databases are saved to virtual device storage when the last connection closes. Call `closeAsync()` before restarting to preserve writes. In-memory databases are private to each connection. Sync methods, exclusive connections, change listeners, extensions and encryption are unsupported.
 
 There is no hardware and no user data behind these mocks. A camera, a position, contacts or photos are reported as missing when the app uses them, also with the permission. The network is always a Wi-Fi connection.
 

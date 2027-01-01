@@ -29,8 +29,8 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     allowed.GroupView = '';
     Object.assign(fields, {presentationDragIndicator: ['visibility'], presentationDetents: ['detents'], presentationBackground: ['style']});
     events.PickerView = 'SelectionChange';
-    allowed.PickerView = 'selection onSelectionChange';
-    Object.assign(fields, {tag: ['tag'], pickerStyle: ['style']});
+    allowed.PickerView = 'label selection onSelectionChange';
+    Object.assign(fields, {tag: ['tag'], pickerStyle: ['style'], controlSize: ['size']});
   } else {
     events.ModalBottomSheetView = 'DismissRequest';
     allowed.ModalBottomSheetView = 'onDismissRequest showDragHandle skipPartiallyExpanded initialFullyExpanded properties scrimColor containerColor';
@@ -45,6 +45,8 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     if (ios && name === 'GroupView' && ['presentationDragIndicator', 'presentationDetents', 'presentationBackground'].includes(t)) mods[t] = m;
     else if (!ios && name === 'ColumnView' && t === 'fillMaxHeight') mods.fillHeight = true;
     else if (ios && name === picker && t === 'pickerStyle' && m.style === 'menu') mods.menu = true;
+    else if (ios && name === picker && t === 'pickerStyle' && m.style === 'segmented') mods.segmented = true;
+    else if (ios && name === picker && t === 'controlSize' && m.size === 'large') mods.large = true;
     else if (ios && name === picker && t === 'accessibilityLabel') mods.label = m.label;
     else if (!ios && name === 'TextFieldView' && ['menuAnchor', 'onVisibilityChanged'].includes(t)) mods[t] = true;
     else if (!ios && name === 'TextFieldView' && t === 'semantics') mods.label = m.contentDescription;
@@ -124,12 +126,34 @@ function expoUIPresentations({p, view, ios, kind, layout, read, fail, allowed, e
     p.controls.set(f, {props: {}, draw: []});
     return view.children(f);
   }
+  function segments(f, a, mods, control, content, maxW) {
+    const items = slot(content, 'content');
+    const height = mods.large ? 44 : 32;
+    const width = Math.min(maxW, p.device.width), step = width / items.length;
+    control.draw.push({path: p.box(0, 0, width, height, height / 2), fill: 0x33777777});
+    const parts = items.map((child, i) => {
+      const {a: item, mods: {tag, testID}} = read(child, 'picker');
+      if (kind(child) !== 'TextView' || tag == null) fail('PickerView.tag');
+      const selected = tag === a.selection, draw = [];
+      if (selected) draw.push({path: p.box(2, 2, step - 4, height - 4, height / 2 - 2), fill: 0xff666666});
+      draw.push({text: item.text, size: 15, color: 0xffffffff, rect: [0, 0, step, height]});
+      const id = testID ?? item.testID;
+      const props = {...(id != null && {testID: id}), role: 'button', accessibilityLabel: item.text, accessibilityState: {selected}};
+      p.controls.set(child, {props, draw, press() {
+        if (!selected) view.emit(f, 'selectionChange', {selection: tag});
+        return true;
+      }});
+      return {f: child, x: step * i, y: 0, width: step, height, parts: []};
+    });
+    return {f, width, height, parts: [{f: content, x: 0, y: 0, width, height, parts}]};
+  }
   function menu({f, a, mods}, control, children, maxW) {
     const {props, draw} = control, parts = [], options = [];
     const id = f.stateNode.canonical;
     let s = selections.get(id);
     if (!s) selections.set(id, s = {open: false});
     const menu = children[1];
+    if (ios && mods.segmented && children.length === 1) return segments(f, a, mods, control, children[0], maxW);
     if (children.length !== 2) fail(picker + '.children');
     let label, open, dismiss;
     if (ios) {

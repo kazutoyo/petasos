@@ -58,6 +58,7 @@
     }
     return null;
   }
+  p.svg = {ellipse, parseColor};
   const opacity = v => {
     if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
     if (typeof v === 'string') {
@@ -73,15 +74,82 @@
     const n = Number(v);
     return Number.isFinite(n) ? n : fallback;
   };
-  // ponytail: fills with gradients and patterns, clip paths, masks, text and filters are left out.
-  const paint = (brush, color) => {
-    if (typeof brush === 'string' && brush.trim().toLowerCase() === 'currentcolor') return parseColor(color);
-    if (typeof brush === 'number' || typeof brush === 'string') return parseColor(brush);
-    if (brush?.type === 2) return parseColor(color);
-    if (brush?.type === 0) return parseColor(brush.payload);
-    return null;
+  // Gradients live in Defs. The prebuilt host cannot clip a shader to an arbitrary path, so
+  // path fills use the gradient's midpoint color; circular radial fills are approximated with rings.
+  const mixChannel = (a, b, t, shift) => Math.round((a >>> shift & 255) + (((b >>> shift & 255) - (a >>> shift & 255)) * t));
+  const mixColor = (a, b, t) => ((mixChannel(a, b, t, 24) << 24) | (mixChannel(a, b, t, 16) << 16) | (mixChannel(a, b, t, 8) << 8) | mixChannel(a, b, t, 0)) >>> 0;
+  function stopsOf(def) {
+    const flat = Array.isArray(def?.gradient) ? def.gradient : [], stops = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      const offset = finite(flat[i], NaN), color = Number(flat[i + 1]) >>> 0;
+      if (Number.isFinite(offset)) stops.push({offset: Math.max(0, Math.min(1, offset)), color});
+    }
+    return stops.sort((a, b) => a.offset - b.offset);
+  }
+  function sampleStops(stops, at) {
+    if (!stops.length) return null;
+    if (at <= stops[0].offset) return stops[0].color;
+    for (let i = 1; i < stops.length; i++) {
+      if (at <= stops[i].offset) {
+        const before = stops[i - 1], after = stops[i], span = after.offset - before.offset;
+        return span <= 0 ? after.color : mixColor(before.color, after.color, (at - before.offset) / span);
+      }
+    }
+    return stops[stops.length - 1].color;
+  }
+  const gradientFor = (brush, defs) => {
+    const def = typeof brush?.brushRef === 'string' ? defs?.[brush.brushRef] : null;
+    if (!def) return null;
+    const stops = stopsOf(def);
+    if (!stops.length) return null;
+    return {def, stops, midpoint: sampleStops(stops, 0.5)};
   };
-  function shape(f, inherited, matrix, alpha, w, h, out) {
+  const paint = (brush, color, defs) => {
+    if (typeof brush === 'string' && brush.trim().toLowerCase() === 'currentcolor') return {color: parseColor(color)};
+    if (typeof brush === 'number' || typeof brush === 'string') return {color: parseColor(brush)};
+    if (brush?.type === 2) return {color: parseColor(color)};
+    if (brush?.type === 0) return {color: parseColor(brush.payload)};
+    if (brush?.type === 1) {
+      const gradient = gradientFor(brush, defs);
+      return gradient ? {color: gradient.midpoint, gradient} : {color: null};
+    }
+    return {color: null};
+  };
+  function radialCircleOps(props, gradient, matrix, alpha, w, h, fillOpacity) {
+    const r = number(props.r, Math.hypot(w, h) / Math.SQRT2), cx = number(props.cx, w), cy = number(props.cy, h);
+    if (!(r > 0)) return [];
+    const def = gradient.def, userSpace = Number(def.gradientUnits) === 1;
+    const left = cx - r, top = cy - r;
+    const gx = userSpace ? number(def.cx, w) : left + number(def.cx, r * 2);
+    const gy = userSpace ? number(def.cy, h) : top + number(def.cy, r * 2);
+    const grx = userSpace ? number(def.rx ?? def.r, Math.hypot(w, h) / Math.SQRT2) : number(def.rx ?? def.r, r * 2);
+    const gry = userSpace ? number(def.ry ?? def.rx ?? def.r, Math.hypot(w, h) / Math.SQRT2) : number(def.ry ?? def.rx ?? def.r, r * 2);
+    if (!(grx > 0) || !(gry > 0)) return [];
+    // When the gradient ellipse does not match the source circle, fall back to the midpoint fill so we never paint outside it.
+    const matchesCircle = Math.abs(gx - cx) <= 1e-3 && Math.abs(gy - cy) <= 1e-3 && Math.abs(grx - r) <= 1e-3 && Math.abs(gry - r) <= 1e-3;
+    if (!matchesCircle) {
+      return (gradient.midpoint >>> 24) > 0
+        ? [{path: ellipse(cx, cy, r, r), matrix, alpha, fill: gradient.midpoint, fillOpacity}]
+        : [];
+    }
+    const rings = [], count = 28;
+    for (let i = 0; i < count - 1; i++) {
+      const outer = 1 - i / (count - 1), inner = 1 - (i + 1) / (count - 1);
+      const sampled = sampleStops(gradient.stops, outer);
+      if ((sampled >>> 24) === 0) continue;
+      const outerPath = ellipse(gx, gy, grx * outer, gry * outer);
+      const innerPath = inner > 0 ? ellipse(gx, gy, grx * inner, gry * inner) : '';
+      if (outerPath) rings.push({path: outerPath + innerPath, matrix, alpha, fill: sampled, fillOpacity, ...(innerPath && {evenOdd: true})});
+    }
+    return rings;
+  }
+  function strokeProps(own, stroke, w) {
+    const {strokeDasharray: dash} = own;
+    const out = {stroke, strokeOpacity: opacity(own.strokeOpacity), width: number(own.strokeWidth ?? 1, w), cap: own.strokeLinecap ?? 0, join: own.strokeLinejoin ?? 0, miter: own.strokeMiterlimit ?? 4};
+    if (dash?.length) Object.assign(out, {dash: dash.map(d => number(d, w)), dashOffset: finite(own.strokeDashoffset, 0)});
+    return out;
+  }
+  function shape(f, inherited, matrix, alpha, w, h, out, defs) {
     const props = view.props(f), own = {...inherited};
     if (props.display === 'none') return;
     for (const name of INHERITED) if (props.propList?.includes(name) || (name === 'color' && props.color != null)) own[name] = props[name];
@@ -89,14 +157,19 @@
     alpha *= props.opacity ?? 1;
     const path = shapes[f.type]?.(props, w, h);
     if (path) {
-      const fill = paint(own.fill, own.color), stroke = paint(own.stroke, own.color), {strokeDasharray: dash} = own;
-      const op = {path, matrix, alpha, evenOdd: Number(own.fillRule === 0)};
-      if (fill != null) Object.assign(op, {fill, fillOpacity: opacity(own.fillOpacity)});
-      if (stroke != null) Object.assign(op, {stroke, strokeOpacity: opacity(own.strokeOpacity), width: number(own.strokeWidth ?? 1, w), cap: own.strokeLinecap ?? 0, join: own.strokeLinejoin ?? 0, miter: own.strokeMiterlimit ?? 4});
-      if (dash?.length) Object.assign(op, {dash: dash.map(d => number(d, w)), dashOffset: finite(own.strokeDashoffset, 0)});
-      if (fill != null || stroke != null) out.push(op);
+      const fillPaint = paint(own.fill, own.color, defs), strokePaint = paint(own.stroke, own.color, defs);
+      const fill = fillPaint.color, stroke = strokePaint.color, fillOpacity = opacity(own.fillOpacity);
+      if (f.type === 'RNSVGCircle' && fillPaint.gradient?.def?.type === 'RNSVGRadialGradient') {
+        out.push(...radialCircleOps(props, fillPaint.gradient, matrix, alpha, w, h, fillOpacity));
+        if (stroke != null) out.push({path, matrix, alpha, ...strokeProps(own, stroke, w)});
+      } else {
+        const op = {path, matrix, alpha, evenOdd: Number(own.fillRule === 0)};
+        if (fill != null) Object.assign(op, {fill, fillOpacity});
+        if (stroke != null) Object.assign(op, strokeProps(own, stroke, w));
+        if (fill != null || stroke != null) out.push(op);
+      }
     }
-    if (f.type === 'RNSVGGroup') for (const child of view.children(f)) shape(child, own, matrix, alpha, w, h, out);
+    if (f.type === 'RNSVGGroup') for (const child of view.children(f)) shape(child, own, matrix, alpha, w, h, out, defs);
   }
   draws[ios ? 'RNSVGSvgView' : 'RNSVGSvgViewAndroid'] = f => {
     const props = view.props(f), {width, height} = size(f), out = [];
@@ -109,8 +182,15 @@
       const place = (at, room) => (at === 'Min' ? 0 : at === 'Max' ? room : room / 2);
       matrix = [sx, 0, 0, sy, place(align.slice(1, 4), width - w * sx) - minX * sx, place(align.slice(5, 8), height - h * sy) - minY * sy];
     }
+    const defs = Object.create(null);
+    const collect = node => {
+      const a = view.props(node);
+      if ((node.type === 'RNSVGLinearGradient' || node.type === 'RNSVGRadialGradient') && typeof a.name === 'string') defs[a.name] = {...a, type: node.type};
+      for (const child of view.children(node)) collect(child);
+    };
+    for (const child of view.children(f)) collect(child);
     const start = {fill: 0xff000000, color: parseColor(props.color) ?? 0xff000000};
-    for (const child of view.children(f)) shape(child, start, matrix, 1, w, h, out);
+    for (const child of view.children(f)) shape(child, start, matrix, 1, w, h, out, defs);
     return out;
   };
 })();

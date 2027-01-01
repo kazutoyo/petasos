@@ -28,18 +28,29 @@ function attach(source, code) {
 }
 
 try {
-  const prebuilt = existsSync(join(rn, 'prebuilt.json'));
+  const libraries = process.env.REGRESSION_LIBRARIES === '1';
+  const native = join(app, 'native');
+  const prebuilt = !libraries && existsSync(join(rn, 'prebuilt.json'));
   if (prebuilt) run('node_modules/.bin/tsc', ['--ignoreConfig', '--allowJs', '--noCheck', '--jsx', 'react',
     '--module', 'commonjs', '--target', 'es2020', '--outDir', dir, join(app, 'App.js')]);
-  for (const platform of ['ios', 'android']) {
+  for (const platform of process.env.REGRESSION_PLATFORM ? [process.env.REGRESSION_PLATFORM] : ['ios', 'android']) {
+    if (!['ios', 'android'].includes(platform)) throw Error('Expected ios or android');
     const js = join(dir, platform + '.js');
-    if (prebuilt) {
+    const assets = join(dir, platform + '-assets');
+    if (libraries) {
+      execFileSync(join(native, 'node_modules/.bin/expo'), ['export:embed', '--platform', platform,
+        '--dev', 'false', '--minify', 'false', '--entry-file', 'index.js', '--max-workers', '2',
+        '--bundle-output', js, '--assets-dest', assets], {
+        cwd: native, stdio: 'inherit', env: {...process.env, EXPO_NO_TELEMETRY: '1'},
+      });
+    } else if (prebuilt) {
       const example = readFileSync(join(rn, 'bundles', 'index-' + platform + '.js'), 'utf8');
       writeFileSync(js, attach(example, readFileSync(join(dir, 'App.js'), 'utf8')));
     } else {
       run('scripts/bundle.sh', ['adapters/e2e/regression/index.js', platform, js]);
     }
-    execFileSync(process.execPath, ['src/pack.mjs', platform, js, join(dir, platform + '.hbc'), '--modules=core'],
+    execFileSync(process.execPath, ['src/pack.mjs', platform, js, join(dir, platform + '.hbc'),
+      ...(libraries ? ['--app=' + native, '--assets=' + assets] : ['--modules=core'])],
       {cwd: root, stdio: 'inherit'});
   }
   execFileSync(join(root, 'node_modules/.bin/e2e'), ['run', ...process.argv.slice(2)], {

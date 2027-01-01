@@ -40,7 +40,9 @@
     "typecheck": "tsc --noEmit",
     "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs",
     "test:regression": "node test/regression-comparison.mjs && node adapters/e2e/regression/run.mjs",
-    "test:device": "node adapters/e2e/regression/compare.mjs"
+    "test:device": "node adapters/e2e/regression/compare.mjs",
+    "test:libraries": "REGRESSION_LIBRARIES=1 node adapters/e2e/regression/run.mjs",
+    "benchmark": "node adapters/e2e/regression/benchmark.mjs"
   },
   "peerDependencies": {
     "@e2e-dev/core": "^0.25.0 || ^0.26.0",
@@ -61,5 +63,8 @@
     "@e2e-dev/core": {
       "optional": true
     }
+  },
+  "dependencies": {
+    "sql.js": "1.13.0"
   }
 }

@@ -73,7 +73,7 @@ if (platform === 'ios' && existsSync(join(system, 'SFNS.ttf'))) {
   fonts.push(join(android, 'NotoSerif-Regular.ttf'), fallback);
 }
 const appFonts = appDir ? discoverAppFonts(appDir, /** @type {'ios' | 'android'} */ (platform)).entries : [];
-const prelude = [...resolvedModules.files.map(f => join(src, f)), ...mocks].map(f => readFileSync(f, 'utf8'));
+const prelude = resolvedModules.files.map(f => join(src, f)).map(f => readFileSync(f, 'utf8'));
 // React Native names a bundled file by its path in the assets directory.
 const assetsDir = assetsDirRaw ? resolve(assetsDirRaw) : null;
 const assets = Object.fromEntries((assetsDir ? readdirSync(assetsDir, {recursive: true, encoding: 'utf8'}) : []).filter(f => /\.\w+$/.test(f)).map(f => ['file://' + f, join(assetsDir ?? '', f)]));
@@ -91,6 +91,15 @@ function looksMinified(source) {
   const longChars = lines.reduce((sum, l) => sum + (l.length > 1000 ? l.length : 0), 0);
   return avg > 400 || longChars / source.length > 0.7;
 }
+// Hermes has no WebAssembly. Only include the asm.js engine in apps using ExpoSQLite.
+if (resolvedModules.ids.includes('expo') && bundleSource.includes('ExpoSQLite')) {
+  const engine = readFileSync(new URL(import.meta.resolve('sql.js/dist/sql-asm.js')), 'utf8');
+  const adapter = readFileSync(join(src, 'expo/sqlite.js'), 'utf8');
+  // The React Native console is installed after the prelude.
+  prelude.push('(function(module, exports, define, process, console) {', engine, adapter,
+    '})(undefined, undefined, undefined, undefined, {log() {}, warn() {}, error() {}});');
+}
+prelude.push(...mocks.map(f => readFileSync(f, 'utf8')));
 const minified = looksMinified(bundleSource);
 if (minified) {
   console.error(`petasos: warning: ${bundle} looks minified. Caught lookups of missing native modules (getEnforcing / requireNativeModule) cannot be detected reliably in minified bundles; bundle with --minify false.`);

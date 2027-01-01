@@ -100,7 +100,8 @@
   function screenshot(path) {
     const drawing = (globalThis.__petasosDrawing = ios ? {layerShadows: true} : {});
     for (const [tag, f] of byTag ?? []) {
-      const operations = draws[f.type]?.(f);
+      const css = petasos.cssBackground?.(f), own = draws[f.type]?.(f);
+      const operations = css || own?.length ? [...css ? [css] : [], ...own ?? []] : own;
       if (redactSecureFields && isInput(f) && inputProps(f).secureTextEntry) {
         // Paint inside the field so ancestor clipping, opacity and modal order still apply.
         // The canvas already applies the transform. Use the untransformed layout size.
@@ -415,6 +416,7 @@
       if (tag === surface) { fiberRoot = root; byTag = null; committed = true; }
     },
     onCommitFiberUnmount(_, f) {
+      if (f.type === 'SkiaPictureView') petasos.releaseSkiaView?.(propsOf(f).nativeID);
       if (!globalThis.__petasosUI || !fiberAdapter.isHost(f) || !f.stateNode) return;
       fiberAdapter.assertHostShape(f);
       const p = propsOf(f);
@@ -772,7 +774,7 @@
     flush();
     return find(tag);
   }
-  petasos.view = {style: styleOf, find: tag => find(tag), within, children: f => [...children(f)], tag: tagOf, props: propsOf, rect: f => rectOf(f), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
+  petasos.view = {style: styleOf, find: tag => find(tag), within, children: f => [...children(f)], tag: tagOf, props: propsOf, rect: (f, includeTransform = true) => rectOf(f, undefined, includeTransform), emit: (f, type, payload, category = DISCRETE) => host.enqueueNativeEvent(f.stateNode.node, type, {target: tagOf(f), ...payload}, category)};
   petasos.frame = FRAME;
   const hidden = f => { const p = parentView(f); return p && covers[p.type]?.(p)?.has(tagOf(f)); };
   petasos.hidden = f => { for (; f; f = parentView(f)) if (hidden(f)) return true; return false; };

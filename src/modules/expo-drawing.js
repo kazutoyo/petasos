@@ -2,7 +2,7 @@
 (() => {
   const p = globalThis.__petasos, {view, views, draws, box} = p;
   const {sourceOf, bind: image} = p.image;
-  const size = f => { const {width, height} = view.rect(f); return {width, height, rect: [0, 0, width, height]}; };
+  const size = f => { const {width, height} = view.rect(f, false); return {width, height, rect: [0, 0, width, height]}; };
 
   // ponytail: expo-image shows an image at once instead of fading it in, and ignores `placeholder` and `contentPosition`.
   const EXPO_IMAGE = 'ViewManagerAdapter_ExpoImage';
@@ -37,6 +37,17 @@
     return [{image: symbol ? `${uri}:${Math.min(width, height)}:0` : uri, rect, fit: contentFit, ...(tintColor != null && {tint: tintColor}), ...(blurRadius > 0 && {blur: blurRadius})}];
   };
 
+  (p.viewConfigs ??= Object.create(null)).ExpoGlassEffect = view => ({
+    validAttributes: view === 'GlassContainer' ? {spacing: true} : {
+      glassEffectStyle: true, tintColor: true, isInteractive: true, colorScheme: true,
+    },
+    directEventTypes: {},
+  });
+  p.viewConfigs.SymbolModule = () => ({
+    validAttributes: {name: true, weight: true, scale: true, resizeMode: true, type: true, colors: true, tint: true, animated: true, animationSpec: true},
+    directEventTypes: {},
+  });
+
   // expo-symbols. UIKit's font weights; a symbol without a tint has the system blue.
   // ponytail: one color for every `type`, no `scale`, no effects, and the `resizeMode`s that only place a symbol fit it instead.
   const WEIGHTS = {ultraLight: -0.8, thin: -0.6, light: -0.4, medium: 0.23, semibold: 0.3, bold: 0.4, heavy: 0.56, black: 0.62};
@@ -57,6 +68,30 @@
     return [{path: box(0, 0, width, height), backdrop: intensity / 4, fill: /dark/i.test(tint) ? 0xbf191919 : 0x99f5f5f5, fillOpacity: intensity / 100}];
   };
 
-  // Only the material behind the children is missing.
-  p.plain.add('ViewManagerAdapter_ExpoGlassEffect_GlassView').add('ViewManagerAdapter_ExpoGlassEffect_GlassContainer');
+  const color = value => {
+    if (typeof value === 'number') return value >>> 0;
+    if (typeof value !== 'string') return null;
+    const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value.trim())?.[1];
+    if (!hex) return null;
+    const full = hex.length <= 4 ? [...hex].map(c => c + c).join('') : hex, n = parseInt(full, 16);
+    return full.length === 8 ? n >>> 0 : (0xff000000 | n) >>> 0;
+  };
+  // Liquid Glass is a blurred material with a translucent wash, not an empty transparent view.
+  draws.ViewManagerAdapter_ExpoGlassEffect_GlassView = f => {
+    const {width, height} = size(f), props = view.props(f), style = view.style(props);
+    if (!(width > 0) || !(height > 0)) return null;
+    const glass = typeof props.glassEffectStyle === 'string' ? props.glassEffectStyle : props.glassEffectStyle?.style ?? 'regular';
+    if (glass === 'none') return null;
+    const scheme = props.colorScheme == null || props.colorScheme === 'auto' ? p.device.colorScheme : props.colorScheme;
+    const dark = scheme === 'dark';
+    const wash = color(props.tintColor) ?? (dark ? glass === 'clear' ? 0x55101828 : 0xd8101828 : glass === 'clear' ? 0x30ffffff : 0x7affffff);
+    const radius = Math.max(0, Math.min(Number(style.borderRadius) || 0, width / 2, height / 2));
+    const path = box(0, 0, width, height, radius);
+    return [
+      {path, backdrop: glass === 'clear' ? 5 : 10},
+      {path, fill: wash},
+      {path, stroke: dark ? 0x38ffffff : 0x66ffffff, width: 0.7},
+    ];
+  };
+  p.plain.add('ViewManagerAdapter_ExpoGlassEffect_GlassContainer');
 })();

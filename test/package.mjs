@@ -56,6 +56,18 @@ try {
 
   // The app decides whether the host fits.
   assert.equal(petasos(['doctor']).status, 0);
+  // Earthcolor uses Nitro 0.37.2 with the SDK 58 host. Keep the exception directional.
+  const nitro = 'react-native-nitro-modules';
+  const nitroFile = 'node_modules/' + nitro + '/package.json';
+  write('package.json', JSON.stringify({private: true, type: 'module', dependencies: {[nitro]: '*'}}));
+  write(nitroFile, JSON.stringify({version: '0.37.2'}));
+  const supported = petasos(['doctor'], {PETASOS_RN: host});
+  assert.equal(supported.status, 0, output(supported));
+  assert.match(supported.stdout, /react-native-nitro-modules 0\.37\.2 runs on the C\+\+ of 0\.37\.1/);
+  write(nitroFile, JSON.stringify({version: '0.37.3'}));
+  assert.equal(petasos(['doctor'], {PETASOS_RN: host}).status, 1);
+  rmSync(join(dir, nitroFile));
+  write('package.json', '{"private": true, "type": "module", "dependencies": {"react-native": "*"}}');
   write('node_modules/react-native-worklets/package.json', '{"version": "0.0.1", "exports": {}}');
   assert.match(petasos(['doctor']).stdout, /note  react-native-worklets/); // hoisted from another app
   write('package.json', '{"private": true, "type": "module", "dependencies": {"react-native": "*", "react-native-worklets": "*"}}');

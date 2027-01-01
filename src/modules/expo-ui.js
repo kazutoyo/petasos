@@ -140,6 +140,7 @@ function installExpoUI() {
     for (const key in a) {
       if (a[key] == null || keys.includes(key)) continue;
       if (ios && [dataList, 'ListForEachView'].includes(name) && ['deleteEnabled', 'moveEnabled'].includes(key) && !a[key]) continue;
+      if (ios && name === 'HostView' && ['seedColor', 'colorScheme'].includes(key)) { p.omit('ExpoUI.HostView.' + key); continue; }
       if (name === 'HostView' && ['fitContentsVertical', 'fitContentsHorizontal'].includes(key) && !a[key]) continue;
       fail(name + '.' + key);
     }

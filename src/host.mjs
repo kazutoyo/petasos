@@ -20,7 +20,7 @@ export function isTestedReactNative(version) {
 }
 export const TRACKED_PACKAGES = [
   'react-native', 'expo', 'expo-modules-core', 'expo-router', 'expo-constants', 'expo-device', 'expo-application',
-  'expo-file-system', 'expo-secure-store', 'expo-location', 'expo-notifications', 'expo-clipboard', 'expo-crypto',
+  'expo-file-system', 'expo-sqlite', 'expo-secure-store', 'expo-location', 'expo-notifications', 'expo-clipboard', 'expo-crypto',
   'expo-font', 'expo-haptics', 'expo-image', 'expo-image-picker', 'expo-linking', 'expo-localization', 'expo-network',
   'expo-splash-screen', 'expo-status-bar', 'expo-audio', 'expo-video', 'expo-web-browser', '@expo/ui',
   'react-native-screens', 'react-native-safe-area-context', 'react-native-gesture-handler', 'react-native-reanimated',

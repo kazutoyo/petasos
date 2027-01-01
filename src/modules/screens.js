@@ -136,7 +136,7 @@
   draws.RNSScreen = draws.RNSModalScreen = f => {
     const modal = ios && MODAL.includes(view.props(f).stackPresentation);
     if (!isSheet(f)) return modal ? [{scrim: 0, raise: 1}] : null;
-    const dark = isDark(f), {width} = view.rect(f), dims = (view.props(f).sheetLargestUndimmedDetent ?? -1) < 0;
+    const dark = isDark(f), {width} = view.rect(f, false), dims = (view.props(f).sheetLargestUndimmedDetent ?? -1) < 0;
     return [{scrim: !dims ? 0 : !ios ? 0x4d000000 : dark ? 0x7a000000 : 0x33000000, raise: Number(ios)},
       ...(ios && view.props(f).sheetGrabberVisible ? [{path: p.box(width / 2 - 28, 5, 59, 4.5, 2.25), fill: dark ? 0xff54545b : 0xffc4c4c7, over: 1}] : [])];
   };
