@@ -10,6 +10,7 @@ import {discoverAppFonts} from './app-fonts.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
 import {createOpenActionsFile, parseOpenArgs, selectFinalScreenshot} from './open-actions.mjs';
 import {resolveModules} from './resolve-modules.mjs';
+import {outputMode, RELOAD_EXIT_CODE, sessionBuildPath, sessionName, sessionRunFlags} from './session-lifecycle.mjs';
 
 const src = import.meta.dirname;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -78,7 +79,7 @@ function platformOf({platform = defaultPlatform}) {
   if (!['ios', 'android'].includes(platform)) throw new Error('--platform is ios or android');
   return platform;
 }
-/** @param {string} command @param {string[]} args @param {{quiet?: boolean, cwd?: string, env?: NodeJS.ProcessEnv}} [opts] */
+/** @param {string} command @param {string[]} args @param {{quiet?: boolean, cwd?: string, env?: NodeJS.ProcessEnv, stdio?: import('node:child_process').StdioOptions}} [opts] */
 const child = (command, args, {quiet, ...more} = {}) => new Promise((done, fail) => {
   const p = spawn(command, args, {stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit', ...more});
   let out = '', stdout = '';
@@ -166,10 +167,10 @@ export async function build(...args) {
 }
 
 // Opens the app, and goes on where a test would fail.
-/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>, actions?: import('./open-actions.mjs').OpenAction[]}} [extra] */
-async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps, actions = []} = {}) {
+/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>, serve?: boolean, session?: string, output?: string, semantic?: boolean, interactive?: boolean, json?: boolean, bundlePath?: string, actions?: import('./open-actions.mjs').OpenAction[]}} [extra] */
+async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps, serve, session = 'default', output = 'full', semantic, interactive, json, bundlePath, actions = []} = {}) {
   const shots = join(project, 'build/shots'), picture = join(project, 'build', platform + '.png');
-  for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
+  if (!serve) for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
   const actionHandoff = actions.length ? createOpenActionsFile(actions) : null;
   try {
     /** @type {NodeJS.ProcessEnv} */
@@ -179,7 +180,15 @@ async function explore(project, platform, tester, link = '', {deviceEnv, clock, 
     if (clock !== undefined) env.PETASOS_CLOCK = clock;
     if (initialProps !== undefined) env.PETASOS_INITIAL_PROPS = JSON.stringify(initialProps);
     if (actionHandoff) env.PETASOS_OPEN_ACTIONS_FILE = actionHandoff.file;
-    const {out, code} = await child(process.execPath, [join(src, 'run.mjs'), tester, join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet', '--shots=' + shots], {quiet: true, env});
+    const runner = [join(src, 'run.mjs'), tester, bundlePath ?? join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet'];
+    if (interactive) runner.push('--interactive');
+    if (serve) {
+      runner.push(...sessionRunFlags(session, output));
+      const {code} = await child(process.execPath, [...runner, '--serve', ...(json ? ['--json'] : [])], {env, stdio: ['ignore', 'inherit', 'inherit', 'ipc']});
+      return {failed: !!code, code, out: '', picture};
+    }
+    if (semantic || interactive) runner.push('--semantic');
+    const {out, code} = await child(process.execPath, [...runner, '--shots=' + shots], {quiet: true, env});
     const lines = out.split('\n');
     const parseReport = candidate => {
       if (!candidate) return undefined;
@@ -191,7 +200,7 @@ async function explore(project, platform, tester, link = '', {deviceEnv, clock, 
     if (last) renameSync(join(shots, last), picture);
     rmSync(shots, {recursive: true, force: true});
     if (parsed) delete parsed.__petasosReport;
-    return {out, picture, ...parsed, failed: !!code || !parsed};
+    return {out, picture, ...parsed, failed: !!code || !parsed, code};
   } finally {
     actionHandoff?.cleanup();
   }
@@ -202,7 +211,7 @@ function summarizeLog(message) {
   const summary = parts[0].endsWith(':') && parts[1] ? `${parts[0]} ${parts[1]}` : parts[0];
   return summary.slice(0, 300);
 }
-function tell(project, platform, {out, picture, unsupported = [], empty = [], omissions = [], unanswered = [], logs = [], logsDropped = 0, unhandledRejections = [], failed}, {json = false, hasActions = false} = {}) {
+function tell(project, platform, {out, picture, unsupported = [], empty = [], omissions = [], unanswered = [], logs = [], logsDropped = 0, unhandledRejections = [], semanticTree, failed}, {json = false, hasActions = false} = {}) {
   const app = dirname(project);
   const screenLines = out.split('\n').filter(l => l && !l.startsWith('{'));
   if (json) {
@@ -219,11 +228,12 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], om
       ...(logsDropped && {logsDropped}),
       unhandledRejections,
       screen: screenLines,
+      semanticTree,
     }, null, 2));
     return !failed && !unsupported.length;
   }
   console.log(`\nWhat is on the ${platform} screen:\n`);
-  console.log(screenLines.slice(0, 60).map(l => '  ' + l).join('\n'));
+  console.log(screenLines.slice(0, semanticTree ? undefined : 60).map(l => '  ' + l).join('\n'));
   if (failed) console.log(hasActions ? '\nThe open actions did not finish. The reason is above.' : '\nThe app did not open. The reason is above.');
   if (existsSync(picture)) console.log(`\nScreenshot: ${relative(app, picture)}`);
   if (logs.length) {
@@ -237,8 +247,14 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], om
   if (unsupported.length) console.log(`\nThe app used this, and petasos has no mock for it. The screen may differ from a phone, and tests fail, until ${relative(app, join(project, 'mocks.js'))} has one:\n${unsupported.map(u => '  ' + u).join('\n')}`);
   return !failed && !unsupported.length;
 }
-export async function open(...args) {
-  const {rest: [link, more], actions, 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = parseOpenArgs(args);
+export const open = (...args) => launch(false, args);
+export const startSession = (...args) => launch(true, args);
+async function launch(serve, args) {
+  const {rest: [link, more], actions, output, session: requestedSession, semantic, interactive, 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = parseOpenArgs(args);
+  if (!serve && requestedSession !== undefined) throw new Error('--session is only valid with serve');
+  if (!serve && output !== undefined) throw new Error('--output is only valid with serve');
+  const session = sessionName(requestedSession);
+  const mode = serve ? outputMode(output) : undefined;
   if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) {
     throw new Error('usage: petasos open [link, such as myapp://settings] [--fill <target> <value>] [--tap <target>] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]');
   }
@@ -258,8 +274,20 @@ export async function open(...args) {
   const deviceEnv = explicitDevice ? mergeDeviceEnvs(inheritedDevice, explicitDevice, {platform}) : undefined;
   const normalizedClock = resolveClockOption(clock);
   const hostInfo = await host(dirname(project), {allowMismatch});
-  await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules});
-  if (!tell(project, platform, await explore(project, platform, hostInfo.tester, link, {deviceEnv, clock: normalizedClock, initialProps, actions}), {json: !!json, hasActions: actions.length > 0})) process.exitCode = 1;
+  const bundlePath = serve ? sessionBuildPath(project, platform, session) : undefined;
+  let reloaded = false;
+  /** @type {any} */
+  let result;
+  for (;;) {
+    await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules, outPath: bundlePath});
+    const launchActions = reloaded ? [] : actions;
+    result = await explore(project, platform, hostInfo.tester, link, {
+      deviceEnv, clock: normalizedClock, initialProps, actions: launchActions, serve, session, output: mode, semantic, interactive, json, bundlePath,
+    });
+    if (!serve || result.code !== RELOAD_EXIT_CODE) break;
+    reloaded = true;
+  }
+  if (serve ? result.failed : !tell(project, platform, result, {json: !!json, hasActions: actions.length > 0})) process.exitCode = 1;
 }
 
 const templates = {

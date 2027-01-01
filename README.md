@@ -130,6 +130,54 @@ After a change to a screen or a flow, run `npx petasos open`, or `npx petasos op
 
 The skills also cover filling in native modules from their source, and tell the agent not to invent what native code answers. Review those answers yourself, because a wrong one can hide a problem.
 
+### Explore a running app
+
+Run `npx petasos serve` in the app directory. It prints the first semantic tree and keeps the app running in that terminal. In another terminal in the same directory, use the refs shown for your app.
+
+```bash
+npx petasos snapshot -i
+npx petasos fill @e1 me@example.com
+npx petasos fill @e2 demo-password
+npx petasos key Enter
+npx petasos keyboard dismiss
+npx petasos press @e3
+npx petasos advance 900
+npx petasos swipe 200 650 200 250 --duration 250
+npx petasos back
+npx petasos screenshot login.png
+npx petasos diff snapshot
+npx petasos snapshot --json
+npx petasos close
+```
+
+Use `npx petasos diff snapshot` to see removed (`-`) and added (`+`) lines since the last `serve`, explicit `snapshot` or `diff snapshot`. Automatic snapshots after actions leave the baseline intact. Add `-i` to compare controls on both screens or `--json` for a `changes` array with `type` and `line`.
+
+Each action prints the updated tree. Add `-i` for controls only (including disabled controls) or `--json` for structured output. `tap` is an alias for `press`. Virtual time pauses between commands. Actions advance it by 32 ms after input. Use `advance` for timers and transitions (0–60000 ms per call).
+
+`swipe` uses logical coordinates inside the viewport, with a duration of 1–5000 ms (300 ms by default). `back` performs the platform back action and fails when there is nowhere to go. `keyboard dismiss` closes the software keyboard, and `key Enter` or `key Backspace` sends that key to the focused input.
+
+`npx petasos screenshot [path.png]` saves a PNG without advancing virtual time or changing the diff baseline. The default session writes `petasos/build/session.png`. Named sessions use separate filenames. A relative path starts from the directory where the command runs. In sessions, secure text entries are masked in screenshots, while ordinary visible text still appears.
+
+Refs belong to one session. Read the latest tree after navigation or label changes. Use `serve --session alpha` and append `--session alpha` to commands to run independent sessions. After editing code, run `reload --session alpha` and wait for the new snapshot. See the [session guide](docs/session-lifecycle.md). Sessions run locally over a Unix socket and take no automatic screenshots.
+
+For a single run with a screenshot, use `npx petasos open --semantic` or `npx petasos open -i`. Add `--json` to get the tree in `semanticTree.nodes`. Single runs have no refs.
+
+```bash
+npx petasos find --role textbox --name Email
+npx petasos fill --id email me@example.com
+npx petasos fill Password demo-password
+npx petasos wait --id login --enabled
+npx petasos press "Log in" --diff
+npx petasos wait "Cart: 0" --timeout 3000
+npx petasos scroll --id list until "Item 300" --diff
+```
+
+Selectors match a ref, exact label, `--id` (testID), or `--role` with an optional `--name`. Ambiguous matches fail.
+
+`wait` advances virtual time until a match appears (default timeout 5000 ms). Use `--hidden` for disappearance or `--enabled` for enablement. `wait --idle` checks for 256 ms of unchanged semantic snapshots. For pending timers or network requests, wait for the expected UI element.
+
+Scroll up, down, left or right in a container or the viewport. `until` searches down for up to 100 gestures. Add `--diff` to compare just the screen before and after one action. Make this the default with `serve --output diff`. Explicit `snapshot` still returns the full screen.
+
 ## End-to-end tests with e2e
 
 This is optional. [e2e](https://github.com/e2e-inc/e2e) is a test framework that runs the same tests on simulators and phones. petasos can be its engine: install e2e, and add a target to `e2e.config.ts`.

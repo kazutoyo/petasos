@@ -7,9 +7,45 @@ import {resolveModules} from './resolve-modules.mjs';
 
 const usage = `usage: petasos <command>
 
+  serve [open options] [--session name] [--output full|diff|interactive|none]
+                           keep the app open in this terminal and print a semantic snapshot
+  diff snapshot [-i] [--json] [--session name]
+                           show changes since serve, snapshot or the last diff
+  snapshot [-i] [--json]   inspect the running app (-i for controls only)
+  find <selector>          match @eN, label, --id <testID> or --role <role> [--name <label>]
+  wait <selector> [--hidden|--enabled] [--timeout ms] | wait --idle
+  scroll [container] up|down|left|right|until <selector>
+  swipe <x1> <y1> <x2> <y2> [--duration ms]
+                           swipe between logical points in the viewport (default duration 300 ms)
+  back                     go back and print the new snapshot
+  keyboard dismiss         dismiss the software keyboard
+  key Enter|Backspace      send a key to the focused input
+  screenshot [path.png] [--json]
+                           save a screenshot (default petasos/build/session.png)
+  press <selector>         use --diff on actions or serve --output diff for changes only
+  tap <selector>           tap a control and print the new snapshot
+  fill <selector> <value> [--session name]
+                           replace input text and print the new snapshot
+  advance <ms>             advance virtual time and print the new snapshot
+  reload                   restart this session with freshly bundled code
+  close                    stop the session for this app
+  inspect <selector>       show bounds, visibility and React ancestry for a control
+  explain <selector>       explain why a control can or cannot receive a tap
+  profile start|stop       measure render commit evidence in the running session
+  logs [--json]            print warnings and errors from the running session
+  network list|offline|reset|delay <ms>|fail <status> [--json]
+                           inspect or control session network traffic
+  native calls|missing|coverage [--json]
+                           inspect native module use and mock coverage
+  clock [status]|freeze|resume|set <iso|ms>|skip <duration> [--json]
+                           inspect or control the wall clock
+  record|replay|export|forms|fill-form|batch ...
+                           record and reuse interaction flows when the flows module is present
+  mcp [--session name]     attach an MCP client to an already running session
+                           Session commands also accept a trailing --session <name>.
   init                     in the directory of an app: write petasos/, open the app once, and draft mocks for the native
                            modules that petasos lacks. Keeps files that exist
-  open [link] [--fill <target> <value>] [--tap <target>] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]
+  open [link] [--semantic | -i] [--fill <target> <value>] [--tap <target>] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]
                            bundle the app, open it, optionally run repeatable --fill/--tap actions in order, print what is on screen, and save a screenshot
   build [--platform ios|android] [--modules <spec>] [--optimize] [--allow-mismatch]
                            bundle and pack the app into petasos/build, for tests. e2e does this itself
@@ -102,6 +138,7 @@ const commands = {
   },
   init: async (...args) => (await import('./project.mjs')).init(...args),
   build: async (...args) => (await import('./project.mjs')).build(...args),
+  serve: async (...args) => (await import('./project.mjs')).startSession(...args),
   open: async (...args) => (await import('./project.mjs')).open(...args),
   async fetch(app = '.') { console.log(await fetchHost(text => console.error(text), app)); },
   pack: (...args) => script('pack', args),
@@ -128,7 +165,30 @@ const commands = {
   },
 };
 
+const sessionCommands = new Set([
+  'wait', 'find', 'scroll', 'swipe', 'back', 'keyboard', 'key', 'screenshot', 'diff', 'snapshot', 'tap', 'press', 'fill', 'advance', 'reload', 'close',
+  'inspect', 'explain', 'profile', 'logs', 'network', 'native', 'clock',
+  'record', 'replay', 'export', 'forms', 'fill-form', 'batch',
+]);
+
 const [name, ...args] = process.argv.slice(2);
 if (!name || ['help', '--help', '-h'].includes(name)) console.log(usage);
+else if (name === 'mcp') {
+  try {
+    const [{findProject}, {mcp}, {send}, {parseSessionOption}] = await Promise.all([
+      import('./project.mjs'), import('./session-mcp.mjs'), import('./session.mjs'), import('./session-actions.mjs'),
+    ]);
+    const {session, rest} = parseSessionOption(args);
+    if (rest.length) throw new Error('usage: petasos mcp [--session name]');
+    const project = findProject(process.cwd());
+    await mcp((command, commandArgs) => send(project, command, commandArgs, session));
+  } catch (error) { console.error('petasos: ' + (error instanceof Error ? error.message : String(error))); process.exitCode = 1; }
+}
+else if (sessionCommands.has(name)) {
+  try {
+    const {findProject} = await import('./project.mjs');
+    await (await import('./session.mjs')).client(findProject(process.cwd()), name, args);
+  } catch (error) { console.error('petasos: ' + (error instanceof Error ? error.message : String(error))); process.exitCode = 1; }
+}
 else if (!Object.hasOwn(commands, name)) { console.error(`petasos: there is no command ${name}\n\n${usage}`); process.exitCode = 2; }
 else await Promise.resolve().then(() => commands[name](...args)).catch(error => { console.error('petasos: ' + error.message); process.exitCode = 1; });

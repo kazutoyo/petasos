@@ -63,19 +63,71 @@
   };
   let surface = null, fiberRoot = null, initialUrl = null, crash = null, exploring = false;
 
-  // --- Clock. Timers, animation frames, Date and performance.now() share it. ---
+  // --- Clock. Timers, animation frames and performance.now() use monotonic virtual time.
+  // Date is a wall clock over it, so clock jumps never retime or fire timers. ---
   const FRAME = 16;
   const RealDate = Date, perfStart = 100_000; // as if the device had been on for a while
+  const MAX_WALL_MS = 8_640_000_000_000_000;
   const envClock = config.clock ?? nativeModules.PetasosState?.getEnv?.('PETASOS_CLOCK');
   const parsedClock = envClock == null ? NaN : /^\d+$/.test(String(envClock)) ? Number(envClock) : RealDate.parse(String(envClock));
   const epoch = Number.isFinite(parsedClock) ? parsedClock : RealDate.now();
   let now = 0;
+  let wallBase = epoch; // wall-clock milliseconds at monotonic virtual time zero
+  let frozenWall = null;
+  const wallNow = () => frozenWall ?? wallBase + now;
   config.timestamp = () => perfStart + now;
   let later = []; // native work due at a point in virtual time
   globalThis.Date = class Date extends RealDate {
-    constructor(...a) { if (a.length) super(...a); else super(epoch + now); }
-    static now() { return epoch + now; }
+    constructor(...a) { if (a.length) super(...a); else super(wallNow()); }
+    static now() { return wallNow(); }
   };
+  const invalidClock = message => { throw Object.assign(new Error(message), {code: 'INVALID_ARGUMENT'}); };
+  const checkWall = timestamp => {
+    if (!Number.isFinite(timestamp) || Math.abs(timestamp) > MAX_WALL_MS) invalidClock('clock time must be a finite Date timestamp in milliseconds');
+    return timestamp;
+  };
+  const parseWall = value => {
+    if (typeof value === 'number') return checkWall(value);
+    if (typeof value !== 'string' || !value.trim()) invalidClock('clock set needs an ISO-8601 time or epoch milliseconds');
+    const text = value.trim();
+    return checkWall(/^[+-]?\d+(?:\.\d+)?$/.test(text) ? Number(text) : RealDate.parse(text));
+  };
+  const setWall = timestamp => {
+    checkWall(timestamp);
+    if (frozenWall != null) frozenWall = timestamp;
+    else wallBase = timestamp - now;
+  };
+  const skipWall = ms => {
+    if (!Number.isFinite(ms) || ms < 0) invalidClock('clock skip needs a non-negative duration in milliseconds');
+    checkWall(wallNow() + ms);
+    if (frozenWall != null) frozenWall += ms;
+    else wallBase += ms;
+  };
+  const clockStatus = () => ({wallMs: wallNow(), iso: new RealDate(wallNow()).toISOString(), frozen: frozenWall != null, monotonicMs: now});
+  function activitySnapshot() {
+    const movingRuns = new Set(moving.values());
+    let movingFrames = 0, nextMove = null, nextJob = null;
+    for (const job of later) {
+      const inMs = Math.max(0, job.at - now);
+      if (nextJob == null || inMs < nextJob) nextJob = inMs;
+      if (movingRuns.has(job.run)) {
+        movingFrames++;
+        if (nextMove == null || inMs < nextMove) nextMove = inMs;
+      }
+    }
+    return {
+      monotonicMs: now,
+      wallMs: wallNow(),
+      animations: {
+        moving: {count: moving.size, tags: [...moving.keys()], scheduledFrames: movingFrames, nextInMs: nextMove},
+        other: {status: 'unknown', count: null, nextInMs: null},
+      },
+      timers: {
+        delayedJobs: {count: later.length, nextInMs: nextJob, movingFrames, unclassified: later.length - movingFrames},
+        nativeQueue: {status: 'unknown', count: null, nextInMs: null},
+      },
+    };
+  }
   host.setTimerMockEnabled(true);
   const after = (ms, run) => later.push({at: now + ms, run});
   // Runtime tasks drain Hermes promise jobs before the next command.
@@ -420,9 +472,13 @@
     },
     onCommitFiberRoot(_, root) {
       const tag = fiberAdapter.containerTag(root);
-      if (tag === surface) { fiberRoot = root; byTag = null; committed = true; }
+      if (tag === surface) {
+        fiberRoot = root; byTag = null; committed = true;
+        if (profiling) recordProfileCommit(root);
+      }
     },
     onCommitFiberUnmount(_, f) {
+      if (profiling) recordProfileUnmount(f);
       if (f.type === 'SkiaPictureView') petasos.releaseSkiaView?.(propsOf(f).nativeID);
       if (!globalThis.__petasosUI || !fiberAdapter.isHost(f) || !f.stateNode) return;
       fiberAdapter.assertHostShape(f);
@@ -456,6 +512,428 @@
     }
   }
   const find = tag => { if (!byTag) { byTag = new Map(); index(fiberRoot?.current); } return byTag.get(Number(tag)) ?? null; };
+
+  // --- Inspection and opt-in render profiling. These commands read fibers only; they never scroll, focus, flush or advance time. ---
+  const shortText = (value, max = 120) => {
+    if (value == null) return undefined;
+    const text = String(value);
+    return text.length > max ? text.slice(0, max - 1) + '…' : text;
+  };
+  const fiberKinds = {
+    0: 'function', 1: 'class', 2: 'function', 3: 'root', 5: 'host', 6: 'host-text', 7: 'fragment',
+    8: 'mode', 9: 'context-consumer', 10: 'context-provider', 11: 'forward-ref', 12: 'profiler',
+    13: 'suspense', 14: 'memo', 15: 'memo', 16: 'lazy', 19: 'suspense-list', 22: 'offscreen',
+    26: 'host', 27: 'host', 29: 'throw', 30: 'view-transition', 31: 'activity',
+  };
+  const fiberKind = f => fiberKinds[f?.tag] ?? `fiber-${f?.tag ?? 'unknown'}`;
+  function typeName(type, depth = 0) {
+    if (type == null || depth > 4) return null;
+    if (typeof type === 'string') return type;
+    if (typeof type === 'function') return type.displayName || type.name || null;
+    if (typeof type === 'object') {
+      if (type.displayName) return type.displayName;
+      if (type.render) {
+        const render = typeName(type.render, depth + 1);
+        return render ? `ForwardRef(${render})` : 'ForwardRef';
+      }
+      if (type.type) return typeName(type.type, depth + 1);
+    }
+    return null;
+  }
+  const fiberName = f => typeName(f?.type) ?? (fiberKinds[f?.tag] ? fiberKind(f) : 'unknown');
+  function debugSourceOf(f) {
+    const source = f?._debugSource;
+    if (!source || typeof source !== 'object') return null;
+    const fileName = typeof source.fileName === 'string' ? source.fileName : null;
+    if (!fileName) return null;
+    return {
+      fileName,
+      ...(typeof source.lineNumber === 'number' && {lineNumber: source.lineNumber}),
+      ...(typeof source.columnNumber === 'number' && {columnNumber: source.columnNumber}),
+    };
+  }
+  function fiberAncestry(f, limit = 32) {
+    const ancestry = [];
+    let current = f, truncated = false;
+    for (let depth = 0; current && depth < limit; depth++, current = current.return) {
+      const hostFiber = fiberAdapter.isHost(current);
+      const entry = {depth, kind: fiberKind(current), name: fiberName(current)};
+      if (hostFiber) {
+        try { entry.hostTag = String(tagOf(current)); } catch {}
+      }
+      const source = debugSourceOf(current);
+      if (source) entry.source = source;
+      ancestry.push(entry);
+    }
+    if (current) truncated = true;
+    return {ancestry, truncated, sourceAvailable: ancestry.some(entry => entry.source)};
+  }
+  function inspectIdentity(f) {
+    const control = controls.get(f), p = control?.props ?? propsOf(f);
+    const secure = isInput(f) && !!p.secureTextEntry;
+    const label = p.accessibilityLabel ?? p['aria-label'];
+    let text;
+    if (!secure) {
+      if (control?.text != null) text = control.text;
+      else if (isText(f)) text = textIn(f);
+    }
+    const role = roleOf(f, p);
+    return {
+      id: String(tagOf(f)), type: String(f.type), role,
+      ...(p.testID != null && {testId: shortText(p.testID)}),
+      ...(label != null && {name: shortText(label)}),
+      ...(text && {text: shortText(text)}),
+      ...(secure && {secure: true}),
+      rect: rectOf(f),
+    };
+  }
+  function nearestMeaningfulAncestor(f) {
+    for (let current = parentView(f); current; current = parentView(current)) {
+      const control = controls.get(current), p = control?.props ?? propsOf(current);
+      if (p.testID != null || p.accessible === true || p.accessibilityLabel != null || p['aria-label'] != null || control?.press || control?.input) return current;
+    }
+    return null;
+  }
+  function inspectBounds(f) {
+    const rect = rectOf(f), visible = visibleRect(f);
+    return {
+      rect, visibleRect: visible, viewport: screen(),
+      center: center(visible.width > 0 && visible.height > 0 ? visible : rect),
+    };
+  }
+  function hiddenCover(f) {
+    for (let current = f; current; current = parentView(current)) {
+      if (hidden(current)) return parentView(current);
+    }
+    return null;
+  }
+  function hitDiagnosis(f) {
+    const bounds = inspectBounds(f), visible = bounds.visibleRect, point = center(visible);
+    const p = controls.get(f)?.props ?? propsOf(f), style = styleOf(p);
+    const updates = host.getFabricUpdateProps(f.stateNode.node);
+    const opacity = host.getDirectManipulationProps(f.stateNode.node).opacity ?? updates.opacity ?? style.opacity;
+    let reason = null, covering = null, hitTarget = null;
+    if (isDisabled(f)) reason = 'disabled';
+    else if (opacity === 0) reason = 'transparent';
+    else if ((covering = hiddenCover(f))) reason = 'hidden by a containing view';
+    else if (!(visible.width > 0 && visible.height > 0)) {
+      const onScreen = intersect(bounds.rect, screen());
+      reason = !(bounds.rect.width > 0 && bounds.rect.height > 0) ? 'zero-sized'
+        : !(onScreen.width > 0 && onScreen.height > 0) ? 'off screen'
+        : 'clipped by an ancestor';
+    } else if (underKeyboard(visible)) reason = 'covered by the keyboard';
+    else {
+      const presented = topPresented();
+      if (presented && !within(f, presented)) {
+        reason = 'covered by a presented view';
+        covering = presented;
+      } else {
+        hitTarget = hit(point);
+        if (!hitTarget) reason = 'no view receives a touch at the visible center';
+        else if (!(within(hitTarget, f) || within(f, hitTarget))) {
+          reason = 'covered by another view';
+          covering = hitTarget;
+        }
+      }
+    }
+    const coveringAncestor = covering && nearestMeaningfulAncestor(covering);
+    return {
+      actionable: !reason,
+      ...(reason && {reason}),
+      point,
+      ...(hitTarget && {hitTarget: inspectIdentity(hitTarget)}),
+      ...(covering && {coveringView: inspectIdentity(covering)}),
+      ...(coveringAncestor && coveringAncestor !== covering && {coveringAncestor: inspectIdentity(coveringAncestor)}),
+      sideEffects: 'none: this diagnosis does not scroll, focus, dispatch events or advance time',
+    };
+  }
+  function inspectHostView(f) {
+    const secure = isInput(f) && !!(controls.get(f)?.props ?? propsOf(f)).secureTextEntry;
+    return {
+      id: String(tagOf(f)),
+      ...inspectIdentity(f),
+      bounds: inspectBounds(f),
+      states: {
+        disabled: isDisabled(f),
+        focused: focused === tagOf(f),
+        secure,
+      },
+      hitTest: hitDiagnosis(f),
+      fiber: fiberAncestry(f),
+    };
+  }
+
+  // Render profiling is deliberately opt-in. Outside profiling the only cost is two null checks in commit hooks.
+  const PROFILE_MAX_COMPONENTS = 512, PROFILE_MAX_COMPONENT_OUTPUT = 100, PROFILE_MAX_COMMITS = 100;
+  const PROFILE_MAX_KEYS = 32, PROFILE_MAX_EVIDENCE = 12, PROFILE_SCAN_LIMIT = 20000;
+  let profiling = null;
+  const profileIds = new WeakMap();
+  let nextProfileId = 1;
+  function profileIdOf(f) {
+    let id = profileIds.get(f) ?? (f?.alternate && profileIds.get(f.alternate));
+    if (!id) {
+      id = 'f' + nextProfileId++;
+      if (f?.alternate) profileIds.set(f.alternate, id);
+    }
+    profileIds.set(f, id);
+    return id;
+  }
+  function profileAggregate(f) {
+    const id = profileIdOf(f);
+    let aggregate = profiling.aggregates.get(id);
+    if (!aggregate) {
+      if (profiling.aggregates.size >= PROFILE_MAX_COMPONENTS) {
+        profiling.aggregateOverflow++;
+        return null;
+      }
+      aggregate = {
+        id, name: fiberName(f), kind: fiberKind(f),
+        ...(fiberAdapter.isHost(f) && {hostTag: String(tagOf(f))}),
+        count: 0, mounts: 0, unmounts: 0,
+        propKeys: new Map(), evidence: new Map(), commits: [],
+      };
+      profiling.aggregates.set(id, aggregate);
+    }
+    return aggregate;
+  }
+  function addLimited(map, key, limit, make, overflow) {
+    let entry = map.get(key);
+    if (!entry) {
+      if (map.size >= limit) {
+        profiling[overflow]++;
+        return null;
+      }
+      entry = make();
+      map.set(key, entry);
+    }
+    return entry;
+  }
+  function notePropKey(aggregate, key) {
+    const count = addLimited(aggregate.propKeys, key, PROFILE_MAX_KEYS, () => 0, 'propKeyOverflow');
+    if (count == null) return;
+    aggregate.propKeys.set(key, count + 1);
+  }
+  function noteEvidence(aggregate, item) {
+    const key = JSON.stringify([item.kind, item.certainty, item.detail, item.keys]);
+    const entry = addLimited(aggregate.evidence, key, PROFILE_MAX_EVIDENCE, () => ({...item, count: 0}), 'evidenceOverflow');
+    if (entry) entry.count++;
+  }
+  function changedPropKeys(currentProps, previousProps) {
+    const a = currentProps ?? {}, b = previousProps ?? {};
+    const keys = [], keysObject = Object.create(null);
+    let overflow = 0;
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (Object.is(a[key], b[key])) continue;
+      if (!keysObject[key]) {
+        keysObject[key] = true;
+        if (keys.length < PROFILE_MAX_KEYS) keys.push(key);
+        else overflow++;
+      }
+    }
+    return {keys, overflow};
+  }
+  const profileSnapshot = f => ({type: f.type, props: f.memoizedProps, state: f.memoizedState, classState: f.stateNode?.state, dependencies: f.dependencies});
+  function scanFibers(first, visit) {
+    let scanned = 0, truncated = false;
+    const pending = [first], seenFibers = new Set();
+    while (pending.length) {
+      const f = pending.pop();
+      if (!f || seenFibers.has(f)) continue;
+      seenFibers.add(f);
+      if (scanned++ >= PROFILE_SCAN_LIMIT) { truncated = true; break; }
+      if (f.child) pending.push(f.child);
+      if (f.sibling) pending.push(f.sibling);
+      visit(f);
+    }
+    return {scanned, truncated};
+  }
+  function hookStateEvidence(current, previousSnapshot) {
+    if (![0, 1, 2, 11, 15].includes(current?.tag)) return null;
+    if (Object.is(current?.memoizedState, previousSnapshot?.state)) return null;
+    if (current?.tag === 1) {
+      const changed = !Object.is(current?.stateNode?.state, previousSnapshot?.classState);
+      return {
+        kind: 'state',
+        certainty: changed ? 'reference-evidence' : 'uncertain',
+        detail: changed ? 'class state object reference changed' : 'class fiber memoized state changed; the state object may have been mutated in place or reassembled',
+      };
+    }
+    let a = current?.memoizedState, b = previousSnapshot?.state, stateChanged = 0, hookChanged = 0, slots = 0, shape = false;
+    while ((a || b) && slots < 24) {
+      if (!a || !b) { shape = true; break; }
+      slots++;
+      if (!Object.is(a.memoizedState, b.memoizedState)) {
+        // Only useState/useReducer hooks have a dispatch queue. useMemo values and effect objects
+        // also live in hook slots, so their reference changes are not state evidence by themselves.
+        const stateHook = !!(a.queue?.dispatch || b?.queue?.dispatch);
+        if (stateHook) stateChanged++;
+        else hookChanged++;
+      }
+      a = a.next;
+      b = b.next;
+    }
+    if (a || b) shape = true;
+    const other = hookChanged ? `; ${hookChanged} memo or effect hook slot${hookChanged === 1 ? '' : 's'} also changed` : '';
+    if (stateChanged) return {kind: 'state', certainty: 'reference-evidence', detail: `state hook reference changed in ${stateChanged} slot${stateChanged === 1 ? '' : 's'}${other}`};
+    if (hookChanged) return {kind: 'state', certainty: 'uncertain', detail: `memo or effect hook references changed in ${hookChanged} slot${hookChanged === 1 ? '' : 's'}; this is not necessarily component state`};
+    if (shape) return {kind: 'state', certainty: 'reference-evidence', detail: 'hook list shape changed'};
+    return {kind: 'state', certainty: 'uncertain', detail: 'hook objects were rebuilt; the state may be unchanged, mutated in place, or affected by context'};
+  }
+  function dependencyEvidence(current, previousSnapshot) {
+    if (Object.is(current?.dependencies, previousSnapshot?.dependencies)) return null;
+    return {kind: 'context-or-dependency', certainty: 'uncertain', detail: 'fiber dependency reference changed; React does not expose which context or dependency caused the render'};
+  }
+  function recordProfileEvidence(f, evidence, mount) {
+    const aggregate = profileAggregate(f);
+    profiling.updates++;
+    if (mount) profiling.mounts++;
+    if (!aggregate) return;
+    aggregate.count++;
+    if (mount) aggregate.mounts++;
+    if (!aggregate.commits.includes(profiling.commits)) {
+      if (aggregate.commits.length < 10) aggregate.commits.push(profiling.commits);
+    }
+    for (const item of evidence) {
+      noteEvidence(aggregate, item);
+      for (const key of item.keys ?? []) notePropKey(aggregate, key);
+    }
+  }
+  function recordProfileCommit(root) {
+    if (!profiling) return;
+    profiling.commits++;
+    let updated = 0;
+    let reactMs = 0, reactDurationSeen = false;
+    const scan = scanFibers(root.current, f => {
+      if (typeof f.actualDuration === 'number' && Number.isFinite(f.actualDuration)) {
+        reactDurationSeen = true;
+        reactMs = Math.max(reactMs, f.actualDuration);
+      }
+      // Prefer the immediately previous committed alternate. The fiber object itself can be in the
+      // baseline from an older commit because React alternates the two objects.
+      const previousFiber = (f.alternate && profiling.baseline.has(f.alternate)) ? f.alternate : (profiling.baseline.has(f) ? f : null);
+      const previous = previousFiber && profiling.baseline.get(previousFiber);
+      const evidence = [];
+      if (f.tag !== 3) {
+        if (!previous) {
+          evidence.push({kind: 'mount', certainty: 'commit-evidence', detail: 'fiber first appeared in this committed tree'});
+        } else {
+          if (f.type !== previous.type) evidence.push({kind: 'type', certainty: 'commit-evidence', detail: 'fiber type changed'});
+          const props = changedPropKeys(f.memoizedProps, previous.props);
+          if (props.keys.length || props.overflow) {
+            evidence.push({
+              kind: 'props', certainty: 'reference-evidence',
+              detail: props.overflow ? `prop object references changed; first ${props.keys.length} keys shown, ${props.overflow} more omitted` : 'prop object references changed',
+              keys: props.keys,
+            });
+          }
+          const state = hookStateEvidence(f, previous);
+          if (state) evidence.push(state);
+          // Dependency objects also change during some bailouts, so they never count as render evidence alone.
+          // When stronger evidence is already present, report one as a possible contributing cause.
+          const dependency = evidence.length ? dependencyEvidence(f, previous) : null;
+          if (dependency) evidence.push(dependency);
+        }
+      }
+      profiling.baseline.set(f, profileSnapshot(f));
+      if (f.alternate) profiling.baseline.delete(f.alternate);
+      if (!evidence.length) return;
+      updated++;
+      recordProfileEvidence(f, evidence, !previous);
+    });
+    if (scan.truncated) profiling.scanTruncated++;
+    if (reactDurationSeen) {
+      profiling.reactDurationSeen = true;
+      profiling.reactMs += reactMs;
+    }
+    if (profiling.commitLog.length < PROFILE_MAX_COMMITS) {
+      profiling.commitLog.push({index: profiling.commits, atVirtualMs: now, scanned: scan.scanned, updated, ...(reactDurationSeen && {reactMs: +reactMs.toFixed(3)})});
+    } else profiling.commitOverflow++;
+  }
+  function recordProfileUnmount(f) {
+    if (!profiling || f.tag === 3) return;
+    profiling.baseline.delete(f);
+    if (f.alternate) profiling.baseline.delete(f.alternate);
+    profiling.unmounts++;
+    const aggregate = profileAggregate(f);
+    if (aggregate) aggregate.unmounts++;
+  }
+  function startProfile() {
+    if (profiling) fail('INVALID_ARGUMENT', 'render profiling is already running. Stop it before starting another profile');
+    profiling = {
+      startedVirtualMs: now, startedHostWallMs: RealDate.now(), commits: 0, updates: 0, mounts: 0, unmounts: 0,
+      aggregates: new Map(), commitLog: [], commitOverflow: 0, aggregateOverflow: 0, propKeyOverflow: 0,
+      evidenceOverflow: 0, scanTruncated: 0, reactDurationSeen: false, reactMs: 0,
+      baseline: new WeakMap(), baselineTruncated: false,
+    };
+    if (fiberRoot?.current) {
+      const seeded = scanFibers(fiberRoot.current, f => profiling.baseline.set(f, profileSnapshot(f)));
+      profiling.baselineTruncated = seeded.truncated;
+    }
+    return {
+      profiling: true,
+      started: {deviceVirtualMs: now, hostWallMs: RealDate.now()},
+      note: 'profiling is opt-in and records commit evidence only while running',
+    };
+  }
+  function stopProfile() {
+    const finished = profiling ?? fail('INVALID_ARGUMENT', 'render profiling is not running');
+    profiling = null;
+    const stoppedHostWallMs = RealDate.now();
+    const components = [...finished.aggregates.values()].map(aggregate => ({
+      id: aggregate.id,
+      name: aggregate.name,
+      kind: aggregate.kind,
+      ...(aggregate.hostTag && {hostTag: aggregate.hostTag}),
+      count: aggregate.count,
+      mounts: aggregate.mounts,
+      unmounts: aggregate.unmounts,
+      commits: aggregate.commits,
+      changedPropKeys: [...aggregate.propKeys.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, count]) => ({key, count})),
+      evidence: [...aggregate.evidence.values()].sort((a, b) => b.count - a.count),
+    })).sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)));
+    const omittedComponents = Math.max(0, components.length - PROFILE_MAX_COMPONENT_OUTPUT);
+    return {
+      profiling: false,
+      started: {deviceVirtualMs: finished.startedVirtualMs, hostWallMs: finished.startedHostWallMs},
+      stopped: {deviceVirtualMs: now, hostWallMs: stoppedHostWallMs},
+      elapsed: {
+        deviceVirtualMs: now - finished.startedVirtualMs,
+        hostWallMs: +(stoppedHostWallMs - finished.startedHostWallMs).toFixed(3),
+      },
+      timings: {
+        deviceVirtualMs: 'virtual time advanced by petasos commands and app timers; it is not host CPU cost',
+        hostWallMs: 'real elapsed time on the machine running the host; it includes harness and profiling overhead and is not device performance',
+        reactReported: finished.reactDurationSeen
+          ? {available: true, totalMs: +finished.reactMs.toFixed(3), meaning: 'maximum actualDuration per commit exposed by this React build; parent spans include child work, so this is not a sum of independent fiber durations'}
+          : {available: false, meaning: 'this React build does not expose per-fiber actualDuration in production fibers'},
+      },
+      totals: {
+        commits: finished.commits,
+        fibersWithCommitEvidence: finished.updates,
+        mounts: finished.mounts,
+        unmounts: finished.unmounts,
+      },
+      evidenceKind: 'React commit evidence from fiber alternates: object-reference changes in props, state hooks or dependencies, plus mounts and unmounts',
+      caveats: [
+        'counts are committed update evidence, not exact render counts when React reuses fiber fields or bails out without observable references',
+        'prop and state values are never included; only prop keys and reference-change categories are reported',
+        'in-place mutation can make a cause uncertain or invisible to reference comparison',
+        'uncertain evidence explicitly means context, parent reconciliation or mutable input may be the cause',
+      ],
+      commits: finished.commitLog,
+      components: components.slice(0, PROFILE_MAX_COMPONENT_OUTPUT),
+      truncation: {
+        omittedComponents,
+        aggregateOverflow: finished.aggregateOverflow,
+        commitOverflow: finished.commitOverflow,
+        propKeyOverflow: finished.propKeyOverflow,
+        evidenceOverflow: finished.evidenceOverflow,
+        scanTruncatedCommits: finished.scanTruncated,
+        baselineTruncated: finished.baselineTruncated,
+        limits: {componentsStored: PROFILE_MAX_COMPONENTS, componentsReturned: PROFILE_MAX_COMPONENT_OUTPUT, commitsReturned: PROFILE_MAX_COMMITS, propKeysPerComponent: PROFILE_MAX_KEYS},
+      },
+    };
+  }
   // What the native half of a library does when React changes its views. petasos.views maps a component name to a function
   // that gets the view after each commit, and says with petasos.covers which of its children a user cannot see.
   const behaviors = (petasos.views = Object.create(null)), covers = (petasos.covers = Object.create(null));
@@ -729,7 +1207,7 @@
   // Views without meaning for a user or a test are left out, and their children move up. An accessible view
   // speaks for the plain text inside it, as VoiceOver and TalkBack treat it. Test tools on Android still list that text, and
   // give the part of a view that its parents do not cut off. What is off screen or transparent is in no tree of a device.
-  function describe(fiber, clip, insideAccessible, out) {
+  function describe(fiber, clip, insideAccessible, out, semantic) {
     if (fiber && skipDescribe[fiber.type]?.(fiber)) return out;
     for (const {config, node} of headerItems.values()) if (config === fiber) {
       const seen = intersect(node.rect, clip);
@@ -748,11 +1226,13 @@
       const input = isInput(f), label = p.accessibilityLabel ?? p['aria-label'], accessible = p.accessible === true || input;
       const text = control?.text != null || isText(f) && !(ios && insideAccessible && p.testID == null);
       const role = roleOf(f, p);
-      if (!text && !accessible && p.testID == null && label == null && (role === 'generic' || role === 'image')) { describe(f, inner, insideAccessible, out); continue; }
+      if (!(semantic && isScroll(f)) && !text && !accessible && p.testID == null && label == null && (role === 'generic' || role === 'image')) { describe(f, inner, insideAccessible, out, semantic); continue; }
       if (isText(f) && !text) continue;
       const s = p.accessibilityState ?? {}, gone = opacity === 0 || !(seen.width > 0 && seen.height > 0), states = {hidden: gone || !!underKeyboard(seen)};
       for (const k of ['disabled', 'checked', 'selected', 'expanded']) { const v = s[k] ?? p['aria-' + k]; if (v != null) states[k] = v; }
       const node = {id: String(tagOf(f)), role, rect: ios ? rect : seen, states, children: []};
+      if (semantic && isScroll(f)) node.scrollable = true;
+      else if (semantic && (p.onStartShouldSetResponder || p.onPress)) node.pressable = true;
       if (p.testID != null) node.testId = p.testID;
       if (text) { node.text = control?.text ?? textIn(f); if (label != null) node.name = label; }
       else if (accessible || label != null || (!ios && givenRole(f, p) != null)) { const name = input ? (ios && p.multiline && p.placeholder && !inputState(f).text ? [label, p.placeholder].filter(Boolean).join(' ') : label) : spoken(f); if (name) node.name = name; }
@@ -766,7 +1246,7 @@
       const {text: valueText = p['aria-valuetext'], min = p['aria-valuemin'], max = p['aria-valuemax'], now: at = p['aria-valuenow']} = p.accessibilityValue ?? {};
       if (valueText != null) node.value = valueText;
       else if (at != null && max > (min ?? 0)) node.value = `${Math.trunc((at - (min ?? 0)) / (max - (min ?? 0)) * 100)}%`;
-      if (!text) describe(f, inner, insideAccessible || accessible, node.children);
+      if (!text) describe(f, inner, insideAccessible || accessible, node.children, semantic);
       if (gone) out.push(...node.children); else out.push(node);
     }
     return out;
@@ -1345,12 +1825,37 @@
     return dialog.promise;
   };
   const covered = () => fail('NOT_ACTIONABLE', 'a dialog of the operating system covers the app. Tap one of its buttons');
-  function seen() {
+  function seen(semantic) {
     const nodes = w => w.render().items.map(item => ({...petasos.node(item), id: idIn(w, item)}));
     if (topWindow()?.modal) return nodes(topWindow());
-    return describe(topPresented() ?? fiberRoot?.current, screen(), false, []).concat([...exiting.values()], windows.flatMap(nodes));
+    return describe(topPresented() ?? fiberRoot?.current, screen(), false, [], semantic).concat([...exiting.values()], windows.flatMap(nodes));
   }
   const commands = {
+    clock({action = 'status', at, ms} = {}) {
+      if (action === 'status') return clockStatus();
+      if (action === 'freeze') {
+        if (frozenWall == null) frozenWall = wallNow();
+        return clockStatus();
+      }
+      if (action === 'resume') {
+        if (frozenWall != null) {
+          wallBase = frozenWall - now;
+          frozenWall = null;
+        }
+        return clockStatus();
+      }
+      if (action === 'set') {
+        if (at == null) invalidClock('clock set needs an ISO-8601 time or epoch milliseconds');
+        setWall(parseWall(at));
+        return clockStatus();
+      }
+      if (action === 'skip') {
+        skipWall(ms);
+        return clockStatus();
+      }
+      invalidClock(`unknown clock action ${action}`);
+    },
+    activity() { return activitySnapshot(); },
     alert({action}) {
       for (const end = now + 5000; !dialogs.length && now < end;) advance(FRAME);
       const dialog = dialogs.shift() ?? fail('NOT_ACTIONABLE', 'no permission dialog is open. One opens when the app asks for a permission that app.permissions or device.openApp names');
@@ -1403,11 +1908,24 @@
       flush();
       advance(FRAME);
     },
-    observe({advance: ms = 0} = {}) {
+    inspect({id} = {}) {
+      if (id == null) fail('INVALID_ARGUMENT', 'inspect needs a host view id');
+      return inspectHostView(get(id));
+    },
+    explain({id} = {}) {
+      if (id == null) fail('INVALID_ARGUMENT', 'explain needs a host view id');
+      return {id: String(id), ...hitDiagnosis(get(id))};
+    },
+    profile({action} = {}) {
+      if (action === 'start') return startProfile();
+      if (action === 'stop') return stopProfile();
+      fail('INVALID_ARGUMENT', 'profile action is start or stop');
+    },
+    observe({advance: ms = 0, semantic = false} = {}) {
       advance(ms);
       if (focused != null && !find(focused)) { focused = null; if (keyboard) showKeyboard(false); }
       return {viewport: {width: device.width, height: device.height}, keyboardVisible: ios && keyboard,
-        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: seen()}};
+        root: {id: 'root', role: 'generic', rect: screen(), states: {hidden: false}, children: seen(semantic)}};
     },
     perform({id, kind, ms}) {
       const item = String(id).replace(/-title$/, ''); // the text in a tab on Android
