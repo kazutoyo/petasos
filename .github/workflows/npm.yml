@@ -49,3 +49,41 @@ jobs:
           package-manager-cache: false
       - run: npm install -g --ignore-scripts npm@11.19.0
       - run: npm publish --ignore-scripts
+
+  # After npm has the version, the GitHub release carries this tag's CHANGELOG section. Edit it afterwards for polish.
+  release:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          version=${tag#v}
+          gh release view "$tag" > /dev/null 2>&1 && { echo "Release $tag exists."; exit 0; }
+          awk -v v="$version" '
+            index($0, "## [" v "] - ") == 1 { show = 1; next }
+            show && /^## \[/ { exit }
+            show
+          ' CHANGELOG.md > section.md
+          [ -s section.md ] || { echo "No CHANGELOG section for $version"; exit 1; }
+          prev=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
+          {
+            echo '```bash'
+            echo "npm install -D petasos@$version"
+            echo '```'
+            echo
+            cat section.md
+            echo
+            printf '[CHANGELOG](https://github.com/%s/blob/%s/CHANGELOG.md)' "$GITHUB_REPOSITORY" "$tag"
+            [ -z "$prev" ] || printf ' · [Full changelog](https://github.com/%s/compare/%s...%s)' "$GITHUB_REPOSITORY" "$prev" "$tag"
+            printf ' · [npm](https://www.npmjs.com/package/petasos/v/%s)\n' "$version"
+          } > notes.md
+          gh release create "$tag" --title "Petasos $tag" --notes-file notes.md
