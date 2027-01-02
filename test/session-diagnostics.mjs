@@ -459,6 +459,8 @@ globalThis.RN$AppRegistry = {
   handledFail: () => Promise.reject(new Error('native-handled-ok')),
   chainedUnhandled: () => Promise.reject(new Error('native-chained-boom')),
   chainedHandled: () => Promise.reject(new Error('native-chained-ok')),
+  frozenHandled: () => Object.freeze(Promise.reject(new Error('native-frozen-handled-ok'))),
+  frozenUnhandled: () => Object.freeze(Promise.reject(new Error('native-frozen-unhandled-boom'))),
 });
 mod.earlyLiteral();
 globalThis.RN$AppRegistry = {
@@ -470,6 +472,8 @@ globalThis.RN$AppRegistry = {
     mod.handledFail().catch(() => {});
     mod.chainedUnhandled().then(v => v);
     mod.chainedHandled().then(v => v).catch(() => {});
+    mod.frozenHandled().catch(() => {});
+    mod.frozenUnhandled();
   },
 };
 `);
@@ -512,6 +516,8 @@ globalThis.RN$AppRegistry = {
     assert.ok(conRej.some(r => /native-chained-boom/.test(r)), `contract run lost chained unhandled rejection: ${JSON.stringify(conRej)}`);
     assert.ok(!conRej.some(r => /native-handled-ok/.test(r)), `contract run falsely reported handled rejection: ${JSON.stringify(conRej)}`);
     assert.ok(!conRej.some(r => /native-chained-ok/.test(r)), `contract run falsely reported chained handled rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(!conRej.some(r => /native-frozen-handled-ok/.test(r)), `contract run falsely reported caught non-extensible promise rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(conRej.some(r => /native-frozen-unhandled-boom/.test(r)), `contract run lost uncaught non-extensible promise rejection: ${JSON.stringify(conRej)}`);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

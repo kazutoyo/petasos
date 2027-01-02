@@ -105,6 +105,7 @@
     const origThen = result.then;
     let callerChained = false;
     let obsId = null;
+    let wrappedThen = false;
     try {
       const desc = Object.getOwnPropertyDescriptor(result, 'then');
       if (!desc || desc.configurable !== false) {
@@ -119,8 +120,12 @@
             return Reflect.apply(origThen, this, arguments);
           },
         });
+        wrappedThen = true;
       }
     } catch {}
+    // If `then` could not be wrapped (e.g. a non-extensible or frozen promise), skip observing it so we
+    // never mark an unhandled rejection as handled or falsely report a later `.catch()` as unhandled.
+    if (!wrappedThen) return;
     Reflect.apply(origThen, result, [
       resolved => { try { noteContract(module, method, resolved, false); } catch {} },
       error => {
