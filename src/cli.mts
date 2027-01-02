@@ -60,7 +60,8 @@ const usage = `usage: petasos <command>
   draft <app directory> [module ...]
                            draft mocks for native modules from their source
   verify-contracts <expected.json> <actual.json>
-                           compare device-recorded native module contracts against petasos mock answers`;
+                           compare device-recorded native module contracts against petasos mock answers
+  --version, -v, version   print the installed petasos version`;
 
 const script = (load: () => Promise<unknown>, args: string[]) => { process.argv.splice(2, Infinity, ...args); return load(); };
 const commands = {
@@ -175,6 +176,10 @@ const sessionCommands = new Set([
 
 const [name, ...args] = process.argv.slice(2);
 if (!name || ['help', '--help', '-h'].includes(name)) console.log(usage);
+else if (['--version', '-v', 'version'].includes(name)) {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  console.log(pkg.version);
+}
 else if (name === 'mcp') {
   try {
     const [{findProject}, {mcp}, {send}, {parseSessionOption}] = await Promise.all([

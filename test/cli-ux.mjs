@@ -394,4 +394,22 @@ process.stdin.on('data', chunk => {
   }
 }
 
+// 10. `petasos --version`, `-v`, `version` print exact package.json version with exit 0; unknown command exits 2
+{
+  const {readFileSync} = await import('node:fs');
+  const expectedVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  for (const flag of ['--version', '-v', 'version']) {
+    const res = spawnSync(process.execPath, [cli, flag], {encoding: 'utf8'});
+    assert.equal(res.status, 0, `${flag}: ${res.stderr}`);
+    assert.equal(res.stdout.trim(), expectedVersion, flag);
+  }
+  const helpRes = spawnSync(process.execPath, [cli, '--help'], {encoding: 'utf8'});
+  assert.equal(helpRes.status, 0);
+  assert.match(helpRes.stdout, /--version/);
+
+  const unknownRes = spawnSync(process.execPath, [cli, 'nonexistent-command'], {encoding: 'utf8'});
+  assert.equal(unknownRes.status, 2);
+  assert.match(unknownRes.stderr, /no command nonexistent-command/);
+}
+
 console.log('ok  cli-ux');

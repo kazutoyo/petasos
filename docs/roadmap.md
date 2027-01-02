@@ -1,6 +1,6 @@
 # Roadmap
 
-See the [interactive session TODO](session-todo.md) for CLI features and follow-ups.
+See the [interactive session TODO](session-todo.md) for CLI features and follow-ups, and the [1.0 public contract & stability policy](stability.md) for compatibility guarantees.
 
 The goal: anyone with a React Native app can look at its screens and run its end-to-end tests with petasos after two commands, on a laptop, in CI or in a cloud agent, and can trust the result.
 

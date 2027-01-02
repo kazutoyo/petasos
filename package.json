@@ -20,6 +20,10 @@
       "types": "./adapters/e2e/trace.d.mts",
       "default": "./dist/adapters/e2e/trace.js"
     },
+    "./contracts": {
+      "types": "./src/contract.d.mts",
+      "default": "./src/contract.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
