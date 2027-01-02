@@ -98,6 +98,18 @@ const ownershipTiming = {heartbeatMs: 20, staleAfterMs: 80};
     const aliased = join(root, 'project-link');
     symlinkSync(project, aliased);
     const alpha = acquireSessionOwnership(project, 'alpha', ownershipTiming);
+    if (process.platform === 'darwin') {
+      const originalTZ = process.env.TZ;
+      try {
+        for (const zone of ['UTC', 'Asia/Tokyo']) {
+          process.env.TZ = zone;
+          assert.throws(() => acquireSessionOwnership(project, 'alpha', ownershipTiming), {message: DUPLICATE_SESSION});
+        }
+      } finally {
+        if (originalTZ === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTZ;
+      }
+    }
     const beta = acquireSessionOwnership(project, 'beta', ownershipTiming);
     assert.equal(sessionOwnershipPath(project, 'alpha'), sessionOwnershipPath(aliased, 'alpha'));
     assert.notEqual(sessionOwnershipPath(project, 'alpha'), sessionOwnershipPath(project, 'beta'));
