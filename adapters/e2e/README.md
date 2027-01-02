@@ -102,10 +102,18 @@ A polling observation normally advances virtual time by the real time since the 
 
 ## Permissions
 
-petasos refuses a permission as soon as the app asks for it. To test something else, name the permission in the target:
+petasos refuses a permission as soon as the app asks for it. To test something else, configure default permissions:
+
+- **e2e 0.25 / 0.26** (on the target):
 
 ```ts
 app: { linkBase: 'myapp://', permissions: { camera: 'grant', location: 'reset' } },
+```
+
+- **e2e 0.27+** (on `petasos()`):
+
+```ts
+petasos({ app: { linkBase: 'myapp://', permissions: { camera: 'grant', location: 'reset' } } })
 ```
 
 | State | What the app sees |
