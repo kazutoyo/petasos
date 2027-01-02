@@ -104,7 +104,7 @@ function makePlan({project, artifactsDir, flowPath, secrets = {}, checks = [], t
 }
 
 function makeFakeTester(dir, scriptBody) {
-  const file = join(dir, `fake-tester-${Math.random().toString(16).slice(2)}.mjs`);
+  const file = join(mkdtempSync(join(dir, 'fake-tester-')), 'host.mjs');
   const source = `#!/usr/bin/env node
 import {writeFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
