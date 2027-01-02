@@ -5,7 +5,7 @@
 set -euo pipefail
 template=default${1:+@$1}; cd "$(dirname "$0")/.."; dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
 export CI=1 NO_COLOR=1 EXPO_NO_TELEMETRY=1
-npm pack --silent --pack-destination "$dir" >/dev/null; mv "$dir"/petasos-*.tgz "$dir/petasos.tgz"
+npm pack --pack-destination "$dir" >/dev/null; mv "$dir"/petasos-*.tgz "$dir/petasos.tgz"
 cd "$dir"
 step() { # name, text that has to be in the output, command
   local start=$SECONDS name=$1 text=$2 code=0; shift 2; "$@" >log 2>&1 </dev/null || code=$?
