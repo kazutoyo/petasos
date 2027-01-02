@@ -7,6 +7,12 @@ description: Claude Code・Codex・Cursor・クラウドエージェントに Re
 
 クラウド環境や Linux 上で動作するコーディングエージェントは、通常 Xcode やシミュレータを使えないため、自分で変更した画面を確認できません。petasos を導入すると、変更直後に数秒で画面ツリーとスクリーンショットを確認し、E2E テストまで実行できるようになります。
 
+## MCP でエージェントから操作する
+
+アプリのディレクトリで `npx petasos serve --session review` を起動します。MCP クライアントの作業ディレクトリを同じ場所に設定し、stdio で `npx petasos mcp --session review` を実行します。起動済みのアプリに接続したら、`snapshot` で最新の参照 ID を取得し、`find`、`fill`、`press`、`wait`、`scroll`、`advance`、`diff` を使います。終了時は `npx petasos close --session review` を実行します。
+
+[記録と再生](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [診断](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [仮想時計](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
+
 ## スキルのインストール
 
 ### Claude Code

@@ -174,9 +174,11 @@ npx petasos scroll --id list until "Item 300" --diff
 
 セレクターは参照 ID、表示ラベル、`--id`（testID）、`--role` と任意の `--name` で完全一致検索します。複数一致した場合は操作を中止します。
 
-`wait` は仮想時間を進めながら表示を待ちます。既定は 5000 ミリ秒で、`--timeout` で変更できます。`--hidden` は非表示、`--enabled` は有効になるまで待ちます。`wait --idle` は Semantic Tree が 256 ミリ秒変化しないことを確認します。通信やタイマーの完了を確認するには、期待する画面の要素を指定してください。
+`wait` は仮想時間を進めながら表示を待ちます。既定は 5000 ミリ秒で、`--timeout` で変更できます。`--hidden` は非表示、`--enabled` は有効になるまで待ちます。`wait --idle` は 追跡対象のアニメーション、遅延ジョブ、通信がなく、Semantic Tree が 256 ミリ秒変化しないことを確認します。通信やタイマーの完了を確認するには、期待する画面の要素を指定してください。
 
 `scroll` の方向は up、down、left、right です。スクロール領域を省略すると画面中央付近から操作します。`until` は下方向に最大 100 回スクロールします。操作に `--diff` を付けるとその操作の前後だけを比較します。`serve --output diff` でこれを既定にしても、`snapshot` で画面全体を取得できます。
+
+[記録と再生](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [診断](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [仮想時計](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
 
 ## e2e との連携
 

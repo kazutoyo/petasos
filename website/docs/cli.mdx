@@ -26,6 +26,7 @@ Bundles the app, opens it in the headless host, optionally executes repeatable `
 
 | Option | Description |
 |---|---|
+| `--semantic`, `-i` / `--interactive` | Show a compact tree or only controls. With `--json`, read `semanticTree.nodes`. One-shot runs do not issue refs. |
 | `--fill <target> <value>` | Repeatable in order with `--tap`. Matches an exact visible editable input (`textbox`/`searchbox`, excluding disabled/non-editable inputs) by `testID`, accessible label, text, or placeholder (placeholder matching applies to `--fill` only), and fills it. Fails on missing, non-editable, or ambiguous targets. Runner step arguments and caught step errors redact fill values, and values are passed through a temporary `0600` handoff file that is cleaned up after the run. App-generated logs/warnings, screenshots, and shell history may still expose filled values — use test data. |
 | `--tap <target>` | Repeatable in order with `--fill`. Taps a unique visible element matching exact accessible text, label, or `testID` (does not match placeholders; disambiguates nested `Pressable`/`Text` hierarchies while failing on separate ambiguous targets). |
 | `--platform ios\|android` | Target platform (defaults to `ios` on macOS, `android` on Linux). |
@@ -54,6 +55,42 @@ npx petasos open myapp://profile --json
 ```
 
 > **Note:** `petasos open` runs in a headless host backed by mocked native modules and `petasos/network.mts`. A passing run checks JavaScript, layout, and touch handling against those mocks — it does not prove mock fidelity or replace verification on a simulator, emulator, or physical device.
+
+## Interactive sessions
+
+Start `npx petasos serve --session shop --output diff` in the app directory. Leave that terminal running. In another terminal in the same directory, use the controls from your snapshot. This example assumes a search field with testID `search`.
+
+```bash
+npx petasos snapshot -i --session shop
+npx petasos fill --id search apple --session shop
+npx petasos key Enter --session shop
+npx petasos wait "Apple" --timeout 5000 --session shop
+npx petasos diff snapshot --session shop
+npx petasos screenshot shots/results.png --session shop
+npx petasos close --session shop
+```
+
+Omit `--session shop` on all commands to use the default session. Each session has its own app and refs. After editing code, run `reload` and wait for the new snapshot. Startup taps and fills run only once. Choose `--output full`, `diff`, `interactive` or `none` for action responses. Use `--json` for scripts.
+
+Use the current ref (`@e1`), an exact label, `--id search` or `--role textbox --name Search`. Use `--label @e1` for a literal label and `fill --role textbox --value --name` to enter the literal value `--name`. Replace the example identifiers with your own.
+
+| Command after `npx petasos` | Behavior |
+|---|---|
+| `snapshot [-i]` | Read the tree or only controls. |
+| `diff snapshot` | Compare with startup or the last explicit snapshot or diff. Action flag `--diff` compares only that action. |
+| `find, press, tap, fill` | Locate, tap or replace text in a unique match. |
+| `wait <selector>` | Wait for visibility, `--enabled` or `--hidden`. Prefer an expected element over `--idle`, which cannot observe every native timer. |
+| `scroll down, scroll until "Apple", swipe 200 600 200 200` | Scroll, search down or swipe between logical coordinates. |
+| `back, keyboard dismiss, key Enter, key Backspace` | Navigate back or control the keyboard. |
+| `screenshot [path.png]` | Mask secure fields. Ordinary visible text is captured. Use test data. |
+| `inspect, explain, profile start, profile stop` | Inspect a control, diagnose blocked taps or collect React commits. Host timings do not measure device performance. |
+| `logs, native calls, native missing, native coverage` | Review warnings, native calls, missing mocks and verification status. |
+| `network list, network offline, network delay 500, network fail 503, network reset` | Inspect requests, simulate faults and reset session overrides. |
+| `advance 800, clock status, clock freeze, clock set 2026-01-01T00:00:00Z, clock skip 7d, clock resume` | Advance timers with `advance`. Clock commands change Date without firing timers. |
+| `forms, fill-form fields.json, batch steps.json` | Detect candidate forms, apply explicit values or run a list of commands. |
+| `record start flow.json, record stop, replay flow.json, export flow.json --format e2e` | Record and replay actions. Set referenced PETASOS_SECRET_* values in the replay terminal. Export requires supported locators. |
+
+[Flows](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [Diagnostics](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [Clock](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
 
 ## `petasos build [options]`
 

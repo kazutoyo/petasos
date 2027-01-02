@@ -16,6 +16,15 @@ petasos runs a React Native app's production bundle in a command-line program wi
 - Never invent what native code answers. A wrong mock hides a problem.
 - Do not report a result from petasos as tested on a device.
 
+## Explore a running session
+
+Check `npx petasos --help` for `serve` first. For multiple actions, start `npx petasos serve --session review --output diff` in a separate terminal. Use a unique name for your own session and append `--session review` to each command below, substituting your chosen name.
+
+- Read `snapshot -i --json` for current controls. Use `press` or `fill` with a unique test ID or current ref. For a literal label like `@e1`, use `--label @e1`.
+- Use `wait` with an expected element after a transition. Inspect `diff snapshot` for cumulative changes or `explain` for blocked controls.
+- After code changes use `reload` and read the new refs. Use `screenshot` for visual checks with test data only.
+- Close only the session you started with `close`. Older versions can use the one-shot workflow below.
+
 ## Look at a screen
 
 Run it in the directory of the app:

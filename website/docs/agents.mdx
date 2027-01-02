@@ -7,6 +7,12 @@ description: Give Claude Code, Codex, Cursor, and cloud agents instant visual an
 
 Cloud and CLI coding agents usually run on Linux without Xcode, simulators, or an Android emulator. With petasos, an agent can open your app, inspect the accessibility tree, view screenshots, and run `e2e` tests in seconds after every edit.
 
+## Connect an agent over MCP
+
+Start `npx petasos serve --session review` in the app directory. Configure your MCP client to run `npx petasos mcp --session review` over stdio in that same directory. The bridge attaches to the running app. Use `snapshot` to get current refs, then `find`, `fill`, `press`, `wait`, `scroll`, `advance` or `diff`. Close the app with `npx petasos close --session review` when finished.
+
+[Flows](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [Diagnostics](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [Clock](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
+
 ## Installing the Agent Skills
 
 ### Claude Code

@@ -174,9 +174,11 @@ npx petasos scroll --id list until "Item 300" --diff
 
 Selectors match a ref, exact label, `--id` (testID), or `--role` with an optional `--name`. Ambiguous matches fail.
 
-`wait` advances virtual time until a match appears (default timeout 5000 ms). Use `--hidden` for disappearance or `--enabled` for enablement. `wait --idle` checks for 256 ms of unchanged semantic snapshots. For pending timers or network requests, wait for the expected UI element.
+`wait` advances virtual time until a match appears (default timeout 5000 ms). Use `--hidden` for disappearance or `--enabled` for enablement. `wait --idle` checks for 256 ms of unchanged semantic snapshots with no tracked animations, delayed jobs, or network activity. For pending timers or network requests, wait for the expected UI element.
 
 Scroll up, down, left or right in a container or the viewport. `until` searches down for up to 100 gestures. Add `--diff` to compare just the screen before and after one action. Make this the default with `serve --output diff`. Explicit `snapshot` still returns the full screen.
+
+[Flows](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [Diagnostics](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [Clock](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
 
 ## End-to-end tests with e2e
 
