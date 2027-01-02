@@ -49,7 +49,7 @@ try {
     });
   `);
   const root = fileURLToPath(new URL('..', import.meta.url)), packed = join(dir, 'test.hbc');
-  execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'android', bundle, packed]);
+  execFileSync(process.execPath, [join(root, 'src/pack.mts'), 'android', bundle, packed]);
   const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
   const query = '$$petasos("report")';
   const output = execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: `${query.length}\n${query}`});
@@ -84,7 +84,7 @@ try {
   `);
   for (const platform of ['ios', 'android']) {
     const hbc = join(dir, `camera-${platform}.hbc`);
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, cameraJs, hbc]);
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, cameraJs, hbc]);
     const cmds = ['$$petasos("advance", {"ms": 16})', 'print("CAM:" + JSON.stringify(globalThis.__cameraProbe))'];
     const out = execFileSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {
       encoding: 'utf8',

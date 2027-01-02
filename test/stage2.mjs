@@ -10,7 +10,7 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {appVersions, compat} from '../src/host.mjs';
+import {appVersions, compat} from '../src/host.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = resolve(process.env.PETASOS_RN ?? join(root, '.rn'));
@@ -27,7 +27,7 @@ function runInFantom(platform, code, {app, mocks} = {}) {
   const js = join(dir, `${platform}-${Math.random().toString(36).slice(2)}.js`);
   const hbc = js + '.hbc';
   writeFileSync(js, code);
-  const packArgs = [join(root, 'src/pack.mjs'), platform, js, hbc, ...(app ? ['--app=' + app] : []), ...(mocks ? [mocks] : [])];
+  const packArgs = [join(root, 'src/pack.mts'), platform, js, hbc, ...(app ? ['--app=' + app] : []), ...(mocks ? [mocks] : [])];
   execFileSync(process.execPath, packArgs, {env: {...process.env, PETASOS_RN: rn}});
   const cmds = ['$$petasos("advance", {"ms": 16})', '$$petasos("report")'].map(c => c.length + '\n' + c).join('');
   const {stdout, stderr, status} = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: cmds});

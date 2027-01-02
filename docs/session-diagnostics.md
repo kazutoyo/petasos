@@ -180,7 +180,7 @@ Verification states:
 
 ## Runner integration interface
 
-`src/run.mjs` constructs one diagnostics object per runner and passes its handler as the sixth argument:
+`src/run.mts` constructs one diagnostics object per runner and passes its handler as the sixth argument:
 
 ```js
 await serve(project, call, child, flags, unanswered, diagnostics);

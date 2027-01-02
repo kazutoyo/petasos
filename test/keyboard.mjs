@@ -15,7 +15,7 @@ writeFileSync(flow, `export default ${JSON.stringify([
   ['press', {key: 'Enter'}], wait,                                      // the app moves the focus to the second field
   ['dismissKeyboard'], wait,
 ])};`);
-const {stdout, stderr, status} = spawnSync(process.execPath, [join(root, 'src/run.mjs'), join(fantom, 'build/tester-opt/fantom_tester'), join(fantom, 'petasos-ios/app.hbc'), flow], {encoding: 'utf8', timeout: 20000});
+const {stdout, stderr, status} = spawnSync(process.execPath, [join(root, 'src/run.mts'), join(fantom, 'build/tester-opt/fantom_tester'), join(fantom, 'petasos-ios/app.hbc'), flow], {encoding: 'utf8', timeout: 20000});
 rmSync(dir, {recursive: true});
 assert.equal(status, 0, stdout.slice(-800) + stderr.slice(-800));
 // "|" marks the end of a step, so the check also covers that the Did events come about 390 ms later.

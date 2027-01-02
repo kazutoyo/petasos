@@ -5,5 +5,5 @@ cd "$(dirname "$0")/.."; ROOT=$PWD; F=${PETASOS_RN:-$ROOT/.rn}/private/react-nat
 platform=android; case ${1:-} in ios|android) platform=$1; shift;; esac
 work=petasos-$platform
 mkdir -p "$F/$work"; scripts/bundle.sh example/index.js "$platform" "$F/$work/app.js"
-node src/pack.mjs "$platform" "$F/$work/app.js" "$F/$work/app.hbc"
-node src/run.mjs "$F/build/tester-opt/fantom_tester" "$F/$work/app.hbc" example/flow.mjs "$@"
+node src/pack.mts "$platform" "$F/$work/app.js" "$F/$work/app.hbc"
+node src/run.mts "$F/build/tester-opt/fantom_tester" "$F/$work/app.hbc" example/flow.mjs "$@"

@@ -4,12 +4,12 @@ import {spawnSync} from 'node:child_process';
 import {chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {DEVICE_PRESETS, mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from '../src/device.mjs';
-import {isTestedReactNative} from '../src/host.mjs';
+import {DEVICE_PRESETS, mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from '../src/device.mts';
+import {isTestedReactNative} from '../src/host.mts';
 import {petasos} from '../adapters/e2e/index.ts';
 
 const root = join(import.meta.dirname, '..');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 
 // 1. Device presets and JSON overrides
 {
@@ -232,7 +232,7 @@ process.stdin.on('data', chunk => {
   }
 }
 
-// 7. `src/run.mjs` captures structured console warnings/errors and frames `__petasosReport` cleanly (#14)
+// 7. `src/run.mts` captures structured console warnings/errors and frames `__petasosReport` cleanly (#14)
 {
   const dir = mkdtempSync(join(tmpdir(), 'petasos-open-logs-'));
   const fakeTester = join(dir, 'log-tester.mjs');
@@ -270,7 +270,7 @@ process.stdin.on('data', chunk => {
   chmodSync(fakeTester, 0o755);
   writeFileSync(flow, `export default [['launch', {}], ['report']];\n`);
   try {
-    const runRes = spawnSync(process.execPath, [join(root, 'src/run.mjs'), fakeTester, join(dir, 'dummy.hbc'), flow, '--quiet'], {encoding: 'utf8'});
+    const runRes = spawnSync(process.execPath, [join(root, 'src/run.mts'), fakeTester, join(dir, 'dummy.hbc'), flow, '--quiet'], {encoding: 'utf8'});
     assert.equal(runRes.status, 0, runRes.stderr || runRes.stdout);
     const reportLine = runRes.stdout.split('\n').findLast(l => l.startsWith('{"__petasosReport":true,'));
     assert.ok(reportLine, 'expected framed __petasosReport line');
@@ -287,7 +287,7 @@ process.stdin.on('data', chunk => {
   }
 }
 
-// 8. Real Hermes/Fantom captures unhandled promise rejections and console errors in src/run.mjs report (#14)
+// 8. Real Hermes/Fantom captures unhandled promise rejections and console errors in src/run.mts report (#14)
 {
   const rn = join(root, '.rn');
   const tester = join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester');
@@ -309,10 +309,10 @@ process.stdin.on('data', chunk => {
         Promise.reject(cyclicErr);
         nativeLoggingHook('app-err-msg', 3);
       `);
-      const pack = spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', js, hbc], {encoding: 'utf8', env: {...process.env, PETASOS_RN: rn}});
+      const pack = spawnSync(process.execPath, [join(root, 'src/pack.mts'), 'ios', js, hbc], {encoding: 'utf8', env: {...process.env, PETASOS_RN: rn}});
       assert.equal(pack.status, 0, pack.stderr || pack.stdout);
       writeFileSync(flow, `export default [['advance', {ms: 2500}], ['report']];\n`);
-      const runRes = spawnSync(process.execPath, [join(root, 'src/run.mjs'), tester, hbc, flow, '--quiet'], {encoding: 'utf8'});
+      const runRes = spawnSync(process.execPath, [join(root, 'src/run.mts'), tester, hbc, flow, '--quiet'], {encoding: 'utf8'});
       assert.equal(runRes.status, 0, runRes.stderr || runRes.stdout);
       const reportLine = runRes.stdout.split('\n').findLast(l => l.startsWith('{"__petasosReport":true,'));
       assert.ok(reportLine, 'expected framed __petasosReport line');

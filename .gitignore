@@ -2,3 +2,4 @@
 prebuilt/*/node_modules
 /node_modules
 /.mutator/
+/dist/

@@ -1,4 +1,4 @@
-import type { Network, SocketMode } from '../../src/network.mjs'
+import type { Network, SocketMode } from '../../src/network-types.d.mts'
 import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {

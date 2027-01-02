@@ -9,10 +9,10 @@ import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
 import {createConnection, createServer as createNetServer, Socket} from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {diffSnapshot, semanticTree} from '../src/semantic.mjs';
-import {act, parseSession} from '../src/session-actions.mjs';
-import {client as sessionClient, serve as serveSession} from '../src/session.mjs';
-import {endpoint, RELOAD_EXIT_CODE} from '../src/session-lifecycle.mjs';
+import {diffSnapshot, semanticTree} from '../src/semantic.mts';
+import {act, parseSession} from '../src/session-actions.mts';
+import {client as sessionClient, serve as serveSession} from '../src/session.mts';
+import {endpoint, RELOAD_EXIT_CODE} from '../src/session-lifecycle.mts';
 
 const {PNG} = createRequire(import.meta.url)('pngjs');
 
@@ -381,7 +381,7 @@ function startFakeRunner(dir, mode) {
   writeFileSync(flow, 'export default [["launch", {}]]\n');
   const log = join(dir, 'host.log');
   const runner = spawn(process.execPath, [
-    join(root, 'src/run.mjs'), writeFakeRunnerHost(dir), join(dir, 'dummy.hbc'), flow,
+    join(root, 'src/run.mts'), writeFakeRunnerHost(dir), join(dir, 'dummy.hbc'), flow,
     '--quiet', '--serve', '--json',
   ], {
     env: {...process.env, PETASOS_PROJECT: project, FAKE_HOST_MODE: mode, FAKE_HOST_LOG: log},
@@ -461,7 +461,7 @@ for (const reload of [false, true]) {
 }
 
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'session-')));
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 const env = {...process.env, PETASOS_RN: process.env.PETASOS_RN ?? join(root, '.rn')};
 const platform = process.argv[2] ?? 'ios';
 writeFileSync(join(cwd, 'bundle.sh'), 'cp "$PETASOS_RN/private/react-native-fantom/petasos-$1/app.js" "$2"');

@@ -10,8 +10,8 @@ import {createHash} from 'node:crypto';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
-import {findBin, installed, pinned} from '../src/host.mjs';
-import {findProject, mockFilesOf} from '../src/project.mjs';
+import {findBin, installed, pinned} from '../src/host.mts';
+import {findProject, mockFilesOf} from '../src/project.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = resolve(process.env.PETASOS_RN ?? join(root, '.rn'));
@@ -56,7 +56,7 @@ console.log(JSON.stringify(out));
   const nodeOnlyPath = join(dir, 'node-only-bin');
   mkdirSync(nodeOnlyPath);
   symlinkSync(process.execPath, join(nodeOnlyPath, 'node'));
-  const drafted = spawnSync(process.execPath, [join(root, 'src/draft.mjs'), appDir, 'Sample'], {
+  const drafted = spawnSync(process.execPath, [join(root, 'src/draft.mts'), appDir, 'Sample'], {
     encoding: 'utf8', env: {PATH: nodeOnlyPath},
   });
   assert.equal(drafted.status, 0, drafted.stderr);
@@ -74,7 +74,7 @@ console.log(JSON.stringify(out));
   write('multi-app/petasos/mocks/01-first.js', 'globalThis.__order.push("first");\n');
   const proj = findProject(multiApp);
   assert.equal(mockFilesOf(proj).length, 3);
-  const cli = join(root, 'src/cli.mjs');
+  const cli = join(root, 'src/cli.mts');
   const runBuild = () => spawnSync(process.execPath, [cli, 'build', '--platform', 'android'], {
     cwd: multiApp, encoding: 'utf8', env: {...process.env, PETASOS_RN: rn},
   });
@@ -100,7 +100,7 @@ console.log(JSON.stringify(out));
   // --- 4. Minified bundle warning in pack.mjs and report().minified ---
   const normalJs = write('normal.js', 'var x = 1;\n'.repeat(600));
   const normalHbc = join(dir, 'normal.hbc');
-  const normalPack = spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'android', normalJs, normalHbc], {
+  const normalPack = spawnSync(process.execPath, [join(root, 'src/pack.mts'), 'android', normalJs, normalHbc], {
     encoding: 'utf8', env: {...process.env, PETASOS_RN: rn},
   });
   assert.equal(normalPack.status, 0, normalPack.stderr);
@@ -108,7 +108,7 @@ console.log(JSON.stringify(out));
 
   const minJs = write('minified.js', 'var a=1;'.repeat(800));
   const minHbc = join(dir, 'minified.hbc');
-  const minPack = spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'android', minJs, minHbc], {
+  const minPack = spawnSync(process.execPath, [join(root, 'src/pack.mts'), 'android', minJs, minHbc], {
     encoding: 'utf8', env: {...process.env, PETASOS_RN: rn},
   });
   assert.equal(minPack.status, 0, minPack.stderr);
@@ -133,7 +133,9 @@ console.log(JSON.stringify(out));
   const copyRoot = join(dir, 'petasos-copy');
   mkdirSync(join(copyRoot, 'src'), {recursive: true});
   writeFileSync(join(copyRoot, 'compat.json'), readFileSync(join(root, 'compat.json')));
-  writeFileSync(join(copyRoot, 'src/host.mjs'), readFileSync(join(root, 'src/host.mjs')));
+  for (const file of ['src/host.mts', 'src/package-paths.mts']) {
+    writeFileSync(join(copyRoot, file), readFileSync(join(root, file)));
+  }
   const system = `${process.platform}-${process.arch}`;
   const [firstSet] = Object.keys(pinned.sets);
   const fakeHost = join(dir, 'fake-host');
@@ -150,7 +152,7 @@ console.log(JSON.stringify(out));
     sets: {[firstSet]: {packages: pinned.sets[firstSet].packages, sha256: {[system]: digest}}},
   }));
   const fetchRes = spawnSync(process.execPath, ['--input-type=module', '-e', `
-    import {fetchHost} from ${JSON.stringify(join(copyRoot, 'src/host.mjs'))};
+    import {fetchHost} from ${JSON.stringify(join(copyRoot, 'src/host.mts'))};
     console.log(await fetchHost());
   `], {
     encoding: 'utf8',

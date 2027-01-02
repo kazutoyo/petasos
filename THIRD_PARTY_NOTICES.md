@@ -7,7 +7,7 @@ Some files in this repository contain or follow code from the projects below. Al
 | [React Native](https://github.com/react/react-native) | Copyright (c) Meta Platforms, Inc. and affiliates. | `native/fantom.patch`, `native/PlatformText.inc`, `native/Drawing.inc`, `src/probe.js` |
 | [Hermes](https://github.com/facebook/hermes) | Copyright (c) Meta Platforms, Inc. and affiliates. | `native/NumberFormatICU.inc` |
 | [Expo](https://github.com/expo/expo) | Copyright (c) 2015-present 650 Industries, Inc. (aka Expo) | `src/expo/prelude.js` |
-| [sql.js](https://github.com/sql-js/sql.js) | Copyright (c) 2017 sql.js authors | ExpoSQLite engine embedded by `src/pack.mjs` |
+| [sql.js](https://github.com/sql-js/sql.js) | Copyright (c) 2017 sql.js authors | ExpoSQLite engine embedded by `src/pack.mts` |
 | [Nitro Modules](https://github.com/mrousavy/nitro) | Copyright (c) 2024 Marc Rousavy | `native/Host.cpp` |
 | [React Native Unistyles](https://github.com/jpudysz/react-native-unistyles) | Jacek Pudysz | `native/NativeProps.h`, `native/Unistyles.cpp` |
 | [Reanimated and Worklets](https://github.com/software-mansion/react-native-reanimated) | Copyright (c) 2016 Software Mansion <swmansion.com> | `native/Worklets.cpp` |

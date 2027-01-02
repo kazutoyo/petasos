@@ -26,7 +26,7 @@ try {
   for (const platform of ['ios', 'android']) {
     const js = join(dir, 'app.js'), packed = join(dir, 'app.hbc'), ios = platform === 'ios';
     writeFileSync(js, `(${app})()`);
-    execFileSync(process.execPath, ['src/pack.mjs', platform, js, packed]);
+    execFileSync(process.execPath, ['src/pack.mts', platform, js, packed]);
     // Returns what the app saw and the replies to the commands. A list of names lets the app ask for them.
     function run(files, permissions, ...steps) {
       const commands = [['launch', {permissions}], ...steps, ['report']];

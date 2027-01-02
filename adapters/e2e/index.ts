@@ -8,12 +8,12 @@ import {
   ConfigurationError, defineEngine, EngineError, resolveExpression, TestError,
   type EngineSnapshot, type SemanticNode, type ViewportPoint,
 } from '@e2e-dev/core/engine'
-import type { Network, SocketMode } from '../../src/network.mjs'
+import type { Network, SocketMode } from '../../src/network.mts'
 import { spawnHost, type HostAttempt, type HostCallContext } from './host.ts'
 import { reserveScreenshotFile } from './screenshot.ts'
-import { requireHost, testerIn } from '../../src/host.mjs'
-import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mjs'
-import { bundlePathOf, defaultPlatform, findProject, networkOf, websocketOf } from '../../src/project.mjs'
+import { requireHost, testerIn } from '../../src/host.mts'
+import { mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption } from '../../src/device.mts'
+import { bundlePathOf, defaultPlatform, findProject, networkOf, websocketOf } from '../../src/project.mts'
 import type { DeviceProfile } from '../../src/types.d.ts'
 
 export interface PetasosOptions {
@@ -121,8 +121,8 @@ function swipeParams(action: AnySwipe, platform: 'ios' | 'android') {
 
 const failureKey = (error: EngineError) => `${error.code}\0${error.message}`
 
-const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8'))
-const cli = join(import.meta.dirname, '../../src/cli.mjs')
+const { version } = JSON.parse(readFileSync(join(import.meta.dirname, import.meta.filename.endsWith('.ts') ? '../../package.json' : '../../../package.json'), 'utf8'))
+const cli = join(import.meta.dirname, import.meta.filename.endsWith('.ts') ? '../../src/cli.mts' : '../../src/cli.mjs')
 
 interface ValidatedOptions {
   platform: 'ios' | 'android'

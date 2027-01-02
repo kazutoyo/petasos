@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {createSessionDiagnostics, sanitizeDiagnosticText, sanitizeDiagnosticUrl} from '../src/session-diagnostics.mjs';
+import {createSessionDiagnostics, sanitizeDiagnosticText, sanitizeDiagnosticUrl} from '../src/session-diagnostics.mts';
 
 const noop = async () => ({});
 const signal = () => new AbortController().signal;
@@ -251,7 +251,7 @@ globalThis.RN$AppRegistry = {
   },
 };
 `);
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed, '--modules=async-storage'], {stdio: 'ignore'});
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), 'ios', script, packed, '--modules=async-storage'], {stdio: 'ignore'});
     const frame = (name, arg) => {
       const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
       return Buffer.byteLength(source) + '\n' + source + '\n';
@@ -369,7 +369,7 @@ globalThis.RN$AppRegistry = {
   },
 };
 `);
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed, '--modules=async-storage'], {stdio: 'ignore'});
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), 'ios', script, packed, '--modules=async-storage'], {stdio: 'ignore'});
     const frame = (name, arg) => {
       const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
       return Buffer.byteLength(source) + '\n' + source + '\n';
@@ -477,7 +477,7 @@ globalThis.RN$AppRegistry = {
   },
 };
 `);
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed], {stdio: 'ignore'});
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), 'ios', script, packed], {stdio: 'ignore'});
     const frame = (name, arg) => {
       const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
       return Buffer.byteLength(source) + '\n' + source + '\n';

@@ -11,7 +11,7 @@ import {
   parseSourceMap,
   resolveOriginalPosition,
   sidecarPathFor,
-} from '../src/source-map.mjs';
+} from '../src/source-map.mts';
 
 function encodeVlq(value) {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

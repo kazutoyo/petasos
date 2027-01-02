@@ -82,7 +82,7 @@ try {
   writeFileSync(script, `(${appScript})(${JSON.stringify(redPngB64)});`);
 
   for (const platform of ['ios', 'android']) {
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, script, packed]);
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, script, packed]);
     const respond = (id, status, body) => ['respond', {id, status, headers: [['content-type', 'image/png']], url: 'https://example.test/' + id, body}];
     const input = [
       ['report'],
@@ -165,7 +165,7 @@ try {
         globalThis.__extraResult = {cfg, missingCode, nonNumberCode, foundPos};
       })();
     `);
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, js, hbc], {cwd: root, env: {...process.env, PETASOS_RN: process.env.PETASOS_RN ?? join(root, '.rn')}});
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, js, hbc], {cwd: root, env: {...process.env, PETASOS_RN: process.env.PETASOS_RN ?? join(root, '.rn')}});
     const cmds = ['$$petasos("advance", {"ms": 16})', '$$petasos("report")', 'print("EXTRA:" + JSON.stringify(globalThis.__extraResult))'].map(c => c.length + '\n' + c).join('');
     const res = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: cmds});
     assert.equal(res.status, 0, res.stderr || res.stdout);

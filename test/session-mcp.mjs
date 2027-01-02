@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {PassThrough} from 'node:stream';
-import {mcp} from '../src/session-mcp.mjs';
-import {act, parseSession} from '../src/session-actions.mjs';
-import {semanticTree} from '../src/semantic.mjs';
+import {mcp} from '../src/session-mcp.mts';
+import {act, parseSession} from '../src/session-actions.mts';
+import {semanticTree} from '../src/semantic.mts';
 
 function harness(send) {
   const input = new PassThrough();

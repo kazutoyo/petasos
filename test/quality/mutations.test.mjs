@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {activity, clockSession, parseClockTime, parseDuration} from '../../src/session-clock.mjs';
-import {diffSnapshot, formatSnapshot, semanticTree, sessionView} from '../../src/semantic.mjs';
+import {activity, clockSession, parseClockTime, parseDuration} from '../../src/session-clock.mts';
+import {diffSnapshot, formatSnapshot, semanticTree, sessionView} from '../../src/semantic.mts';
 
 const MAX_WALL_MS = 8_640_000_000_000_000;
 const CLOCK_USAGE = 'Expected clock [status], clock freeze, clock resume, clock set <ISO|ms>, or clock skip <duration>';

@@ -42,7 +42,7 @@ try {
   await Promise.all(Object.entries(cases).map(async ([name, [code, lacks]], i) => {
     const js = join(dir, `${i}.js`), hbc = join(dir, `${i}.hbc`);
     writeFileSync(js, `${lookups}\n${code};`);
-    execFileSync('node', ['src/pack.mjs', 'android', js, hbc, join(dir, 'mocks.js')]);
+    execFileSync('node', ['src/pack.mts', 'android', js, hbc, join(dir, 'mocks.js')]);
     const input = ['$$petasos("advance", {"ms": 16})', '$$petasos("dismissKeyboard")', '$$petasos("report")'].map(c => c.length + '\n' + c).join('');
     const {stdout, stderr} = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input});
     const [first, second, report] = stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.type === 'lc');
@@ -57,7 +57,7 @@ try {
   // A tab under another view, such as a splash screen, is not pressed. Here nothing of the app is at that point.
   const js = join(dir, 'tab.js'), hbc = join(dir, 'tab.hbc');
   writeFileSync(js, "__petasos.headerItems.set('-1', {screen: {}, press() { throw new Error('pressed'); }, node: {rect: {x: 0, y: 0, width: 10, height: 10}}});");
-  execFileSync('node', ['src/pack.mjs', 'android', js, hbc]);
+  execFileSync('node', ['src/pack.mts', 'android', js, hbc]);
   const taps = ['-1', '-1-title'].map(id => `$$petasos("perform", {"id": "${id}", "kind": "tap"})`).map(c => c.length + '\n' + c).join('');
   const replies = spawnSync(tester, ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input: taps}).stdout.split('\n').filter(l => l.includes('"type":"lc"')).map(l => JSON.parse(l));
   assert.deepEqual(replies.map(r => r.code), ['NOT_ACTIONABLE', 'NOT_ACTIONABLE']);

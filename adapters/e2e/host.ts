@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { EngineError } from '@e2e-dev/core/engine'
-import { sockets } from '../../src/sockets.mjs'
-import { answer, streams, type Network, type SocketMode } from '../../src/network.mjs'
+import { sockets } from '../../src/sockets.mts'
+import { answer, streams, type Network, type SocketMode } from '../../src/network.mts'
 
 export interface HostAttempt {
   readonly signal: AbortSignal

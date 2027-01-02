@@ -115,7 +115,7 @@ and app-specific mocks. It opens the custom hosting provider form without submit
 Set PETASOS_RN to the matching host and BLUESKY_HBC to the packed iOS bundle.
 
 ```sh
-node src/run.mjs "$PETASOS_RN/private/react-native-fantom/build/tester-opt/fantom_tester" "$BLUESKY_HBC" test/bluesky-flow.mjs --quiet
+node src/run.mts "$PETASOS_RN/private/react-native-fantom/build/tester-opt/fantom_tester" "$BLUESKY_HBC" test/bluesky-flow.mjs --quiet
 ```
 
 ## React Native Skia
@@ -136,5 +136,5 @@ bundled ¥500 offer and 35% default volume. HealthKit reports unavailable and th
 store stays disconnected. The flow does not initiate a purchase.
 
 ```sh
-node src/run.mjs "$PETASOS_RN/private/react-native-fantom/build/tester-opt/fantom_tester" "$EARTHCOLOR_HBC" test/earthcolor-flow.mjs
+node src/run.mts "$PETASOS_RN/private/react-native-fantom/build/tester-opt/fantom_tester" "$EARTHCOLOR_HBC" test/earthcolor-flow.mjs
 ```

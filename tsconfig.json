@@ -9,19 +9,18 @@
     "checkJs": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "strict": true,
     "noImplicitAny": false,
     "skipLibCheck": true
   },
   "include": [
-    "src/*.mjs",
+    "src/*.mts",
     "src/*.d.mts",
     "src/types.d.ts",
     "adapters/e2e/*.ts",
     "adapters/e2e/*.d.mts",
     "docs/models/*.ts"
-  ],
-  "exclude": [
-    "src/probe.mjs"
   ]
 }

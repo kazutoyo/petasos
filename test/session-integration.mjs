@@ -5,7 +5,7 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {parseSession} from '../src/session-actions.mjs';
+import {parseSession} from '../src/session-actions.mts';
 
 assert.equal(parseSession('fill', ['Password', '--session', '--json', '--session', 'alpha']).value, '--session');
 assert.equal(parseSession('fill', ['Password', '--session', '--json', '--session', 'alpha']).session, 'alpha');
@@ -14,7 +14,7 @@ assert.equal(parseSession('clock', ['skip', '1s', '--session=alpha']).session, '
 assert.throws(() => parseSession('snapshot', ['--session', 'bad name']), /--session/);
 
 const root = resolve(import.meta.dirname, '..');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 const platform = process.argv[2] ?? 'ios';
 const cwd = mkdtempSync(join(tmpdir(), 'petasos-session-integration-'));
 const project = join(cwd, 'petasos');

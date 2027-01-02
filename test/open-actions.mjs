@@ -14,10 +14,10 @@ import {
   resolveOpenTarget,
   sanitizeFillError,
   selectFinalScreenshot,
-} from '../src/open-actions.mjs';
+} from '../src/open-actions.mts';
 
 const root = join(import.meta.dirname, '..');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 
 // 1. CLI argument parsing: repeatable in order, empty/dash values, errors without leaking values
 {

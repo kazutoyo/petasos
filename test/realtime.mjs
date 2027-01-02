@@ -96,7 +96,7 @@ try {
   for (const platform of ['ios', 'android']) {
     const input = join(dir, 'app.js'), bundle = input + '.hbc'
     writeFileSync(input, '(' + app + ')(' + JSON.stringify(url) + ');')
-    execFileSync(process.execPath, ['src/pack.mjs', platform, input, bundle])
+    execFileSync(process.execPath, ['src/pack.mts', platform, input, bundle])
     for (const [websocket, mime] of [['none', 'text/event-stream'], [mock, 'application/x-ndjson'], ['device', null]]) {
       const ctx = {signal:AbortSignal.timeout(5000), timeoutMs:3000, appLog() {}}
       const sources = []
@@ -135,7 +135,7 @@ try {
       }
       export default [['advance',{ms:16}], ['advance',{ms:16}], ['report']]
     `)
-    const output = execFileSync(process.execPath, ['src/run.mjs', tester, bundle, flow, '--quiet'],
+    const output = execFileSync(process.execPath, ['src/run.mts', tester, bundle, flow, '--quiet'],
       {encoding:'utf8', timeout: 5000})
     const report = output.trim().split('\n').map(line => JSON.parse(line)).find(row => row.__petasosReport)
     assert.ok(report.expo.includes('push'))
@@ -168,7 +168,7 @@ try {
     }
     const example = join(process.env.PETASOS_RN ?? '.rn', 'bundles', 'index-' + platform + '.js')
     writeFileSync(input, readFileSync(example, 'utf8') + ';(' + rnApp + ')(...' + JSON.stringify([url, endpoint]) + ');')
-    execFileSync(process.execPath, ['src/pack.mjs', platform, input, bundle, '--modules=core'])
+    execFileSync(process.execPath, ['src/pack.mts', platform, input, bundle, '--modules=core'])
     canceled = false
     const ctx = {signal: AbortSignal.timeout(8000), timeoutMs: 4000, appLog() {}}
     const host = spawnHost(tester, bundle, process.env, ctx, 'device', undefined, 'device')

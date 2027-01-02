@@ -1,5 +1,5 @@
 // Integration tests for `petasos verify` CLI and orchestration.
-// Uses test/verify-fixture.mjs and the host returned by `node src/cli.mjs fetch` (or PETASOS_RN).
+// Uses test/verify-fixture.mjs and the host returned by `node src/cli.mts fetch` (or PETASOS_RN).
 // usage: node test/verify.mjs
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -9,7 +9,7 @@ import {join, resolve} from 'node:path';
 import {availableFixturePlatforms, createVerifyFixture} from './verify-fixture.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 
 function resolveRnDir() {
   if (process.env.PETASOS_RN) return process.env.PETASOS_RN;
@@ -19,7 +19,7 @@ function resolveRnDir() {
     timeout: 120000,
   });
   if (fetched.status !== 0) {
-    throw new Error(`node src/cli.mjs fetch failed (${fetched.status}):\n${fetched.stderr}\n${fetched.stdout}`);
+    throw new Error(`node src/cli.mts fetch failed (${fetched.status}):\n${fetched.stderr}\n${fetched.stdout}`);
   }
   const lines = fetched.stdout.trim().split('\n').filter(Boolean);
   return lines[lines.length - 1];
@@ -52,7 +52,7 @@ function testConfigAndProjectExports() {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /\bverify\b/);
 
-  const projectMod = import('../src/project.mjs');
+  const projectMod = import('../src/project.mts');
   return projectMod.then(mod => {
     assert.equal(typeof mod.prepareProjectHost, 'function');
     assert.equal(typeof mod.prepareProjectBundle, 'function');
@@ -61,18 +61,18 @@ function testConfigAndProjectExports() {
 
 await testConfigAndProjectExports();
 
-const hasVerifyConfig = existsSync(join(root, 'src/verify-config.mjs'));
-const hasVerifyRunner = existsSync(join(root, 'src/verify-runner.mjs'));
+const hasVerifyConfig = existsSync(join(root, 'src/verify-config.mts'));
+const hasVerifyRunner = existsSync(join(root, 'src/verify-runner.mts'));
 if (!hasVerifyConfig || !hasVerifyRunner) {
   const missing = [
-    !hasVerifyConfig ? 'src/verify-config.mjs' : null,
-    !hasVerifyRunner ? 'src/verify-runner.mjs' : null,
+    !hasVerifyConfig ? 'src/verify-config.mts' : null,
+    !hasVerifyRunner ? 'src/verify-runner.mts' : null,
   ].filter(Boolean);
   console.log(`skip  verify integration tests (waiting on ${missing.join(', ')})`);
   process.exit(0);
 }
 
-const {buildVerifyReport, formatVerifyText, pruneVerifyArtifacts, verifyBundlePath} = await import('../src/verify.mjs');
+const {buildVerifyReport, formatVerifyText, pruneVerifyArtifacts, verifyBundlePath} = await import('../src/verify.mts');
 
 // Unit checks on orchestration helpers: bundle path separation, deterministic ordering, redaction, pruning.
 {

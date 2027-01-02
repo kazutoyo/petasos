@@ -6,7 +6,7 @@ import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
-import {requireHost, testerIn} from '../src/host.mjs';
+import {requireHost, testerIn} from '../src/host.mts';
 
 function fixture() {
   globalThis.petasosVector = () => '<vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#000000" android:pathData="M0 0L24 0L12 24Z"/></vector>';
@@ -193,7 +193,7 @@ try {
     const bundle = packed ?? join(dir, 'app.hbc');
     if (!packed) {
       writeFileSync(join(dir, 'app.js'), '(' + fixture + ')();');
-      execFileSync(process.execPath, ['src/pack.mjs', os, join(dir, 'app.js'), bundle]);
+      execFileSync(process.execPath, ['src/pack.mts', os, join(dir, 'app.js'), bundle]);
     }
     const child = spawn(testerIn(requireHost()), ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error'], {stdio: ['pipe', 'pipe', 'inherit'], timeout: 15000});
     const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();

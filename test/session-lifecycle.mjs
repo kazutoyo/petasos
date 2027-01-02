@@ -1,11 +1,11 @@
-// Lifecycle unit tests plus an isolated project.mjs integration test with a fake runner; no simulator or real host is used.
+// Lifecycle unit tests plus an isolated project.mts integration test with a fake runner; no simulator or real host is used.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {parseOpenArgs} from '../src/open-actions.mjs';
+import {parseOpenArgs} from '../src/open-actions.mts';
 import {
   acquireSessionOwnership,
   endpoint,
@@ -17,7 +17,7 @@ import {
   sessionRunFlags,
   sessionScreenshotPath,
   sessionOwnershipPath,
-} from '../src/session-lifecycle.mjs';
+} from '../src/session-lifecycle.mts';
 
 // 1. Session names: the omitted name stays compatible, useful Unicode names work, unsafe names do not.
 assert.equal(sessionName(), 'default');
@@ -133,7 +133,7 @@ const ownershipTiming = {heartbeatMs: 20, staleAfterMs: 80};
 {
   const root = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-race-'));
   const helper = join(root, 'ownership-helper.mjs');
-  const lifecycle = pathToFileURL(resolve(import.meta.dirname, '../src/session-lifecycle.mjs')).href;
+  const lifecycle = pathToFileURL(resolve(import.meta.dirname, '../src/session-lifecycle.mts')).href;
   writeFileSync(helper, `import {existsSync, writeFileSync} from 'node:fs';
 import {acquireSessionOwnership} from ${JSON.stringify(lifecycle)};
 const [mode, project, session, marker, result] = process.argv.slice(2);
@@ -249,7 +249,7 @@ if (mode === 'hold') {
   }
 }
 
-// 7. project.mjs reload integration in a copied source tree: fake run.mjs exits 75 once and records every launch.
+// 7. project.mts reload integration in a copied source tree: fake run.mts exits 75 once and records every launch.
 // This verifies the lifecycle loop, runner flags, per-session build slot and secret-action filtering without a simulator.
 {
   const outer = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-project-'));
@@ -266,8 +266,8 @@ if (mode === 'hold') {
 
     const logFile = join(outer, 'launches.jsonl');
     const countFile = join(outer, 'bundle-count');
-    writeFileSync(join(fixtureSrc, 'run.mjs'), `import {appendFileSync, existsSync, readFileSync} from 'node:fs';
-import {acquireSessionOwnership} from './session-lifecycle.mjs';
+    writeFileSync(join(fixtureSrc, 'run.mts'), `import {appendFileSync, existsSync, readFileSync} from 'node:fs';
+import {acquireSessionOwnership} from './session-lifecycle.mts';
 const file = process.env.PETASOS_OPEN_ACTIONS_FILE;
 const actions = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
 const argv = process.argv.slice(2);
@@ -315,7 +315,7 @@ done
     process.env.PETASOS_LIFECYCLE_LOG = logFile;
     process.env.PETASOS_BUNDLE_COUNT = countFile;
     process.chdir(app);
-    const {open, startSession} = await import(pathToFileURL(join(fixtureSrc, 'project.mjs')).href);
+    const {open, startSession} = await import(pathToFileURL(join(fixtureSrc, 'project.mts')).href);
 
     await assert.rejects(() => open('--platform', 'android', '--session', 'alpha'), /--session is only valid with serve/);
     await assert.rejects(() => open('--platform', 'android', '--output', 'diff'), /--output is only valid with serve/);

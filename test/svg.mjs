@@ -130,7 +130,7 @@ try {
   for (const platform of ['ios', 'android']) {
     const hbc = join(dir, `${platform}.hbc`);
     execFileSync(process.execPath, [
-      join(root, 'src/pack.mjs'), platform, probeJs, hbc, '--modules=skia', '--allow-mismatch',
+      join(root, 'src/pack.mts'), platform, probeJs, hbc, '--modules=skia', '--allow-mismatch',
     ], {cwd: root, env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''}});
     const shot = join(dir, `${platform}.png`);
     const cmds = [

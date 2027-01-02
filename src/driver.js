@@ -1,4 +1,4 @@
-// Operates an app from inside its JavaScript runtime. Plain script: src/pack.mjs puts it in front of any
+// Operates an app from inside its JavaScript runtime. Plain script: src/pack.mts puts it in front of any
 // React Native bundle, so it may only use globals and must run before the first module of the app.
 (function () {
   const config = globalThis.__petasosConfig;
@@ -10,7 +10,7 @@
   const fabric = globalThis.nativeFabricUIManager;
   const DISCRETE = 3, CONTINUOUS = 4; // NativeEventCategory in React Native's RawEvent.h
 
-  // --- Package versions injected by src/pack.mjs (--app). Unknown versions never assume latest. ---
+  // --- Package versions injected by src/pack.mts (--app). Unknown versions never assume latest. ---
   const versions = petasos.versions = config.versions ?? {};
   const parseVersion = v => {
     const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(v ?? ''));

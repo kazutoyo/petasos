@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {inflateSync} from 'node:zlib';
-import {requireHost, testerIn} from '../src/host.mjs';
+import {requireHost, testerIn} from '../src/host.mts';
 
 function pngPixel(file, x, y) {
   const buf = readFileSync(file);
@@ -199,7 +199,7 @@ async function runPlatform(platform) {
     const js = join(dir, 'app.js');
     const hbc = join(dir, 'app.hbc');
     writeFileSync(js, `(${fixture})();\n`);
-    execFileSync(process.execPath, ['src/pack.mjs', platform, js, hbc], {stdio: 'inherit'});
+    execFileSync(process.execPath, ['src/pack.mts', platform, js, hbc], {stdio: 'inherit'});
 
     const rnDir = requireHost('.');
     const tester = testerIn(rnDir);
@@ -451,7 +451,7 @@ async function runEdgeCases(platform) {
     const js = join(dir, 'app.js');
     const hbc = join(dir, 'app.hbc');
     writeFileSync(js, `(${edgeFixture})();\n`);
-    execFileSync(process.execPath, ['src/pack.mjs', platform, js, hbc], {stdio: 'inherit'});
+    execFileSync(process.execPath, ['src/pack.mts', platform, js, hbc], {stdio: 'inherit'});
 
     const rnDir = requireHost('.');
     const tester = testerIn(rnDir);

@@ -76,7 +76,7 @@ function bundle(platform) {
   const js = join(root, `input-echo-${platform}.js`);
   const hbc = js + '.hbc';
   writeFileSync(js, source);
-  execFileSync(process.execPath, ['src/pack.mjs', platform, js, hbc, '--modules=core'], {stdio: 'pipe'});
+  execFileSync(process.execPath, ['src/pack.mts', platform, js, hbc, '--modules=core'], {stdio: 'pipe'});
   return hbc;
 }
 

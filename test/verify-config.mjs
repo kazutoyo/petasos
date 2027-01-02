@@ -1,9 +1,9 @@
-// Unit tests for src/verify-config.mjs (no compiled host required).
+// Unit tests for src/verify-config.mts (no compiled host required).
 import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {loadVerifyConfig, parseSelector, parseVerifyArgs, resolveVerifyPlan, VerifyUsageError} from '../src/verify-config.mjs';
+import {loadVerifyConfig, parseSelector, parseVerifyArgs, resolveVerifyPlan, VerifyUsageError} from '../src/verify-config.mts';
 
 /** @param {unknown} err @param {string} [code] */
 function assertUsageError(err, code) {

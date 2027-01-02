@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {answer} from '../src/network.mjs';
+import {answer} from '../src/network.mts';
 
 async function checkSQLite(restarted) {
   const sqlite = expo.modules.ExpoSQLite;
@@ -215,7 +215,7 @@ try {
     for (const [device, restarted] of [['sqlite', false], ['sqlite', true], ['one', false], ['one', true], ['two', false], ['one', false], [null, false], [null, false]]) {
       const test = device === 'sqlite' ? checkSQLite : check;
       writeFileSync(js, `(${test})(${restarted}).then(() => expo.modules.Passed, e => expo.modules[String(e) + e.stack]);`);
-      execFileSync(process.execPath, ['src/pack.mjs', platform, js, packed]);
+      execFileSync(process.execPath, ['src/pack.mts', platform, js, packed]);
       const query = '$$petasos("report")';
       const output = execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'],
         {env: {...process.env, TMPDIR: dir, PETASOS_FILES_DIR: device ? join(dir, platform, device) : undefined}, encoding: 'utf8', input: `${query.length}\n${query}`});

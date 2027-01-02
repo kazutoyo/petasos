@@ -7,7 +7,7 @@ import {dirname, join} from 'node:path';
 
 const app = mkdtempSync(join(tmpdir(), 'draft-'));
 const write = (file, text) => { const path = join(app, file); mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, text); return path; };
-const draft = (...names) => spawnSync('node', ['src/draft.mjs', app, ...names], {encoding: 'utf8'});
+const draft = (...names) => spawnSync('node', ['src/draft.mts', app, ...names], {encoding: 'utf8'});
 try {
   write('package.json', '{"dependencies": {"expo": "*"}}');
   write('shop/ios/ShopModule.swift', `public class ShopModule: Module {

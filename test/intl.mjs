@@ -8,7 +8,7 @@ import {join, resolve} from 'node:path';
 const fantom = join(resolve(process.env.PETASOS_RN ?? '.rn'), 'private/react-native-fantom'), dir = mkdtempSync(join(fantom, 'intl-'));
 try {
   execFileSync('scripts/bundle.sh', ['test/intl-app.js', 'android', join(dir, 'app.js')], {stdio: 'pipe'});
-  execFileSync('node', ['src/pack.mjs', 'android', join(dir, 'app.js'), join(dir, 'app.hbc')], {stdio: 'pipe'});
+  execFileSync('node', ['src/pack.mts', 'android', join(dir, 'app.js'), join(dir, 'app.hbc')], {stdio: 'pipe'});
   const input = ['$$petasos("launch")', '$$petasos("observe")'].map(c => c.length + '\n' + c).join('');
   const {stdout, stderr} = spawnSync(join(fantom, 'build/tester-opt/fantom_tester'), ['--bundlePath', join(dir, 'app.hbc'), '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input});
   const [, tree] = stdout.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).filter(m => m.type === 'lc');

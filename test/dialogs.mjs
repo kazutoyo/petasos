@@ -5,7 +5,7 @@ import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
-import {requireHost, testerIn} from '../src/host.mjs';
+import {requireHost, testerIn} from '../src/host.mts';
 
 // `__run` calls native code as the libraries do. What native code answers ends up in the label of the view "log".
 function fixture() {
@@ -53,7 +53,7 @@ const dir = mkdtempSync(join(tmpdir(), 'dialogs-'));
 async function start(platform) {
   const js = join(dir, 'app.js'), bundle = join(dir, 'app.hbc');
   writeFileSync(js, `(${fixture})();`);
-  execFileSync(process.execPath, ['src/pack.mjs', platform, js, bundle]);
+  execFileSync(process.execPath, ['src/pack.mts', platform, js, bundle]);
   const child = spawn(testerIn(requireHost()), ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error'], {
     stdio: ['pipe', 'pipe', 'inherit'],
     timeout: 30000,

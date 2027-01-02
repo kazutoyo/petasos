@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {answer} from '../src/network.mjs';
+import {answer} from '../src/network.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
@@ -56,7 +56,7 @@ try {
   const script = join(dir, 'app.js'), packed = join(dir, 'app.hbc');
   writeFileSync(script, '(' + bundle + ')();');
   for (const platform of ['ios', 'android']) {
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, script, packed]);
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, script, packed]);
     const respond = (id, body, delay = 0) => ['respond', {id, delay, status: 200, headers: [['content-type', 'text/plain']], url: 'https://example.test/end', body}];
     const input = [['report'], respond(1, '6Zuq'), respond(2, '/w=='), respond(5, 'b2s=', 16), respond(6, '/w=='),
       ['respond', {id: 8, error: 'offline'}], ['advance', {ms: 48}], ['report']].map(args => {
