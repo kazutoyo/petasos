@@ -1,0 +1,32 @@
+---
+title: 文字サイズ別に操作を検証する
+description: 操作を再生した後、各端末で目的のボタンに到達できるか確認します。
+---
+
+# 文字サイズ別に操作を検証する
+
+初期設定済みのアプリで開発版 CLI を使います。各ケースは新しいホストで実行します。`--reachable` を省略した場合、起動と指定したフローだけを検証します。
+
+サンプルの Pressing では、次の内容をアプリ直下の `flow.json` に保存します。
+
+```json
+{
+  "version": 1,
+  "steps": [
+    {"command": "scroll", "args": ["until", "Soft Focus"]},
+    {"command": "tap", "args": ["Soft Focus"]},
+    {"command": "wait", "args": ["--idle"]}
+  ]
+}
+```
+
+```bash
+npx petasos verify --device iphone-se,pixel-9 --font-scale 1,2 \
+  --flow flow.json --reachable "label:Add to bag" --json
+```
+
+各ケースの `checks[].via` が `initial` なら最初から操作可能、`scroll` ならスクロール後に操作可能です。検証自体はボタンを押しません。`--max-scrolls 0` で初期表示だけを確認し、`--scroll-container id:products` で操作するリストを指定できます。
+
+セッションの参照 ID は使えません。`id:submit` や `role:button/Save` などで指定します。終了コードは成功が 0、検証失敗が 1、設定や起動準備のエラーが 2 です。失敗したケースの `failure`、`checks`、`evidence` を確認します。`petasos/build/verify/` の画像に個人情報が写る可能性があるためテストアカウントを使います。
+
+Linux では Apple のフォントを利用できないため Android を推奨します。ホストでは React Native の文字サイズに一律の倍率を適用します。OS 固有の文字スタイルや読み上げは実機で確認してください。

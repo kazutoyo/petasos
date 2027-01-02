@@ -100,3 +100,199 @@ export interface ContractMismatch {
   expected: string;
   actual: string;
 }
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type VerifyDiagnosticKind = 'clipping' | 'overlap' | 'labels' | 'replay' | 'screenshots';
+
+export interface VerifySelectorQuery {
+  testId?: string;
+  label?: string;
+  role?: string;
+  any?: string;
+}
+
+export interface VerifyCheck {
+  selector: string;
+  scrollContainer?: string;
+  maxScrolls: number;
+  allowDisabled: boolean;
+}
+
+export interface VerifyCase {
+  id: string;
+  platform: 'ios' | 'android';
+  device: VerifyCaseResult['device'];
+  env: DeviceProfile;
+}
+
+export interface VerifyReport {
+  schemaVersion: 1;
+  ok: boolean;
+  exitCode: 0 | 1;
+  runtime: 'petasos-headless';
+  disclaimer: string;
+  project: string;
+  matrix: {
+    devices: string[];
+    fontScales: number[];
+  };
+  warnings: Array<{ code: string; message: string }>;
+  summary: {
+    total: number;
+    passed: number;
+    failed: number;
+    durationMs: number;
+  };
+  cases: VerifyCaseResult[];
+}
+
+export interface VerifyPlan {
+  project: string;
+  json: boolean;
+  cases: VerifyCase[];
+  checks: VerifyCheck[];
+  warnings: VerifyReport['warnings'];
+  matrix: VerifyReport['matrix'];
+  flowPath?: string;
+  secrets: Record<string, string>;
+  link?: string;
+  clock?: string;
+  initialProps?: Record<string, unknown>;
+  modules?: string;
+  allowMismatch: boolean;
+  concurrency: number;
+  timeoutMs: number;
+  settleMs: number;
+  maxScrolls: number;
+  colorScheme?: 'light' | 'dark';
+  configPath?: string;
+  artifactsDir: string;
+  artifactsDefault: boolean;
+  diagnostics: VerifyDiagnosticKind[];
+  failOn: VerifyDiagnosticKind[];
+}
+
+export interface VerifyCaseResult {
+  id: string;
+  ok: boolean;
+  platform: 'ios' | 'android';
+  device: {
+    name: string;
+    model: string;
+    width: number;
+    height: number;
+    scale: number;
+    fontScale: number;
+    colorScheme: 'light' | 'dark';
+  };
+  fontScale: number;
+  durationMs: number;
+  virtualMs: number;
+  failure?: {
+    code:
+      | 'APP_CRASHED'
+      | 'UNSUPPORTED_NATIVE'
+      | 'FLOW_FAILED'
+      | 'REACHABLE_CHECK_FAILED'
+      | 'DIAGNOSTIC_FAILED'
+      | 'HOST_EXITED'
+      | 'TIMEOUT';
+    message: string;
+  };
+  flow: {
+    path: string | null;
+    steps: number;
+    ok: boolean;
+    failedStep?: { step: number; command: string; message: string };
+  };
+  checks: VerifyCheckResult[];
+  diagnostics: VerifyDiagnostic[];
+  evidence: VerifyEvidence | null;
+}
+
+export interface VerifyCheckResult {
+  kind: 'reachable';
+  selector: string;
+  ok: boolean;
+  via?: 'initial' | 'scroll';
+  scrollSteps: number;
+  scrollMoved?: boolean;
+  reason?:
+    | 'unmounted'
+    | 'off-screen-unreachable'
+    | 'clipped'
+    | 'covered'
+    | 'disabled'
+    | 'transparent'
+    | 'zero-sized'
+    | 'ambiguous'
+    | 'not-a-control'
+    | 'scroll-container-not-found'
+    | 'scroll-container-not-scrollable';
+  target?: {
+    role: string;
+    label?: string;
+    testId?: string;
+    bounds: { rect: Rect; visibleRect: Rect };
+  };
+  diagnosis?: TargetDiagnosis;
+}
+
+export interface TargetDiagnosis {
+  mounted: boolean;
+  matchCount?: number;
+  matches?: Array<{
+    identity: { id: string; type?: string; role: string; testId?: string; name?: string; text?: string; secure?: boolean };
+    interactive: boolean;
+    bounds: { rect: Rect; visibleRect: Rect; viewport: { width: number; height: number } };
+    hitTest: {
+      actionable: boolean | null;
+      reason?: string;
+      coveringView?: Record<string, unknown>;
+      coveringAncestor?: Record<string, unknown>;
+      coveringWindow?: { modal: boolean; frame?: Rect };
+    };
+    clipping: {
+      clipped: boolean;
+      edges: Array<'top' | 'bottom' | 'left' | 'right'>;
+      visibleRatio: number;
+      clippingAncestor?: { id: string; type?: string; role: string; testId?: string; rect: Rect };
+    };
+    scrollAncestors: Array<{
+      id: string;
+      testId?: string;
+      horizontal: boolean;
+      scrollEnabled: boolean;
+      canScrollY: boolean;
+      canScrollX: boolean;
+      frameHeight: number;
+      contentHeight: number;
+    }>;
+    fiber?: { ancestry: string[]; sourceAvailable: boolean; source?: { fileName: string; lineNumber?: number; columnNumber?: number } };
+  }>;
+}
+
+export interface VerifyEvidence {
+  screenshot: string | null;
+  logs: Array<{ level: string; message: string }>;
+  logsDropped: number;
+  unanswered: string[];
+  unsupported: string[];
+  omissions: string[];
+  empty: string[];
+  unhandledRejections: string[];
+}
+
+export interface VerifyDiagnostic {
+  kind: VerifyDiagnosticKind;
+  severity: 'warning' | 'error';
+  message: string;
+  target?: Record<string, unknown>;
+  details?: Record<string, unknown>;
+}

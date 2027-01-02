@@ -130,6 +130,16 @@ After a change to a screen or a flow, run `npx petasos open`, or `npx petasos op
 
 The skills also cover filling in native modules from their source, and tell the agent not to invent what native code answers. Review those answers yourself, because a wrong one can hide a problem.
 
+### Verify controls at different text sizes
+
+With the development CLI, check a control by testID on a small screen at normal and double text size.
+
+```bash
+npx petasos verify --device iphone-se --font-scale 1,2 --reachable id:submit
+```
+
+Use `pixel-9` on Linux for Android font metrics.
+
 ### Explore a running app
 
 Run `npx petasos serve` in the app directory. It prints the first semantic tree and keeps the app running in that terminal. In another terminal in the same directory, use the refs shown for your app.

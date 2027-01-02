@@ -88,16 +88,20 @@ const child = (command, args, {quiet, ...more} = {}) => new Promise((done, fail)
   p.on('error', fail).on('close', (code, signal) => done({code: code ?? 1, out, stdout}));
 });
 const seconds = start => `${((performance.now() - start) / 1000).toFixed(1)} s`;
-/** @param {string} app @param {{allowMismatch?: boolean}} [opts] */
-async function host(app, {allowMismatch} = {}) {
+/** @param {string} app @param {{allowMismatch?: boolean, quiet?: boolean}} [opts] */
+async function host(app, {allowMismatch, quiet} = {}) {
   let info = resolveHost(app);
   if (info.problem && !process.env.PETASOS_RN) {
-    await fetchHost(console.log, app);
+    await fetchHost(quiet ? console.error : console.log, app);
     info = resolveHost(app);
   }
   if (info.problem) throw new Error(info.problem);
   assertCompatible(info, {allowMismatch});
   return info;
+}
+/** @param {string} app @param {{allowMismatch?: boolean, quiet?: boolean}} [opts] */
+export async function prepareProjectHost(app, opts = {}) {
+  return host(app, opts);
 }
 
 // Metro runs unless told not to, because only Metro knows whether the app has changed. It is quick when little has. The bundle is only
@@ -155,6 +159,10 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   }
   if (times.length) (quiet ? console.error : console.log)(`${platform}: ${times.join(', ')}`);
   return hbc;
+}
+/** @param {string} project @param {string} platform @param {import('./types.d.ts').HostInfo} hostInfo @param {{optimize?: boolean, bundled?: boolean, allowMismatch?: boolean, quiet?: boolean, modules?: string, outPath?: string}} [opts] */
+export async function prepareProjectBundle(project, platform, hostInfo, opts = {}) {
+  return bundle(project, platform, hostInfo, opts);
 }
 export async function build(...args) {
   const {rest, optimize, 'allow-mismatch': allowMismatch, modules, out: outPath, ...found} = options(args, ['--optimize', '--allow-mismatch'], ['--platform', '--modules', '--out']), project = findProject(process.cwd());

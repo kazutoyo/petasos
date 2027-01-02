@@ -47,6 +47,8 @@ const usage = `usage: petasos <command>
                            modules that petasos lacks. Keeps files that exist
   open [link] [--semantic | -i] [--fill <target> <value>] [--tap <target>] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]
                            bundle the app, open it, optionally run repeatable --fill/--tap actions in order, print what is on screen, and save a screenshot
+  verify [link] [--config <path>] [--device <preset|json>] [--font-scale <n>] [--color-scheme light|dark] [--flow <path>] [--reachable <selector>] [--scroll-container <selector>] [--max-scrolls <n>] [--settle-ms <ms>] [--timeout <ms>] [--concurrency <n>] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--allow-mismatch] [--artifacts-dir <dir>] [--json]
+                           verify a screen and optional flow across isolated devices and fontScale values
   build [--platform ios|android] [--modules <spec>] [--optimize] [--allow-mismatch]
                            bundle and pack the app into petasos/build, for tests. e2e does this itself
   doctor [app directory] [--json]
@@ -140,6 +142,7 @@ const commands = {
   build: async (...args) => (await import('./project.mjs')).build(...args),
   serve: async (...args) => (await import('./project.mjs')).startSession(...args),
   open: async (...args) => (await import('./project.mjs')).open(...args),
+  verify: async (...args) => (await import('./verify.mjs')).verify(...args),
   async fetch(app = '.') { console.log(await fetchHost(text => console.error(text), app)); },
   pack: (...args) => script('pack', args),
   draft: (...args) => script('draft', args),
@@ -191,4 +194,7 @@ else if (sessionCommands.has(name)) {
   } catch (error) { console.error('petasos: ' + (error instanceof Error ? error.message : String(error))); process.exitCode = 1; }
 }
 else if (!Object.hasOwn(commands, name)) { console.error(`petasos: there is no command ${name}\n\n${usage}`); process.exitCode = 2; }
-else await Promise.resolve().then(() => commands[name](...args)).catch(error => { console.error('petasos: ' + error.message); process.exitCode = 1; });
+else await Promise.resolve().then(() => commands[name](...args)).catch(error => {
+  console.error('petasos: ' + error.message);
+  process.exitCode = typeof error?.exitCode === 'number' ? error.exitCode : 1;
+});

@@ -77,6 +77,10 @@ npx petasos open myapp://profile --json
 | `forms, fill-form fields.json, batch steps.json` | Detect candidate forms, apply explicit values or run a list of commands. |
 | `record start flow.json, record stop, replay flow.json, export flow.json --format e2e` | Record and replay actions. Set referenced PETASOS_SECRET_* values in the replay terminal. Export requires supported locators. |
 
+## `petasos verify [link] [options]`
+
+Check whether a control is reachable on each device after replaying a flow. [Verify controls at different text sizes](/verify)
+
 ## `petasos build [options]`
 
 Bundles and packs the app into `petasos/build/<platform>.hbc` without launching it.

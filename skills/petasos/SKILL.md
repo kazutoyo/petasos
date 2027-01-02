@@ -41,6 +41,10 @@ It bundles the app first, so a change always shows. It waits 3 seconds of the ap
 
 Before you say that a change works, open each screen that it touches. Use `--fill` and `--tap` for quick interactive checks; for assertions and repeatable multi-step flows, use an `e2e` test. Always remember that mocks and the headless host can differ from a real device, and state that verification ran in petasos rather than on a device.
 
+## Verify across devices and font scales
+
+Use `npx petasos verify` to check that specific controls stay reachable and actionable across isolated iOS/Android devices and `fontScale` values (such as `1x` and `2x`), optionally after a repeatable `--flow`. Follow the `petasos-verify` skill ([`skills/verify/SKILL.md`](https://github.com/kazutoyo/petasos/blob/main/skills/verify/SKILL.md)) for selectors, config, triage, artifact privacy, and rerun rules. It checks only the controls and states you specify in the headless host—do not claim all UI or accessibility is verified.
+
 ## Run a flow with e2e
 
 petasos is an engine for [e2e](https://github.com/e2e-inc/e2e), which is optional. If `e2e.config.ts` has a target with `petasos()`:
