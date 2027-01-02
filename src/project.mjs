@@ -6,6 +6,7 @@ import {availableParallelism} from 'node:os';
 import {basename, dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {appVersions, assertCompatible, fetchHost, pinned, resolveHost} from './host.mjs';
+import {parseContracts} from './contract.mjs';
 import {discoverAppFonts} from './app-fonts.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
 import {createOpenActionsFile, parseOpenArgs, selectFinalScreenshot} from './open-actions.mjs';
@@ -125,6 +126,7 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
   const times = [], mocks = mockFilesOf(project);
   if (!bundled) {
     rmSync(js, {force: true}); // so that a bundle.sh that writes somewhere else is noticed
+    rmSync(`${js}.map`, {force: true});
     const metro = await child('bash', [join(project, 'bundle.sh'), platform, js, assets], {quiet: true, cwd: app});
     if (metro.code || !existsSync(js)) throw new Error(`The app could not be bundled for ${platform} with ${relative(app, join(project, 'bundle.sh'))}:\n${metro.out.trim().split('\n').filter(l => !/^ +at /.test(l)).slice(-40).join('\n')}`);
     times.push(`bundled in ${seconds(start)}`);
@@ -138,7 +140,8 @@ async function bundle(project, platform, hostInfo, {optimize, bundled, allowMism
     platform, hostInfo.dir, pinned.tag, hostInfo.manifest, compilerStat.size, compilerStat.mtimeMs, !!optimize, appVersions(app), resolvedModules.ids, resolvedModules.expoPrelude, assetFiles, appFonts.entries,
   ]));
   const embeddedAssets = platform === 'android' ? assetFiles.filter(f => /\/drawable[^/]*\/.*\.xml$/.test(f.replaceAll('\\', '/'))) : [];
-  for (const file of [js, ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
+  const mapFile = `${js}.map`;
+  for (const file of [js, ...(existsSync(mapFile) ? [mapFile] : []), ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
   const key = hash.digest('hex');
   const hashFile = file => createHash('sha256').update(readFileSync(file)).digest('hex');
   const cacheHit = existsSync(hbc) && existsSync(stamp) && readFileSync(stamp, 'utf8') === `${key}\n${hashFile(hbc)}`;
@@ -175,8 +178,8 @@ export async function build(...args) {
 }
 
 // Opens the app, and goes on where a test would fail.
-/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>, serve?: boolean, session?: string, output?: string, semantic?: boolean, interactive?: boolean, json?: boolean, bundlePath?: string, actions?: import('./open-actions.mjs').OpenAction[]}} [extra] */
-async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps, serve, session = 'default', output = 'full', semantic, interactive, json, bundlePath, actions = []} = {}) {
+/** @param {string} project @param {string} platform @param {string} tester @param {string} [link] @param {{deviceEnv?: Record<string, any>, clock?: string, initialProps?: Record<string, unknown>, serve?: boolean, session?: string, output?: string, contracts?: string, semantic?: boolean, interactive?: boolean, json?: boolean, bundlePath?: string, actions?: import('./open-actions.mjs').OpenAction[]}} [extra] */
+async function explore(project, platform, tester, link = '', {deviceEnv, clock, initialProps, serve, session = 'default', output = 'full', contracts, semantic, interactive, json, bundlePath, actions = []} = {}) {
   const shots = join(project, 'build/shots'), picture = join(project, 'build', platform + '.png');
   if (!serve) for (const old of [shots, picture]) rmSync(old, {recursive: true, force: true});
   const actionHandoff = actions.length ? createOpenActionsFile(actions) : null;
@@ -184,9 +187,11 @@ async function explore(project, platform, tester, link = '', {deviceEnv, clock, 
     /** @type {NodeJS.ProcessEnv} */
     const env = {...process.env, PETASOS_PROJECT: project, PETASOS_LINK: link};
     delete env.PETASOS_OPEN_ACTIONS_FILE;
+    delete env.PETASOS_CONTRACTS;
     if (deviceEnv && Object.keys(deviceEnv).length) env.PETASOS_DEVICE = JSON.stringify(deviceEnv);
     if (clock !== undefined) env.PETASOS_CLOCK = clock;
     if (initialProps !== undefined) env.PETASOS_INITIAL_PROPS = JSON.stringify(initialProps);
+    if (contracts !== undefined) env.PETASOS_CONTRACTS = contracts;
     if (actionHandoff) env.PETASOS_OPEN_ACTIONS_FILE = actionHandoff.file;
     const runner = [join(src, 'run.mjs'), tester, bundlePath ?? join(project, 'build', platform + '.hbc'), join(src, 'open.mjs'), '--quiet'];
     if (interactive) runner.push('--interactive');
@@ -258,11 +263,22 @@ function tell(project, platform, {out, picture, unsupported = [], empty = [], om
 export const open = (...args) => launch(false, args);
 export const startSession = (...args) => launch(true, args);
 async function launch(serve, args) {
-  const {rest: [link, more], actions, output, session: requestedSession, semantic, interactive, 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = parseOpenArgs(args);
+  const {rest: [link, more], actions, output, session: requestedSession, contracts: contractsPath, semantic, interactive, 'allow-mismatch': allowMismatch, json, device, 'color-scheme': colorScheme, clock, 'initial-props': initialPropsRaw, modules, ...found} = parseOpenArgs(args);
   if (!serve && requestedSession !== undefined) throw new Error('--session is only valid with serve');
   if (!serve && output !== undefined) throw new Error('--output is only valid with serve');
+  if (!serve && contractsPath !== undefined) throw new Error('--contracts is only valid with serve');
   const session = sessionName(requestedSession);
   const mode = serve ? outputMode(output) : undefined;
+  let contractsFile;
+  if (contractsPath !== undefined) {
+    contractsFile = resolve(process.cwd(), contractsPath);
+    if (!existsSync(contractsFile)) throw new Error(`Contract file does not exist: ${contractsFile}`);
+    let parsed;
+    try { parsed = JSON.parse(readFileSync(contractsFile, 'utf8')); } catch (e) {
+      throw new Error(`Invalid contract JSON in ${contractsFile}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    parseContracts(parsed);
+  }
   if (more || (link && !/^[a-z][a-z0-9+.-]*:/i.test(link))) {
     throw new Error('usage: petasos open [link, such as myapp://settings] [--fill <target> <value>] [--tap <target>] [--platform ios|android] [--device <preset|json>] [--color-scheme light|dark] [--clock <iso|ms>] [--initial-props <json>] [--modules <spec>] [--json] [--allow-mismatch]');
   }
@@ -297,7 +313,7 @@ async function launch(serve, args) {
       await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules, outPath: bundlePath});
       const launchActions = reloaded ? [] : actions;
       result = await explore(project, platform, hostInfo.tester, link, {
-        deviceEnv, clock: normalizedClock, initialProps, actions: launchActions, serve, session, output: mode, semantic, interactive, json, bundlePath,
+        deviceEnv, clock: normalizedClock, initialProps, actions: launchActions, serve, session, output: mode, contracts: contractsFile, semantic, interactive, json, bundlePath,
       });
       if (!serve || result.code !== RELOAD_EXIT_CODE) break;
       reloaded = true;
@@ -325,7 +341,7 @@ run_cli() {
 }
 ${expo ? `entry=$(node -e "require('expo/scripts/resolveAppEntry')" "$PWD" "$1" absolute | tail -1)` : 'entry=index.js; [ ! -f "index.$1.js" ] || entry=index.$1.js'}
 run_cli ${expo ? 'expo export:embed' : 'react-native bundle'} --platform "$1" --dev false --minify false \\
-  --entry-file "$entry" --bundle-output "$2" --assets-dest "$3"
+  --entry-file "$entry" --bundle-output "$2" --assets-dest "$3" --sourcemap-output "$2.map"
 `,
   'network.mts': () => `// Answers the app's requests. Nothing here reaches a server. A request without an answer fails.
 export function network(request: Request) {

@@ -36,6 +36,6 @@ See [sessions](session-lifecycle.md), [inspection](session-inspect.md), [diagnos
 
 ## Further coverage
 
-- [ ] Resolve original source locations via source maps when React debug metadata is absent.
-- [ ] Expose currently unobservable native timer and animation queues for idle detection.
-- [ ] Attach device contract evidence to native coverage. Verification currently reports unknown.
+- [x] Resolve original source locations via source maps when React debug metadata is absent.
+- [x] Expose currently unobservable native timer and animation queues for idle detection.
+- [x] Attach device contract evidence to native coverage via `petasos serve --contracts <file.json>` and `petasos native contracts`.

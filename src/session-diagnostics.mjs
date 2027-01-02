@@ -1,12 +1,14 @@
 // Session-only diagnostics: bounded console and network history, deterministic network overrides,
 // and privacy-safe native invocation counts. This module never records request headers or bodies.
 import {STATUS_CODES} from 'node:http';
+import {evaluateCoverageContracts} from './contract.mjs';
 import {answer as answerNetwork} from './network.mjs';
 import {redactFillValues} from './open-actions.mjs';
 
 const LOG_LIMIT = 200;
 const NETWORK_LIMIT = 200;
 const NATIVE_METHOD_LIMIT = 512;
+const CONTRACT_HISTORY_LIMIT = 32;
 const TEXT_LIMIT = 4000;
 const NAME_LIMIT = 200;
 const URL_IN_TEXT = /\b(?:[a-z][a-z0-9+.-]*:\/\/|data:)[^\s<>"'`]+/gi;
@@ -56,14 +58,20 @@ const integer = (raw, name, minimum, maximum) => {
 
 /**
  * Create the diagnostics state for one runner. Nothing in this object is shared with another run.
- * @param {{secrets?: Iterable<string>}} [options]
+ * @param {{secrets?: Iterable<string>, contracts?: {entries: import('./types.d.ts').ContractEntry[], allowValues?: string[], file?: string} | null}} [options]
  */
-export function createSessionDiagnostics({secrets = []} = {}) {
+export function createSessionDiagnostics({secrets = [], contracts = null} = {}) {
   const logs = [];
   const requests = [];
   const activeRequests = new Map();
   const nativeCounts = new Map();
   const nativeModules = new Set();
+  /** @type {Map<string, import('./types.d.ts').ContractEntry>} */
+  const observedContracts = new Map();
+  /** @type {Map<string, import('./types.d.ts').ContractEntry[]>} */
+  const observedContractHistory = new Map();
+  /** @type {Map<string, Set<string>>} */
+  const observedContractShapeKeys = new Map();
   const controlledErrors = new Set();
   /** @type {{offline: boolean, delayMs: number, failStatus: number | null}} */
   const overrides = {offline: false, delayMs: 0, failStatus: null};
@@ -72,6 +80,7 @@ export function createSessionDiagnostics({secrets = []} = {}) {
   let requestsTotal = 0;
   let nativeTotal = 0;
   let nativeDropped = 0;
+  let contractsDropped = false;
 
   function recordConsole(message) {
     const level = String(message.level ?? 'info').toLowerCase();
@@ -153,6 +162,43 @@ export function createSessionDiagnostics({secrets = []} = {}) {
     else nativeDropped += count;
   }
 
+  function recordNativeContract(message) {
+    if (Number.isSafeInteger(message.overflow) && message.overflow > 0) {
+      contractsDropped = true;
+      return;
+    }
+    if (typeof message.module !== 'string' || typeof message.method !== 'string') return;
+    if (!message.shape || typeof message.shape !== 'object' || Array.isArray(message.shape)) return;
+    const module = message.module.slice(0, NAME_LIMIT);
+    const method = message.method.slice(0, NAME_LIMIT);
+    const name = `${module}.${method}`;
+    if (!observedContracts.has(name) && observedContracts.size >= NATIVE_METHOD_LIMIT) {
+      contractsDropped = true;
+      return;
+    }
+    /** @type {import('./types.d.ts').ContractEntry} */
+    const entry = {module, method, source: 'simplified', shape: message.shape};
+    observedContracts.set(name, entry);
+    let history = observedContractHistory.get(name);
+    let seen = observedContractShapeKeys.get(name);
+    if (!history || !seen) {
+      history = [];
+      seen = new Set();
+      observedContractHistory.set(name, history);
+      observedContractShapeKeys.set(name, seen);
+    }
+    let shapeKey;
+    try { shapeKey = JSON.stringify(message.shape); } catch { contractsDropped = true; return; }
+    if (!seen.has(shapeKey)) {
+      if (history.length >= CONTRACT_HISTORY_LIMIT) {
+        contractsDropped = true;
+      } else {
+        seen.add(shapeKey);
+        history.push(entry);
+      }
+    }
+  }
+
   const copyOverrides = () => ({offline: overrides.offline, delayMs: overrides.delayMs, failStatus: overrides.failStatus});
   const copyRequest = entry => Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined));
   const logsSnapshot = () => ({
@@ -221,20 +267,39 @@ export function createSessionDiagnostics({secrets = []} = {}) {
   }
 
   async function nativeCommand(args, call) {
-    const usage = 'Expected native calls|missing|coverage';
+    const usage = 'Expected native calls|missing|coverage|contracts';
     const [action, extra] = args;
     if (!action || extra !== undefined) throw new Error(usage);
     if (action === 'calls') return nativeSnapshot();
+    if (action === 'contracts') {
+      const entries = [...observedContracts.values()].sort((a, b) => `${a.module}.${a.method}`.localeCompare(`${b.module}.${b.method}`));
+      return {
+        entries,
+        attached: contracts ? {file: contracts.file ?? null, count: contracts.entries.length} : null,
+      };
+    }
     if (!['missing', 'coverage'].includes(action)) throw new Error(usage);
     const report = await nativeReport(call);
     if (action === 'missing') return report;
     const calls = nativeSnapshot();
+    /** @type {import('./types.d.ts').ContractEntry[]} */
+    const observedHistory = [];
+    for (const history of observedContractHistory.values()) {
+      for (const entry of history) observedHistory.push(entry);
+    }
+    const verification = contracts
+      ? evaluateCoverageContracts(contracts.entries, observedHistory, nativeCounts.keys(), {
+          file: contracts.file,
+          uncountedCalls: calls.dropped,
+          overflow: contractsDropped,
+        })
+      : {
+          status: 'unknown',
+          evidence: 'none',
+          reason: 'No device-recorded native contract comparison is attached to this session.',
+        };
     return {
-      verification: {
-        status: 'unknown',
-        evidence: 'none',
-        reason: 'No device-recorded native contract comparison is attached to this session.',
-      },
+      verification,
       coverage: {
         modules: nativeModules.size,
         methods: calls.calls.length,
@@ -264,6 +329,7 @@ export function createSessionDiagnostics({secrets = []} = {}) {
     handle,
     recordConsole,
     recordNativeCall,
+    recordNativeContract,
     /** Offline failures are intentional simulation, not unanswered application mocks. */
     controlledError(id) {
       const yes = controlledErrors.has(id);

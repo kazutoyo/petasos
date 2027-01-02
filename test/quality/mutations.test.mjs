@@ -229,14 +229,14 @@ describe('clockSession', () => {
 });
 
 describe('activity', () => {
-  function state({moving = 0, delayedJobs = 0} = {}) {
+  function state({moving = 0, other = 0, delayedJobs = 0, nativeQueue = 0} = {}) {
     return {
-      animations: {moving: {count: moving}, other: {status: 'unknown'}},
-      timers: {delayedJobs: {count: delayedJobs}, nativeQueue: {status: 'unknown'}},
+      animations: {moving: {count: moving}, other: {status: 'observed', count: other}},
+      timers: {delayedJobs: {count: delayedJobs}, nativeQueue: {status: 'observed', count: nativeQueue}},
     };
   }
 
-  it('asks the host for activity and is idle only when neither kind of work is positive', async () => {
+  it('asks the host for activity and is idle only when no observed work is positive', async () => {
     const calls = [];
     const call = async name => {
       calls.push(name);
@@ -245,17 +245,37 @@ describe('activity', () => {
     expect((await activity(call)).busy).toBe(false);
     expect(calls).toEqual(['activity']);
     expect((await activity(async () => state({moving: 1}))).busy).toBe(true);
+    expect((await activity(async () => state({other: 1}))).busy).toBe(true);
     expect((await activity(async () => state({delayedJobs: 1}))).busy).toBe(true);
+    expect((await activity(async () => state({nativeQueue: 1}))).busy).toBe(true);
     expect((await activity(async () => state({moving: 0.25}))).busy).toBe(true);
+    expect((await activity(async () => state({other: 0.25}))).busy).toBe(true);
+    expect((await activity(async () => state({nativeQueue: 0.25}))).busy).toBe(true);
   });
 
   it('treats non-finite, negative and non-numeric counts as zero', async () => {
     for (const count of [-1, Number.NaN, Number.POSITIVE_INFINITY, '2', null, undefined]) {
       expect((await activity(async () => state({moving: count}))).busy).toBe(false);
+      expect((await activity(async () => state({other: count}))).busy).toBe(false);
       expect((await activity(async () => state({delayedJobs: count}))).busy).toBe(false);
+      expect((await activity(async () => state({nativeQueue: count}))).busy).toBe(false);
     }
     expect((await activity(async () => state({moving: -2, delayedJobs: 1}))).busy).toBe(true);
     expect((await activity(async () => state({moving: 1, delayedJobs: -2}))).busy).toBe(true);
+    expect((await activity(async () => state({other: -2, nativeQueue: 1}))).busy).toBe(true);
+    expect((await activity(async () => state({other: 1, nativeQueue: -2}))).busy).toBe(true);
+  });
+
+  it('uses imminentCount over count when provided so distant timers and intervals do not block idle', async () => {
+    const withCounts = ({count, imminentCount, intervalCount = 0}) => ({
+      animations: {moving: {count: 0}, other: {status: 'observed', count: 0}},
+      timers: {delayedJobs: {count: 0}, nativeQueue: {status: 'observed', count, imminentCount, intervalCount}},
+    });
+    expect((await activity(async () => withCounts({count: 3, imminentCount: 0, intervalCount: 2}))).busy).toBe(false);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: 1, intervalCount: 2}))).busy).toBe(true);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: 0.25}))).busy).toBe(true);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: -1}))).busy).toBe(false);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: Number.NaN}))).busy).toBe(false);
   });
 
   it('preserves the host state and tolerates missing nested counters', async () => {
@@ -265,7 +285,11 @@ describe('activity', () => {
     expect(result.timers).toBe(original.timers);
     expect((await activity(async () => ({}))).busy).toBe(false);
     expect((await activity(async () => ({animations: {}, timers: {}}))).busy).toBe(false);
-    expect((await activity(async () => ({animations: {moving: {}}, timers: {delayedJobs: {}}}))).busy).toBe(false);
+    expect((await activity(async () => ({animations: {moving: {}, other: {}}, timers: {delayedJobs: {}, nativeQueue: {}}}))).busy).toBe(false);
+    expect((await activity(async () => ({
+      animations: {moving: {count: 0}, other: {status: 'unknown', count: null}},
+      timers: {delayedJobs: {count: 0}, nativeQueue: {status: 'unknown', count: null}},
+    }))).busy).toBe(false);
 
     for (const invalid of [null, undefined, [], 'activity', 0]) {
       await expect(activity(async () => invalid)).rejects.toThrow(/no activity state/);

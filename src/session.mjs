@@ -197,7 +197,7 @@ async function optionalModule(path) {
   }
 }
 
-export async function serve(project, call, child, flags, unanswered, diagnostics, networkBusy = () => false, shutdown = () => {}) {
+export async function serve(project, call, child, flags, unanswered, diagnostics, networkBusy = () => false, shutdown = () => {}, options = {}) {
   const tree = semanticTree();
   let baseline;
   const read = async (advance = 0) => tree.snapshot(await call('observe', {advance, semantic: true}));
@@ -205,6 +205,18 @@ export async function serve(project, call, child, flags, unanswered, diagnostics
   const mode = outputMode(runnerOption(flags, '--output') ?? (flags.includes('--diff') ? 'diff' : undefined));
   const defaultInteractive = mode === 'interactive' || flags.includes('--interactive');
   let flowDepth = 0;
+  let sourceMapLoaded = false;
+  /** @type {import('./source-map.mjs').LoadedSourceMap | null} */
+  let loadedSourceMap = null;
+  async function getSourceMap() {
+    if (sourceMapLoaded) return loadedSourceMap;
+    sourceMapLoaded = true;
+    const bundlePath = typeof options?.bundlePath === 'string' ? options.bundlePath : undefined;
+    if (!bundlePath) return null;
+    const module = await optionalModule('./source-map.mjs');
+    loadedSourceMap = module?.loadSourceMapForBundle?.(bundlePath) ?? null;
+    return loadedSourceMap;
+  }
 
   async function execute(request) {
     const {name} = request;
@@ -231,7 +243,11 @@ export async function serve(project, call, child, flags, unanswered, diagnostics
     if (INSPECT_COMMANDS.has(name)) {
       const module = await optionalModule('./session-inspect.mjs');
       if (!module?.inspectSession) throw new Error('Session inspection support is not available in this checkout');
-      return module.inspectSession(request, {call, tree, screen: before, required});
+      const sm = name === 'inspect' ? await getSourceMap() : null;
+      return module.inspectSession(request, {
+        call, tree, screen: before, required,
+        ...(sm && {sourceMap: sm.map, getBundleSource: sm.getBundleSource}),
+      });
     }
 
     const interactive = request.interactive || defaultInteractive;

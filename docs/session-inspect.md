@@ -19,9 +19,11 @@ Prints JSON for the host view behind the semantic target:
 - safe identity metadata such as role, test ID, accessibility label, type, and secure-input state
 - disabled/focused state
 - React fiber ancestry from the host view toward the application root
-- source file, line, and column metadata when the bundle carries React debug source metadata
+- source file, line, and column metadata when the bundle carries React debug source metadata, or resolved via source map (`resolvedVia: "source-map"`) when React debug metadata is absent and a source map is available
 
 Input values, raw props, and state values are not included. Secure text is never read or printed.
+
+When React `_debugSource` is absent, `inspect` lazily loads the source map sidecar (`<hbc-output>.map.json`, e.g., `android.hbc.map.json` for `android.hbc`) written by `pack.mjs` from an adjacent input map (`<js-bundle>.map`, e.g., `android.js.map` for `android.js`), a relative `//# sourceMappingURL=...` file, or an inline `//# sourceMappingURL=data:application/json;base64,...`. The sidecar stores SHA-256 hashes of the packed input bundle and external map, and fails closed if either file changed since packing. It resolves `_debugStack` generated coordinates after subtracting the prepended runtime `preludeLines`. When no `_debugStack` position is present, it only falls back to locating an unambiguous component definition in the unminified bundle source and mapping that position through the source map. Missing, invalid, or ambiguous mappings fail closed and leave `sourceAvailable` as `false`.
 
 Session refs are assigned to controls. If a non-control semantic node has no stable host reference, the result is structured JSON with `inspectable: false` and guidance to inspect the nearest control.
 

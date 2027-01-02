@@ -282,4 +282,245 @@ globalThis.RN$AppRegistry = {
   }
 }
 
+// Attached contract evidence updates native coverage verification and exposes `native contracts`.
+{
+  const report = {turboModules: [], unsupported: [], ignored: [], empty: [], omissions: [], minified: false};
+  const call = async () => report;
+
+  // verified
+  const verifiedDiag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      allowValues: ['ExpoDevice.osName'],
+      entries: [
+        {module: 'ExpoDevice', method: 'osName', source: 'device', shape: {kind: 'string', value: 'iOS'}},
+        {module: 'ExpoSecureStore', method: 'getItem', source: 'device', shape: {kind: 'string'}},
+      ],
+    },
+  });
+  verifiedDiag.recordNativeCall({module: 'ExpoDevice', method: 'osName'});
+  verifiedDiag.recordNativeContract({module: 'ExpoDevice', method: 'osName', shape: {kind: 'string', value: 'iOS'}});
+  verifiedDiag.recordNativeCall({module: 'ExpoSecureStore', method: 'getItem'});
+  verifiedDiag.recordNativeContract({module: 'ExpoSecureStore', method: 'getItem', shape: {kind: 'string'}});
+  const contractsResp = await verifiedDiag.handle({name: 'native', args: ['contracts']}, noop);
+  assert.deepEqual(contractsResp.attached, {file: '/tmp/device.json', count: 2});
+  assert.equal(contractsResp.entries.length, 2);
+  assert.equal(contractsResp.entries[0].source, 'simplified');
+  const verifiedCov = await verifiedDiag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(verifiedCov.verification.status, 'verified');
+  assert.equal(verifiedCov.verification.evidence, 'device-contract');
+  assert.equal(verifiedCov.verification.deviceMatched, 2);
+  assert.deepEqual(verifiedCov.verification.sources, {device: 2, 'native-source': 0, simplified: 0});
+
+  // partial (extra unverified call)
+  verifiedDiag.recordNativeCall({module: 'UnknownMod', method: 'ping'});
+  const partialCov = await verifiedDiag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(partialCov.verification.status, 'partial');
+  assert.deepEqual(partialCov.verification.unverifiedCalls, ['UnknownMod.ping']);
+
+  // mismatch
+  const mismatchDiag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      entries: [{module: 'ExpoDevice', method: 'osName', source: 'device', shape: {kind: 'string', value: 'iOS'}}],
+    },
+  });
+  mismatchDiag.recordNativeCall({module: 'ExpoDevice', method: 'osName'});
+  mismatchDiag.recordNativeContract({module: 'ExpoDevice', method: 'osName', shape: {kind: 'string', value: 'Android'}});
+  const mismatchCov = await mismatchDiag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(mismatchCov.verification.status, 'mismatch');
+  assert.equal(mismatchCov.verification.mismatches.length, 1);
+
+  // unknown (no matching calls)
+  const unknownDiag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      entries: [{module: 'OtherMod', method: 'foo', source: 'device', shape: {kind: 'boolean'}}],
+    },
+  });
+  const unknownCov = await unknownDiag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(unknownCov.verification.status, 'unknown');
+  assert.equal(unknownCov.verification.evidence, 'device-contract');
+
+  // malformed native-contract messages are ignored
+  unknownDiag.recordNativeContract({module: 123, method: 'x', shape: {kind: 'string'}});
+  unknownDiag.recordNativeContract({module: 'M', method: 'x', shape: []});
+  assert.equal((await unknownDiag.handle({name: 'native', args: ['contracts']}, noop)).entries.length, 0);
+}
+
+// Runtime contract instrumentation emits privacy-safe `native-contract` events ONLY when `__petasosContracts` is passed,
+// strips `__petasosContracts` before reaching the app, and keeps raw values only for allowValues.
+{
+  const root = resolve(import.meta.dirname, '..');
+  const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const dir = mkdtempSync(join(root, '.session-contracts-'));
+  try {
+    const script = join(dir, 'app.js'), packed = join(dir, 'app.hbc');
+    writeFileSync(script, `const events = __petasos.expo = [];
+globalThis.RN$AppRegistry = {
+  getAppKeys: () => ['main'],
+  runApplication(key, options) {
+    events.push(['props', key, JSON.stringify(options.initialProps)]);
+    const storage = __turboModuleProxy('RNCAsyncStorage');
+    storage.multiGet(['secret-key'], () => {});
+    storage.getAllKeys(() => {});
+    const dev = __turboModuleProxy('PlatformConstants');
+    dev.getConstants();
+  },
+};
+`);
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed, '--modules=async-storage'], {stdio: 'ignore'});
+    const frame = (name, arg) => {
+      const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
+      return Buffer.byteLength(source) + '\n' + source + '\n';
+    };
+    const run = initialProps => execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {
+      input: frame('launch', {initialProps}) + frame('report', null),
+      encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'],
+    }).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+    // Without __petasosContracts: no native-contract messages emitted, native-call still works
+    const noContracts = run({__petasosDiagnostics: true, app: 1});
+    assert.equal(noContracts.some(m => m.type === 'native-contract'), false);
+    assert.equal(noContracts.some(m => m.type === 'native-call'), true);
+
+    // With __petasosContracts: marker is stripped, native-contract events emitted, raw values stripped unless allowed
+    const withContracts = run({
+      __petasosDiagnostics: true,
+      __petasosContracts: {allowValues: ['PlatformConstants.getConstants']},
+      app: 2,
+    });
+    const report = withContracts.filter(m => m.type === 'lc').at(-1).value;
+    assert.deepEqual(report.expo, [['props', 'main', '{"app":2}']], '__petasosContracts must be stripped before the app');
+    const contracts = withContracts.filter(m => m.type === 'native-contract');
+    assert.ok(contracts.length > 0, 'expected native-contract events');
+    const devEvent = contracts.find(m => m.module === 'PlatformConstants' && m.method === 'getConstants');
+    assert.ok(devEvent, 'expected PlatformConstants.getConstants contract');
+    assert.equal(devEvent.shape.kind, 'object');
+    assert.ok(JSON.stringify(devEvent.shape).includes('"value"'), 'allowValues entry should retain literal values');
+    const storageEvent = contracts.find(m => m.module === 'RNCAsyncStorage' && m.method === 'multiGet');
+    assert.ok(storageEvent, 'expected RNCAsyncStorage.multiGet contract');
+    assert.equal(JSON.stringify(storageEvent.shape).includes('"value"'), false, 'non-allowValues entry must strip literal values');
+    assert.equal(JSON.stringify(contracts).includes('secret-key'), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+// Mismatch history is preserved across successive shapes for the same module.method (#6),
+// and discarded calls / contract overflow prevent verified status (#7).
+{
+  const report = {turboModules: [], unsupported: [], ignored: [], empty: [], omissions: [], minified: false};
+  const call = async () => report;
+
+  const diag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      entries: [{module: 'Mod', method: 'num', source: 'device', shape: {kind: 'number'}}],
+    },
+  });
+  diag.recordNativeCall({module: 'Mod', method: 'num', count: 2});
+  diag.recordNativeContract({module: 'Mod', method: 'num', shape: {kind: 'string'}}); // earlier mismatch
+  diag.recordNativeContract({module: 'Mod', method: 'num', shape: {kind: 'number'}}); // later matching shape
+  const latestContracts = await diag.handle({name: 'native', args: ['contracts']}, noop);
+  assert.equal(latestContracts.entries[0].shape.kind, 'number', 'native contracts keeps latest shape');
+  const cov = await diag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(cov.verification.status, 'mismatch', 'earlier mismatch must not be overwritten');
+  assert.equal(cov.verification.mismatches.length, 1);
+
+  const overflowDiag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      entries: [{module: 'Mod', method: 'ok', source: 'device', shape: {kind: 'boolean'}}],
+    },
+  });
+  overflowDiag.recordNativeCall({module: 'Mod', method: 'ok'});
+  overflowDiag.recordNativeContract({module: 'Mod', method: 'ok', shape: {kind: 'boolean'}});
+  overflowDiag.recordNativeCall({overflow: 5});
+  const overflowCov = await overflowDiag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(overflowCov.verification.status, 'partial');
+  assert.equal(overflowCov.coverage.uncountedCalls, 5);
+}
+
+// Runtime regressions (#1, #2, #3): truncated collections are marked truncated,
+// pre-launch value-stripped shapes are skipped for allowValues methods,
+// and unhandled native promise rejections are preserved in both ordinary and contract-enabled runs.
+{
+  const root = resolve(import.meta.dirname, '..');
+  const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const dir = mkdtempSync(join(root, '.session-contracts-reg-'));
+  try {
+    const script = join(dir, 'app.js'), packed = join(dir, 'app.hbc');
+    writeFileSync(script, `const mod = __petasos.wrapModule('RegMod', {
+  earlyLiteral: () => 'iOS',
+  bigArray: () => Array.from({length: 40}, (_, i) => i),
+  bigObject: () => Object.fromEntries(Array.from({length: 70}, (_, i) => ['k' + String(i).padStart(2, '0'), i])),
+  unhandledFail: () => Promise.reject(new Error('native-unhandled-boom')),
+  handledFail: () => Promise.reject(new Error('native-handled-ok')),
+  chainedUnhandled: () => Promise.reject(new Error('native-chained-boom')),
+  chainedHandled: () => Promise.reject(new Error('native-chained-ok')),
+  frozenHandled: () => Object.freeze(Promise.reject(new Error('native-frozen-handled-ok'))),
+  frozenUnhandled: () => Object.freeze(Promise.reject(new Error('native-frozen-unhandled-boom'))),
+});
+mod.earlyLiteral();
+globalThis.RN$AppRegistry = {
+  getAppKeys: () => ['main'],
+  runApplication() {
+    mod.bigArray();
+    mod.bigObject();
+    mod.unhandledFail();
+    mod.handledFail().catch(() => {});
+    mod.chainedUnhandled().then(v => v);
+    mod.chainedHandled().then(v => v).catch(() => {});
+    mod.frozenHandled().catch(() => {});
+    mod.frozenUnhandled();
+  },
+};
+`);
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed], {stdio: 'ignore'});
+    const frame = (name, arg) => {
+      const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
+      return Buffer.byteLength(source) + '\n' + source + '\n';
+    };
+    const run = initialProps => execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {
+      input: frame('launch', {initialProps}) + frame('advance', {ms: 2500}) + frame('report', null),
+      encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'],
+    }).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+    // Ordinary E2E run (no diagnostics, no contracts)
+    const ordinary = run({app: 1});
+    assert.equal(ordinary.some(m => m.type === 'native-contract'), false);
+    const ordinaryReport = ordinary.filter(m => m.type === 'lc').at(-1).value;
+    const ordRej = ordinaryReport.unhandledRejections ?? [];
+    assert.ok(ordRej.some(r => /native-unhandled-boom/.test(r)), `ordinary run lost unhandled native rejection: ${JSON.stringify(ordRej)}`);
+    assert.ok(ordRej.some(r => /native-chained-boom/.test(r)), `ordinary run lost chained unhandled rejection: ${JSON.stringify(ordRej)}`);
+    assert.ok(!ordRej.some(r => /native-handled-ok/.test(r)), `ordinary run reported handled rejection: ${JSON.stringify(ordRej)}`);
+    assert.ok(!ordRej.some(r => /native-chained-ok/.test(r)), `ordinary run reported chained handled rejection: ${JSON.stringify(ordRej)}`);
+
+    // Contract-enabled session
+    const contractRun = run({
+      __petasosDiagnostics: true,
+      __petasosContracts: {allowValues: ['RegMod.earlyLiteral']},
+      app: 2,
+    });
+    const events = contractRun.filter(m => m.type === 'native-contract');
+    assert.equal(events.some(m => m.module === 'RegMod' && m.method === 'earlyLiteral'), false, 'pre-launch stripped shape for allowValues entry must not be flushed');
+    const bigArr = events.find(m => m.module === 'RegMod' && m.method === 'bigArray');
+    assert.equal(bigArr?.shape.truncated, true, 'arrays > 32 items must be marked truncated');
+    const bigObj = events.find(m => m.module === 'RegMod' && m.method === 'bigObject');
+    assert.equal(bigObj?.shape.truncated, true, 'objects > 64 keys must be marked truncated');
+
+    const contractReport = contractRun.filter(m => m.type === 'lc').at(-1).value;
+    const conRej = contractReport.unhandledRejections ?? [];
+    assert.ok(conRej.some(r => /native-unhandled-boom/.test(r)), `contract run lost unhandled native rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(conRej.some(r => /native-chained-boom/.test(r)), `contract run lost chained unhandled rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(!conRej.some(r => /native-handled-ok/.test(r)), `contract run falsely reported handled rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(!conRej.some(r => /native-chained-ok/.test(r)), `contract run falsely reported chained handled rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(!conRej.some(r => /native-frozen-handled-ok/.test(r)), `contract run falsely reported caught non-extensible promise rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(conRej.some(r => /native-frozen-unhandled-boom/.test(r)), `contract run lost uncaught non-extensible promise rejection: ${JSON.stringify(conRej)}`);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
 console.log('ok  session diagnostics');

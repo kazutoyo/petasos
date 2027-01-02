@@ -83,6 +83,7 @@ export interface ContractShape {
   variants?: ContractShape[];
   name?: string;
   code?: string;
+  truncated?: boolean;
 }
 
 export interface ContractEntry {
@@ -99,6 +100,29 @@ export interface ContractMismatch {
   kind: 'missing-entry' | 'error-mismatch' | 'type-mismatch' | 'missing-key' | 'value-mismatch';
   expected: string;
   actual: string;
+}
+
+export interface ContractFile {
+  version?: 1;
+  allowValues?: string[];
+  entries: ContractEntry[];
+}
+
+export interface NativeCoverageVerification {
+  status: 'verified' | 'partial' | 'mismatch' | 'unknown';
+  evidence: 'device-contract' | 'contract' | 'none';
+  reason: string;
+  file?: string;
+  checked?: number;
+  matched?: number;
+  deviceMatched?: number;
+  mismatches?: ContractMismatch[];
+  unverifiedCalls?: string[];
+  sources?: {
+    device: number;
+    'native-source': number;
+    simplified: number;
+  };
 }
 
 export interface Rect {

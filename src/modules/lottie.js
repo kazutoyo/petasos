@@ -3,7 +3,14 @@
 // embedded image layers; anything outside that subset is named in the report instead of failing the test.
 (() => {
   const p = globalThis.__petasos, {view, views, draws, commands} = p, ios = globalThis.__petasosConfig.platform === 'ios';
-  const TYPE = 'LottieAnimationView', states = new WeakMap();
+  const TYPE = 'LottieAnimationView', states = new WeakMap(), active = new Set();
+  (p.animationSources ??= []).push(() => {
+    for (const s of active) {
+      const f = view.find(s.tag);
+      if (!s.playing || f?.stateNode.canonical !== s.key || states.get(s.key) !== s) active.delete(s);
+    }
+    return {count: active.size, nextInMs: active.size > 0 ? p.frame : null};
+  });
   const event = (top, registrationName) => [top, {registrationName}];
   p.registerNativeView(TYPE, {
     Manager: 'LottieAnimationViewManager',
@@ -324,6 +331,7 @@
   }
   function finish(s, frame, cancelled) {
     s.playing = false;
+    active.delete(s);
     s.frame = frame;
     s.startedAt = p.now();
     emit(s, 'animationFinish', {isCancelled: cancelled});
@@ -332,6 +340,7 @@
     if (s.token !== token || !s.playing) return;
     const f = view.find(s.tag);
     if (f?.stateNode.canonical !== s.key || states.get(s.key) !== s) {
+      active.delete(s);
       states.delete(s.key);
       return;
     }
@@ -365,6 +374,7 @@
       else if (s.speed < 0 && s.frame > hi) s.frame = hi;
     }
     s.playing = true;
+    active.add(s);
     s.startedAt = p.now();
     schedule(s);
   }
@@ -372,11 +382,13 @@
     if (!s.playing) return;
     freeze(s);
     s.playing = false;
+    active.delete(s);
     if (ios) emit(s, 'animationFinish', {isCancelled: true});
   }
   function reset(s) {
     const wasPlaying = s.playing;
     s.playing = false;
+    active.delete(s);
     s.speed = s.propSpeed;
     s.range = null;
     s.frame = s.anim?.ip ?? 0;
@@ -445,6 +457,7 @@
     s.anim = null;
     s.error = null;
     s.playing = false;
+    active.delete(s);
     s.speed = s.propSpeed;
     s.range = null;
     s.frame = 0;

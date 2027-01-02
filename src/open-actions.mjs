@@ -26,7 +26,7 @@ export const INTERACTIVE_ROLES = new Set([
 ]);
 
 const OPEN_FLAGS = ['--semantic', '--interactive', '-i', '--allow-mismatch', '--json'];
-const OPEN_VALUES = ['--output', '--session', '--platform', '--device', '--color-scheme', '--clock', '--initial-props', '--modules'];
+const OPEN_VALUES = ['--output', '--session', '--contracts', '--platform', '--device', '--color-scheme', '--clock', '--initial-props', '--modules'];
 
 /**
  * Parse arguments for `petasos open`, preserving `--fill` and `--tap` in exact invocation order.

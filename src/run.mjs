@@ -5,8 +5,9 @@ import {sockets} from './sockets.mjs';
 import {answer, streams} from './network.mjs';
 import {formatOpenTargetError, redactFillValues, redactStepArg, resolveOpenTarget, sanitizeFillError} from './open-actions.mjs';
 import {createSessionDiagnostics, sanitizeDiagnosticText} from './session-diagnostics.mjs';
+import {parseContracts} from './contract.mjs';
 import {spawn} from 'node:child_process';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
@@ -19,6 +20,10 @@ const {default: flow, network = 'none', websocket = 'none'} = await import(pathT
 const t0 = performance.now();
 const childEnv = {...process.env};
 delete childEnv.PETASOS_OPEN_ACTIONS_FILE;
+delete childEnv.PETASOS_CONTRACTS;
+const attachedContracts = serving && process.env.PETASOS_CONTRACTS
+  ? {...parseContracts(JSON.parse(readFileSync(process.env.PETASOS_CONTRACTS, 'utf8'))), file: process.env.PETASOS_CONTRACTS}
+  : null;
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit'], env: childEnv});
 let hostShutdown = false;
 let hostExit;
@@ -35,7 +40,7 @@ let virtualMs = 0, logsDropped = 0;
 const MAX_LOGS = 200;
 const pending = new Map(), unanswered = new Set(), logs = [];
 const submittedFillValues = new Set();
-const diagnostics = createSessionDiagnostics({secrets: submittedFillValues});
+const diagnostics = createSessionDiagnostics({secrets: submittedFillValues, contracts: attachedContracts});
 function noteFailure(message) {
   if (serving && unanswered.size >= MAX_LOGS) return;
   unanswered.add(serving ? sanitizeDiagnosticText(message, submittedFillValues) : message);
@@ -109,6 +114,7 @@ async function command(name, arg) {
     try { message = JSON.parse(line); } catch { message = {line}; }
     if (message.type === 'socket') connections.handle(message);
     else if (message.type === 'native-call') { if (serving) diagnostics.recordNativeCall(message); }
+    else if (message.type === 'native-contract') { if (serving) diagnostics.recordNativeContract(message); }
     else if (message.type === 'request') {
       const controller = new AbortController();
       pending.set(message.id, {controller, text: message.streaming === 'text', result: serving ? diagnostics.answer(network, message, controller.signal) : answer(network, message, controller.signal)});
@@ -212,7 +218,11 @@ for (const [name, arg, meta] of flow) {
     if (name !== 'openFill') rememberFillValue(name, arg);
     const commandArg = name === 'launch' && serving ? {
       ...arg, redactSecure: true,
-      initialProps: {...arg?.initialProps, __petasosDiagnostics: true},
+      initialProps: {
+        ...arg?.initialProps,
+        __petasosDiagnostics: true,
+        ...(attachedContracts && {__petasosContracts: {allowValues: attachedContracts.allowValues}}),
+      },
     } : name === 'observe' && flags.includes('--semantic') ? {...arg, semantic: true} : arg;
     const value = await (steps[name] ? steps[name](arg) : call(name, commandArg));
     if (name === 'launch') launched = true;
@@ -233,7 +243,7 @@ for (const [name, arg, meta] of flow) {
 if (serving && !failed) {
   try {
     const {serve} = await import('./session.mjs');
-    await (/** @type {(...args: any[]) => Promise<void>} */ (serve))(process.env.PETASOS_PROJECT, call, child, flags, unanswered, diagnostics.handle, () => pending.size > 0 || streaming.busy(), beginHostShutdown);
+    await (/** @type {(...args: any[]) => Promise<void>} */ (serve))(process.env.PETASOS_PROJECT, call, child, flags, unanswered, diagnostics.handle, () => pending.size > 0 || streaming.busy(), beginHostShutdown, {bundlePath: bundle});
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     failed++;

@@ -1,12 +1,13 @@
 // Requires the host in .rn (or PETASOS_RN). Builds its own fixture; no simulator or emulator is involved.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {semanticTree} from '../src/semantic.mjs';
 import {inspectSession} from '../src/session-inspect.mjs';
+import {loadSourceMapForBundle, parseSourceMap, sidecarPathFor} from '../src/source-map.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = process.env.PETASOS_RN ?? join(root, '.rn');
@@ -63,8 +64,39 @@ const patched = baseBundle
   .replace(registration, "t.AppRegistry.registerComponent('main',(()=>r(900).default))")
   .replace(/\n__r\(0\);\s*$/, '\n' + fixtureModule + '\n__r(0);\n');
 if (patched === baseBundle || !patched.includes('),900,[' + reactId + ',' + reactNativeId + '])')) throw new Error('Could not install the inspection fixture module');
+// Build a minimal v3 source map mapping the fixture Counter and App lines back to original files.
+function encodeVlq(value) {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let vlq = value < 0 ? ((-value) << 1) | 1 : value << 1;
+  let out = '';
+  do {
+    let digit = vlq & 31;
+    vlq >>>= 5;
+    if (vlq > 0) digit |= 32;
+    out += chars[digit];
+  } while (vlq > 0);
+  return out;
+}
+const patchedLines = patched.split('\n');
+const counterLine = patchedLines.findIndex(line => line.startsWith('function Counter()')) + 1;
+const appLine = patchedLines.findIndex(line => line.startsWith('function App()')) + 1;
+assert.ok(counterLine > 0 && appLine > 0, 'fixture component lines found in patched bundle');
+const mapLines = new Array(Math.max(counterLine, appLine)).fill('');
+// Line counterLine -> source 0 (src/Counter.tsx), origLine 10 (0-based 9), origCol 0
+mapLines[counterLine - 1] = encodeVlq(0) + encodeVlq(0) + encodeVlq(9) + encodeVlq(0);
+// Line appLine -> source 1 (src/App.tsx), origLine 20 (0-based 19, delta +10), origCol 0
+mapLines[appLine - 1] = encodeVlq(0) + encodeVlq(1) + encodeVlq(10) + encodeVlq(0);
 writeFileSync(appJs, patched);
+writeFileSync(`${appJs}.map`, JSON.stringify({
+  version: 3,
+  sources: ['src/Counter.tsx', 'src/App.tsx'],
+  names: [],
+  mappings: mapLines.join(';'),
+}));
 execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, appJs, appHbc], {cwd: root, stdio: 'inherit', env: {...process.env, PETASOS_RN: rn}});
+assert.ok(existsSync(sidecarPathFor(appHbc)), 'pack.mjs writes a source map sidecar when adjacent .map exists');
+const packedSourceMap = loadSourceMapForBundle(appHbc);
+assert.ok(packedSourceMap && packedSourceMap.preludeLines > 0, 'packed source map sidecar loads with preludeLines');
 
 const tester = join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester');
 const child = spawn(tester, ['--bundlePath', appHbc, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', 'inherit']});
@@ -118,6 +150,62 @@ try {
   assert.ok(inspection.fiber.ancestry.length >= 3);
   assert.equal(inspection.fiber.ancestry[0].kind, 'host');
   assert.equal(typeof inspection.fiber.sourceAvailable, 'boolean');
+
+  // Resolve original component source locations via the real packed .hbc + .map sidecar.
+  const mappedInspection = await inspectSession(
+    {name: 'inspect', target: {testId: 'covered'}},
+    {...session(), sourceMap: packedSourceMap.map, getBundleSource: packedSourceMap.getBundleSource},
+  );
+  const counterEntry = mappedInspection.fiber.ancestry.find(e => e.name === 'Counter');
+  const appEntry = mappedInspection.fiber.ancestry.find(e => e.name === 'App');
+  assert.ok(counterEntry, 'Counter fiber appears in ancestry');
+  assert.ok(appEntry, 'App fiber appears in ancestry');
+  assert.equal(mappedInspection.fiber.sourceAvailable, true);
+  assert.deepEqual(counterEntry.source, {
+    fileName: 'src/Counter.tsx',
+    lineNumber: 10,
+    columnNumber: 0,
+    resolvedVia: 'source-map',
+  });
+  assert.deepEqual(appEntry.source, {
+    fileName: 'src/App.tsx',
+    lineNumber: 20,
+    columnNumber: 0,
+    resolvedVia: 'source-map',
+  });
+
+  // Synthetic _debugStack (generatedSource) resolution with preludeLines offset, and precedence of _debugSource.
+  const syntheticMap = parseSourceMap({
+    version: 3,
+    sources: ['app/Widget.tsx'],
+    names: [],
+    mappings: 'AAAA',
+  }, {preludeLines: 50});
+  const syntheticRef = new Map([['@e1', {id: '10'}]]);
+  const syntheticScreen = {nodes: [{ref: '@e1', role: 'button', label: 'Go', states: {}}]};
+  const syntheticInspect = await inspectSession(
+    {name: 'inspect', target: {label: 'Go'}},
+    {
+      call: async () => ({
+        fiber: {
+          sourceAvailable: false,
+          ancestry: [
+            {depth: 0, kind: 'host', name: 'RCTView', source: {fileName: 'existing.tsx', lineNumber: 3, columnNumber: 1}},
+            {depth: 1, kind: 'function', name: 'Widget', generatedSource: {lineNumber: 51, columnNumber: 0}},
+            {depth: 2, kind: 'function', name: 'Unmapped', generatedSource: {lineNumber: 999, columnNumber: 0}},
+          ],
+        },
+      }),
+      tree: {targets: syntheticRef},
+      screen: syntheticScreen,
+      required: s => s.nodes[0],
+      sourceMap: syntheticMap,
+    },
+  );
+  assert.equal(syntheticInspect.fiber.sourceAvailable, true);
+  assert.deepEqual(syntheticInspect.fiber.ancestry[0].source, {fileName: 'existing.tsx', lineNumber: 3, columnNumber: 1});
+  assert.deepEqual(syntheticInspect.fiber.ancestry[1].source, {fileName: 'app/Widget.tsx', lineNumber: 1, columnNumber: 0, resolvedVia: 'source-map'});
+  assert.equal(syntheticInspect.fiber.ancestry[2].source, undefined);
 
   const covered = await inspectSession({name: 'explain', target: {testId: 'covered'}}, session());
   assert.equal(covered.actionable, false);
