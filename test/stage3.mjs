@@ -133,7 +133,9 @@ console.log(JSON.stringify(out));
   const copyRoot = join(dir, 'petasos-copy');
   mkdirSync(join(copyRoot, 'src'), {recursive: true});
   writeFileSync(join(copyRoot, 'compat.json'), readFileSync(join(root, 'compat.json')));
-  writeFileSync(join(copyRoot, 'src/host.mts'), readFileSync(join(root, 'src/host.mts')));
+  for (const file of ['src/host.mts', 'src/package-paths.mts']) {
+    writeFileSync(join(copyRoot, file), readFileSync(join(root, file)));
+  }
   const system = `${process.platform}-${process.arch}`;
   const [firstSet] = Object.keys(pinned.sets);
   const fakeHost = join(dir, 'fake-host');
