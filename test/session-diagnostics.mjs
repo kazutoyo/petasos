@@ -59,6 +59,26 @@ const signal = () => new AbortController().signal;
   assert.ok(result.logs[0].message.includes('data:'));
 }
 
+// Submitted values are redacted from complete messages and URLs before either text form is bounded.
+{
+  const secret = 'crossing-secret-value';
+  const prefix = 'x'.repeat(3990);
+  const consoleDiagnostics = createSessionDiagnostics({secrets: [secret]});
+  consoleDiagnostics.recordConsole({level: 'error', message: prefix + secret + ' suffix'});
+  const logs = await consoleDiagnostics.handle({name: 'logs', args: []}, noop);
+  assert.ok(logs.logs[0].message.length <= 4000);
+  assert.ok(!logs.logs[0].message.includes(secret.slice(0, 10)), 'console output keeps a secret prefix that straddles the cutoff');
+
+  const networkDiagnostics = createSessionDiagnostics({secrets: [secret]});
+  const origin = 'https://example.test/';
+  const url = origin + 'p'.repeat(3990 - origin.length) + secret + '/end?token=private';
+  await networkDiagnostics.answer('none', {id: 1, method: 'GET', url}, signal());
+  const network = await networkDiagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.ok(network.entries[0].url.length <= 4000);
+  assert.ok(!network.entries[0].url.includes(secret.slice(0, 10)), 'network output keeps a secret prefix that straddles the cutoff');
+  assert.ok(!JSON.stringify(network).includes('token=private'));
+}
+
 // Network history keeps method, sanitized URL, status and error only. Overrides are deterministic and isolated.
 {
   const diagnostics = createSessionDiagnostics();
@@ -244,9 +264,9 @@ globalThis.RN$AppRegistry = {
     const enabled = run(true);
     const nativeCalls = enabled.filter(message => message.type === 'native-call');
     const counts = new Map();
-    for (const {module, method, count = 1} of nativeCalls) {
-      assert.deepEqual(Object.keys(enabled.find(message => message.type === 'native-call' && message.module === module && message.method === method)).sort(),
-        ['count', 'method', 'module', 'type']);
+    for (const event of nativeCalls) {
+      const {module, method, count = 1} = event;
+      assert.deepEqual(Object.keys(event).sort(), ['count', 'method', 'module', 'type']);
       counts.set(`${module}.${method}`, (counts.get(`${module}.${method}`) ?? 0) + count);
     }
     assert.equal(counts.get('RNCAsyncStorage.multiGet'), 3);

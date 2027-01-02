@@ -38,9 +38,12 @@ export function sanitizeDiagnosticText(text, secrets = []) {
   return redactFillValues(String(text).replace(URL_IN_TEXT, withoutUrlSecrets), secrets).slice(0, TEXT_LIMIT);
 }
 
-/** The request URL form kept in diagnostics: scheme, host and path only. */
-export function sanitizeDiagnosticUrl(raw) {
-  return withoutUrlSecrets(String(raw)).slice(0, TEXT_LIMIT);
+/**
+ * The request URL form kept in diagnostics: scheme, host and path only.
+ * @param {unknown} raw @param {Iterable<string>} [secrets]
+ */
+export function sanitizeDiagnosticUrl(raw, secrets = []) {
+  return redactFillValues(withoutUrlSecrets(String(raw)), secrets).slice(0, TEXT_LIMIT);
 }
 
 const strings = value => Array.isArray(value) ? value.map(String) : [];
@@ -77,14 +80,14 @@ export function createSessionDiagnostics({secrets = []} = {}) {
       logsDropped++;
       return;
     }
-    logs.push({level: level === 'warning' ? 'warn' : level, message: String(message.message ?? '').slice(0, TEXT_LIMIT)});
+    logs.push({level: level === 'warning' ? 'warn' : level, message: sanitizeDiagnosticText(message.message ?? '', secrets)});
   }
 
   function recordRequest(message) {
     const entry = {
       id: message.id,
       method: String(message.method ?? 'GET').toUpperCase(),
-      url: redactFillValues(sanitizeDiagnosticUrl(message.url), secrets),
+      url: sanitizeDiagnosticUrl(message.url, secrets),
     };
     requestsTotal++;
     if (activeRequests.size >= NETWORK_LIMIT) activeRequests.delete(activeRequests.keys().next().value);
