@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {createSessionDiagnostics, sanitizeDiagnosticText, sanitizeDiagnosticUrl} from '../src/session-diagnostics.mjs';
+
+const noop = async () => ({});
+const signal = () => new AbortController().signal;
+
+// URL and console sanitization: credentials, queries, fragments and submitted fill values are not retained.
+{
+  assert.equal(sanitizeDiagnosticUrl('https://user:pass@example.test/path?q=secret#fragment'), 'https://example.test/path');
+  assert.equal(sanitizeDiagnosticUrl('data:text/plain;base64,c2VjcmV0'), 'data:');
+  assert.equal(sanitizeDiagnosticText('image data:text/plain;base64,c2VjcmV0 done'), 'image data: done');
+  const text = sanitizeDiagnosticText('token hunter2 at https://user:pass@example.test/cb?code=secret#x', ['hunter2']);
+  assert.equal(text, 'token [redacted] at https://example.test/cb');
+  for (const secret of ['a', 'd', 't']) {
+    const shortSecret = sanitizeDiagnosticText('data:text/plain;base64,c2VjcmV0 https://user:pass@example.test/path?code=secret#fragment', [secret]);
+    for (const forbidden of ['c2VjcmV0', 'user:pass', 'code=secret', 'fragment']) {
+      assert.ok(!shortSecret.includes(forbidden), `${secret} leaked ${forbidden}: ${shortSecret}`);
+    }
+  }
+}
+
+// A failed request can echo the submitted value in both its path and error text.
+{
+  const diagnostics = createSessionDiagnostics({secrets: ['hunter2']});
+  await diagnostics.answer('none', {id: 1, method: 'GET', url: 'https://example.test/hunter2?token=private'}, signal());
+  const result = await diagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(result.entries[0].url, 'https://example.test/[redacted]');
+  assert.doesNotMatch(JSON.stringify(result), /hunter2|private/);
+}
+
+{
+  const diagnostics = createSessionDiagnostics();
+  const failing = async () => { throw new Error('read failed data:text/plain;base64,c2VjcmV0'); };
+  await diagnostics.answer(failing, {id: 9, method: 'GET', url: 'data:text/plain;base64,c2VjcmV0'}, signal());
+  const result = await diagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(result.entries[0].url, 'data:');
+  assert.match(result.entries[0].error, /data:/);
+  assert.ok(!JSON.stringify(result).includes('c2VjcmV0'));
+}
+
+// Console diagnostics are bounded, sanitized at read time, and contain only warnings/errors.
+{
+  const diagnostics = createSessionDiagnostics({secrets: ['hunter2']});
+  diagnostics.recordConsole({level: 'info', message: 'ignored'});
+  diagnostics.recordConsole({level: 'warning', message: 'password hunter2 https://u:p@example.test/login?token=secret data:text/plain;base64,c2VjcmV0'});
+  for (let i = 0; i < 205; i++) diagnostics.recordConsole({level: 'error', message: 'error ' + i});
+  const result = await diagnostics.handle({name: 'logs', args: []}, noop);
+  assert.equal(result.logs.length, 200);
+  assert.equal(result.dropped, 6);
+  assert.equal(result.limit, 200);
+  assert.equal(result.logs[0].level, 'warn');
+  assert.ok(!JSON.stringify(result).includes('hunter2'));
+  assert.ok(!JSON.stringify(result).includes('token=secret'));
+  assert.ok(!JSON.stringify(result).includes('u:p@'));
+  assert.ok(!JSON.stringify(result).includes('c2VjcmV0'));
+  assert.ok(result.logs[0].message.includes('data:'));
+}
+
+// Network history keeps method, sanitized URL, status and error only. Overrides are deterministic and isolated.
+{
+  const diagnostics = createSessionDiagnostics();
+  const seen = [];
+  const network = async request => {
+    seen.push(request);
+    return new Response('ok', {status: 201, headers: {'x-petasos-delay': '7'}});
+  };
+  const secretRequest = {
+    id: 1,
+    method: 'POST',
+    url: 'https://example.test/items?token=secret#fragment',
+    headers: [['authorization', 'Bearer secret']],
+    body: Buffer.from('secret body').toString('base64'),
+  };
+  const first = await diagnostics.answer(network, secretRequest, signal());
+  assert.equal(first.status, 201);
+  assert.equal(first.delay, 7);
+  assert.equal(seen.length, 1);
+
+  let list = await diagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(list.entries.length, 1);
+  assert.deepEqual(list.entries[0], {id: 1, method: 'POST', url: 'https://example.test/items', status: 201});
+  const serialized = JSON.stringify(list);
+  for (const secret of ['user:pass', 'token=secret', 'Bearer secret', 'secret body', 'headers', 'body']) assert.ok(!serialized.includes(secret), secret);
+
+  assert.deepEqual(await diagnostics.handle({name: 'network', args: ['delay', '5']}, noop), {
+    overrides: {offline: false, delayMs: 5, failStatus: null},
+  });
+  const delayed = await diagnostics.answer(network, {...secretRequest, id: 2}, signal());
+  assert.equal(delayed.delay, 12);
+
+  // Override changes are deterministic per request start: a delay added while a request is pending
+  // does not retime that request.
+  await diagnostics.handle({name: 'network', args: ['delay', '0']}, noop);
+  let finishPending;
+  const pendingNetwork = () => new Promise(resolve => { finishPending = resolve; });
+  const pendingAnswer = diagnostics.answer(pendingNetwork, {...secretRequest, id: 20}, signal());
+  await diagnostics.handle({name: 'network', args: ['delay', '100']}, noop);
+  finishPending(new Response('late', {status: 202}));
+  assert.equal((await pendingAnswer).delay, 0);
+  await diagnostics.handle({name: 'network', args: ['delay', '5']}, noop);
+
+  await diagnostics.handle({name: 'network', args: ['offline']}, noop);
+  const offline = await diagnostics.answer(network, {...secretRequest, id: 3, url: 'https://user:pass@example.test/offline?token=secret'}, signal());
+  assert.match(offline.error, /^Network request failed: POST /);
+  assert.equal(seen.length, 2, 'offline must not call the session network handler');
+  assert.equal(diagnostics.controlledError(3), true);
+  assert.equal(diagnostics.controlledError(3), false);
+  list = await diagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(list.entries.find(entry => entry.id === 3).error, 'Network request failed: POST https://example.test/offline');
+  assert.ok(!JSON.stringify(list).includes('user:pass'));
+  assert.deepEqual(list.overrides, {offline: true, delayMs: 5, failStatus: null});
+
+  await diagnostics.handle({name: 'network', args: ['reset']}, noop);
+  await diagnostics.handle({name: 'network', args: ['fail', '503']}, noop);
+  const failed = await diagnostics.answer(network, {...secretRequest, id: 4}, signal());
+  assert.equal(failed.status, 503);
+  assert.equal(failed.body, null);
+  assert.deepEqual(failed.headers, []);
+  assert.equal(seen.length, 2, 'HTTP failure overrides must not call the session network handler');
+
+  await diagnostics.handle({name: 'network', args: ['reset']}, noop);
+  const restored = await diagnostics.answer(network, {...secretRequest, id: 5}, signal());
+  assert.equal(restored.status, 201);
+  assert.equal(seen.length, 3);
+
+  const isolated = createSessionDiagnostics();
+  const other = await isolated.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(other.total, 0);
+  assert.deepEqual(other.overrides, {offline: false, delayMs: 0, failStatus: null});
+}
+
+// History remains bounded even when a session makes many requests.
+{
+  const diagnostics = createSessionDiagnostics();
+  const message = {id: 0, method: 'GET', url: 'https://example.test/item', headers: [], body: null};
+  for (let id = 1; id <= 205; id++) await diagnostics.answer('none', {...message, id}, signal());
+  const list = await diagnostics.handle({name: 'network', args: ['list']}, noop);
+  assert.equal(list.entries.length, 200);
+  assert.equal(list.total, 205);
+  assert.equal(list.dropped, 5);
+  assert.equal(list.entries[0].id, 6);
+}
+
+// Command validation rejects malformed input rather than guessing.
+{
+  const diagnostics = createSessionDiagnostics();
+  for (const [name, args, pattern] of [
+    ['logs', ['extra'], /Expected logs without arguments/],
+    ['network', [], /Expected network list/],
+    ['network', ['delay'], /Expected network list/],
+    ['network', ['delay', '-1'], /integer/],
+    ['network', ['fail', '302'], /HTTP status/],
+    ['network', ['list', '--json'], /Expected network list/],
+    ['native', [], /Expected native calls/],
+    ['native', ['unknown'], /Expected native calls/],
+    ['other', [], /logs, network or native/],
+  ]) await assert.rejects(() => diagnostics.handle({name, args}, noop), pattern);
+  await assert.rejects(() => diagnostics.handle({name: 'logs', args: [1]}, noop), /args to be strings/);
+  await assert.rejects(() => diagnostics.handle({name: 'native', args: ['missing']}, async () => undefined), /no native report/);
+}
+
+// Native diagnostics aggregate counts, expose missing-mock report data, and never claim verification without evidence.
+{
+  const diagnostics = createSessionDiagnostics();
+  diagnostics.recordNativeCall({module: 'RNCAsyncStorage', method: 'multiGet', count: 2});
+  diagnostics.recordNativeCall({module: 'RNCAsyncStorage', method: 'multiGet'});
+  diagnostics.recordNativeCall({module: 'Networking', method: 'sendRequest', count: 3});
+  const calls = await diagnostics.handle({name: 'native', args: ['calls']}, noop);
+  assert.deepEqual(calls.calls, [
+    {name: 'Networking.sendRequest', count: 3},
+    {name: 'RNCAsyncStorage.multiGet', count: 3},
+  ]);
+  assert.equal(calls.total, 6);
+  assert.ok(!('arguments' in calls) && !('results' in calls));
+
+  const report = {
+    turboModules: ['OptionalMissing', 'RequiredMissing'],
+    unsupported: ['native module RequiredMissing'],
+    ignored: ['Analytics.track'],
+    empty: ['EmptyView'],
+    omissions: ['Module.part'],
+    minified: true,
+  };
+  const call = async name => {
+    assert.equal(name, 'report');
+    return report;
+  };
+  assert.deepEqual(await diagnostics.handle({name: 'native', args: ['missing']}, call), {
+    missingModules: ['OptionalMissing', 'RequiredMissing'],
+    unsupported: ['native module RequiredMissing'],
+    ignored: ['Analytics.track'],
+    empty: ['EmptyView'],
+    omissions: ['Module.part'],
+    minified: true,
+  });
+  const coverage = await diagnostics.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(coverage.verification.status, 'unknown');
+  assert.equal(coverage.verification.evidence, 'none');
+  assert.deepEqual(coverage.coverage, {
+    modules: 2,
+    methods: 2,
+    calls: 6,
+    uncountedCalls: 0,
+    missingModules: 2,
+    unsupported: 1,
+  });
+}
+
+// Runtime instrumentation emits names/counts only after the serve launch marker, strips that marker,
+// and emits nothing in an ordinary e2e launch. Uses the local fantom host.
+{
+  const root = resolve(import.meta.dirname, '..');
+  const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const dir = mkdtempSync(join(root, '.session-diagnostics-'));
+  try {
+    const script = join(dir, 'app.js'), packed = join(dir, 'app.hbc');
+    writeFileSync(script, `const events = __petasos.expo = [];
+const early = __turboModuleProxy('RNCAsyncStorage');
+early.multiGet(['early'], () => {});
+globalThis.RN$AppRegistry = {
+  getAppKeys: () => ['main'],
+  runApplication(key, options) {
+    events.push(['props', key, JSON.stringify(options.initialProps)]);
+    const storage = __turboModuleProxy('RNCAsyncStorage');
+    storage.multiGet(['a'], () => {});
+    storage.multiGet(['b'], () => {});
+    storage.getAllKeys(() => {});
+  },
+};
+`);
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed, '--modules=async-storage'], {stdio: 'ignore'});
+    const frame = (name, arg) => {
+      const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
+      return Buffer.byteLength(source) + '\n' + source + '\n';
+    };
+    const launch = enabled => frame('launch', {initialProps: enabled ? {__petasosDiagnostics: true, app: 1} : {app: 1}}) + frame('report', null);
+    const run = enabled => execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {
+      input: launch(enabled), encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'],
+    }).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+    const enabled = run(true);
+    const nativeCalls = enabled.filter(message => message.type === 'native-call');
+    const counts = new Map();
+    for (const {module, method, count = 1} of nativeCalls) {
+      assert.deepEqual(Object.keys(enabled.find(message => message.type === 'native-call' && message.module === module && message.method === method)).sort(),
+        ['count', 'method', 'module', 'type']);
+      counts.set(`${module}.${method}`, (counts.get(`${module}.${method}`) ?? 0) + count);
+    }
+    assert.equal(counts.get('RNCAsyncStorage.multiGet'), 3);
+    assert.equal(counts.get('RNCAsyncStorage.getAllKeys'), 1);
+    assert.ok(!JSON.stringify(nativeCalls).includes('early'));
+    const report = enabled.filter(message => message.type === 'lc').at(-1).value;
+    assert.deepEqual(report.expo, [['props', 'main', '{"app":1}']], 'the internal marker must be stripped before the app');
+
+    const disabled = run(false);
+    assert.equal(disabled.some(message => message.type === 'native-call'), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+console.log('ok  session diagnostics');

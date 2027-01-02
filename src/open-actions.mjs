@@ -21,12 +21,12 @@ import {join} from 'node:path';
  */
 
 const INPUT_ROLES = new Set(['textbox', 'searchbox']);
-const INTERACTIVE_ROLES = new Set([
+export const INTERACTIVE_ROLES = new Set([
   'button', 'link', 'tab', 'menuitem', 'switch', 'checkbox', 'radio', 'combobox', 'textbox', 'searchbox',
 ]);
 
-const OPEN_FLAGS = ['--allow-mismatch', '--json'];
-const OPEN_VALUES = ['--platform', '--device', '--color-scheme', '--clock', '--initial-props', '--modules'];
+const OPEN_FLAGS = ['--semantic', '--interactive', '-i', '--allow-mismatch', '--json'];
+const OPEN_VALUES = ['--output', '--session', '--platform', '--device', '--color-scheme', '--clock', '--initial-props', '--modules'];
 
 /**
  * Parse arguments for `petasos open`, preserving `--fill` and `--tap` in exact invocation order.
@@ -40,7 +40,7 @@ export function parseOpenArgs(args) {
     const raw = args[i];
     const [name, inline] = raw.split(/=(.*)/s);
     if (OPEN_FLAGS.includes(name)) {
-      found[name.slice(2)] = true;
+      found[name === '-i' ? 'interactive' : name.slice(2)] = true;
     } else if (OPEN_VALUES.includes(name)) {
       const val = inline ?? args[++i];
       if (!val) throw new Error(`${name} needs a value`);

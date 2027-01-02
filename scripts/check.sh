@@ -12,6 +12,17 @@ report ios android
 run lottie node test/lottie.mjs & run input-echo node test/input-echo.mjs & run scroll-responder node test/scroll-responder.mjs & run e2e-adapter node test/e2e-adapter.mjs & wait
 report lottie input-echo scroll-responder e2e-adapter
 texts=; [ "$(uname)" = Darwin ] || texts=android # the fonts of iOS only come with macOS
+for suite in clock diagnostics flows lifecycle mcp; do
+  run "session-$suite" node "test/session-$suite.mjs" &
+done
+for platform in ios android; do
+  run "inspect-$platform" node test/session-inspect.mjs "$platform" &
+  run "integration-$platform" node test/session-integration.mjs "$platform" &
+done
+wait
+report session-clock session-diagnostics session-flows session-lifecycle session-mcp inspect-ios inspect-android integration-ios integration-android
+run session-ios node test/session.mjs ios & run session-android node test/session.mjs android --diff & wait
+report session-ios session-android
 run regression npm run test:regression & run gestures-native-view node test/gestures-native-view.mjs & run open-actions node test/open-actions.mjs & run screenshot-labels node test/screenshot-labels.mjs &
 run typecheck npm run typecheck & run compat node scripts/check-compat.mjs & run cli-ux node test/cli-ux.mjs & run contracts node test/contracts.mjs & run host-lifecycle node test/host-lifecycle.mjs & run rn-contracts node test/rn-contracts.mjs & run plugin-registry node test/plugin-registry.mjs & run module-isolation node test/module-isolation.mjs & run app-fonts node test/app-fonts.mjs & run modal node test/modal.mjs & run expo-ui node test/expo-ui.mjs & run keyboard node test/keyboard.mjs & run expo node test/expo.mjs & run expo-go node test/expo-go.mjs & run permissions node test/permissions.mjs & run dialogs node test/dialogs.mjs & run unsupported node test/unsupported.mjs & run stage1 node test/stage1.mjs & run stage2 node test/stage2.mjs & run stage3 node test/stage3.mjs & run draft node test/draft.mjs & run package node test/package.mjs & native=
 if has NITRO MMKV; then native=nitro; run nitro node test/nitro.mjs & else echo "skip  nitro (needs scripts/build-native.sh with an app that has MMKV)"; fi

@@ -1,3 +1,100 @@
+// Session diagnostics never include arguments or results: each invocation is only a module and method name.
+// Counts are buffered in memory until a serve launch proves itself through its internal initial-prop marker.
+// The marker is removed before the app can receive it, and ordinary e2e runs never emit these protocol lines.
+(() => {
+  const p = globalThis.__petasos;
+  if (!p?.wrapModule) return;
+  const host = p.native?.NativeFantomCxx;
+  if (!host) return;
+  const write = (module, method, count = 1) => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-call', module, method, count}));
+  const writeOverflow = count => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-call', overflow: count}));
+  const pendingCounts = new Map();
+  let enabled = false, pendingOverflow = 0;
+  function note(module, method) {
+    module = module.slice(0, 200);
+    method = method.slice(0, 200);
+    if (enabled) return write(module, method);
+    if (pendingCounts.size < 512 || pendingCounts.has(module + '\0' + method)) {
+      const key = module + '\0' + method;
+      pendingCounts.set(key, (pendingCounts.get(key) ?? 0) + 1);
+    } else pendingOverflow++;
+  }
+  function enable() {
+    if (enabled) return;
+    enabled = true;
+    for (const [key, count] of pendingCounts) {
+      const separator = key.indexOf('\0');
+      write(key.slice(0, separator), key.slice(separator + 1), count);
+    }
+    pendingCounts.clear();
+    if (pendingOverflow) writeOverflow(pendingOverflow);
+    pendingOverflow = 0;
+  }
+
+  // React Native assigns RN$AppRegistry while the bundle loads, before the driver's launch command uses it.
+  // Intercepting that assignment is the only launch-argument channel available outside driver.js.
+  const patchRegistry = registry => {
+    if (!registry || typeof registry.runApplication !== 'function' || registry.__petasosDiagnosticsPatched) return registry;
+    const runApplication = registry.runApplication;
+    try {
+      Object.defineProperty(registry, '__petasosDiagnosticsPatched', {value: true});
+      registry.runApplication = function (key, options, ...rest) {
+        const initialProps = options?.initialProps;
+        if (initialProps && typeof initialProps === 'object' && initialProps.__petasosDiagnostics === true) {
+          enable();
+          const cleaned = {...initialProps};
+          delete cleaned.__petasosDiagnostics;
+          options = {...options, initialProps: cleaned};
+        }
+        return runApplication.call(this, key, options, ...rest);
+      };
+    } catch {}
+    return registry;
+  };
+  const existingRegistry = Object.getOwnPropertyDescriptor(globalThis, 'RN$AppRegistry');
+  let currentRegistry = existingRegistry && 'value' in existingRegistry ? patchRegistry(existingRegistry.value) : undefined;
+  try {
+    Object.defineProperty(globalThis, 'RN$AppRegistry', {
+      configurable: true,
+      get() { return currentRegistry; },
+      set(registry) { currentRegistry = patchRegistry(registry); },
+    });
+  } catch {
+    if (currentRegistry) patchRegistry(currentRegistry);
+  }
+
+  const wrapModule = p.wrapModule;
+  const instrumented = new WeakMap();
+  p.wrapModule = (name, target, skipKeys) => {
+    const module = wrapModule(name, target, skipKeys);
+    if (!module || (typeof module !== 'object' && typeof module !== 'function')) return module;
+    if (instrumented.has(module)) return instrumented.get(module);
+    const functions = new Map();
+    const proxy = new Proxy(module, {
+      get(obj, key, receiver) {
+        const value = Reflect.get(obj, key, receiver);
+        if (typeof key !== 'string' || typeof value !== 'function') return value;
+        const cached = functions.get(key);
+        if (cached?.value === value) return cached.proxy;
+        const wrapped = new Proxy(value, {
+          apply(fn, thisArg, args) {
+            note(name, key);
+            return Reflect.apply(fn, thisArg, args);
+          },
+          construct(fn, args, newTarget) {
+            note(name, key);
+            return Reflect.construct(fn, args, newTarget);
+          },
+        });
+        functions.set(key, {value, proxy: wrapped});
+        return wrapped;
+      },
+    });
+    instrumented.set(module, proxy);
+    return proxy;
+  };
+})();
+
 // Compatibility for additive react-native-worklets/Reanimated APIs when an app's JS is newer than the host.
 // Petasos normally requires matching versions, but --allow-mismatch is meant for investigation; these small
 // additions are safe to emulate closely enough for a test renderer.

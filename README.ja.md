@@ -130,6 +130,54 @@ npx skills add kazutoyo/petasos -y
 
 スキルには、ネイティブのソースを読んでモックを書く手順と、ネイティブコードが返す値を推測で書かないようにする指示も入っています。それでも、エージェントが書いた値は自分で確認してください。値が間違っていると、問題に気づけないことがあります。
 
+### アプリを起動したまま操作する
+
+アプリのディレクトリで `npx petasos serve` を実行すると、最初の画面が Semantic Tree で表示され、アプリはそのまま起動し続けます。別のターミナルで同じディレクトリを開き、実際に表示された参照 ID を使って操作します。
+
+```bash
+npx petasos snapshot -i
+npx petasos fill @e1 me@example.com
+npx petasos fill @e2 demo-password
+npx petasos key Enter
+npx petasos keyboard dismiss
+npx petasos press @e3
+npx petasos advance 900
+npx petasos swipe 200 650 200 250 --duration 250
+npx petasos back
+npx petasos screenshot login.png
+npx petasos diff snapshot
+npx petasos snapshot --json
+npx petasos close
+```
+
+`npx petasos diff snapshot` は、直近の `serve`、`snapshot`、または `diff snapshot` から変わった行を表示します。削除は `-`、追加は `+` で示します。操作後の自動表示では比較基準は変わりません。`-i` は比較する両方の画面を操作要素に絞ります。`--json` では `changes` 配列に `type` と `line` を返します。
+
+操作するたびに新しい画面が表示されます。`-i` で操作要素だけを表示し、`--json` で構造化された結果を取得できます。無効な要素には `disabled` が付きます。`press` は `tap` とも書けます。コマンドの間は仮想時間が止まり、入力やタップの後に 32 ミリ秒進みます。タイマーや画面遷移を進めるには `advance` を使います（1 回につき 0〜60000 ミリ秒）。
+
+`swipe` はビューポート内の論理座標で指定し、時間は 1〜5000 ミリ秒です（既定は 300 ミリ秒）。`back` はプラットフォームの戻る操作を行い、戻る画面がない場合は失敗します。`keyboard dismiss` はソフトウェアキーボードを閉じ、`key Enter` と `key Backspace` はフォーカス中の入力欄にそのキーを送ります。
+
+`npx petasos screenshot [path.png]` は、仮想時間を進めず、diff の比較基準も変えずに PNG を保存します。既定のセッションでは `petasos/build/session.png` に保存し、名前付きセッションにはそれぞれ別のファイル名を使います。相対パスはコマンドを実行したディレクトリから解決します。セッションでは secure text entry がスクリーンショットでマスクされますが、通常の入力欄に見えている文字は写ります。
+
+参照 ID はセッション内でのみ有効です。画面遷移やラベル変更後は最新の表示を確認してください。`serve --session alpha` で独立したセッションを起動し、各コマンドの末尾に `--session alpha` を付けます。コード変更後は `reload --session alpha` を実行し、新しい画面の表示を待ちます。[セッションの詳細](docs/session-lifecycle.md)も参照してください。通信にはローカルの Unix ソケットを使い、スクリーンショットは自動撮影しません。
+
+1 回だけ画面を確認して画像も保存する場合は `npx petasos open --semantic` または `npx petasos open -i` を使います。`--json` を付けると `semanticTree.nodes` に結果が入ります。単発の実行では参照 ID は付きません。
+
+```bash
+npx petasos find --role textbox --name Email
+npx petasos fill --id email me@example.com
+npx petasos fill Password demo-password
+npx petasos wait --id login --enabled
+npx petasos press "Log in" --diff
+npx petasos wait "Cart: 0" --timeout 3000
+npx petasos scroll --id list until "Item 300" --diff
+```
+
+セレクターは参照 ID、表示ラベル、`--id`（testID）、`--role` と任意の `--name` で完全一致検索します。複数一致した場合は操作を中止します。
+
+`wait` は仮想時間を進めながら表示を待ちます。既定は 5000 ミリ秒で、`--timeout` で変更できます。`--hidden` は非表示、`--enabled` は有効になるまで待ちます。`wait --idle` は Semantic Tree が 256 ミリ秒変化しないことを確認します。通信やタイマーの完了を確認するには、期待する画面の要素を指定してください。
+
+`scroll` の方向は up、down、left、right です。スクロール領域を省略すると画面中央付近から操作します。`until` は下方向に最大 100 回スクロールします。操作に `--diff` を付けるとその操作の前後だけを比較します。`serve --output diff` でこれを既定にしても、`snapshot` で画面全体を取得できます。
+
 ## e2e との連携
 
 この連携は必須ではありません。[e2e](https://github.com/e2e-inc/e2e) は、同じテストをシミュレータや実機で動かせるテストフレームワークです。petasos は、e2e がテストを動かすエンジンとして使えます。e2e をインストールし、`e2e.config.ts` に target を追加します。

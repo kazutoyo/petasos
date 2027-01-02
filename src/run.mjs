@@ -1,8 +1,10 @@
 // Runs a list of steps against a packed bundle and times it. For work on petasos itself. Apps are tested through adapters/.
 // usage: node run.mjs <tester> <packed bundle> <flow.mjs> [--quiet] [--shots=<dir>]
+import {semanticTree, formatSnapshot} from './semantic.mjs';
 import {sockets} from './sockets.mjs';
 import {answer, streams} from './network.mjs';
 import {formatOpenTargetError, redactFillValues, redactStepArg, resolveOpenTarget, sanitizeFillError} from './open-actions.mjs';
+import {createSessionDiagnostics, sanitizeDiagnosticText} from './session-diagnostics.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -11,6 +13,7 @@ import {pathToFileURL} from 'node:url';
 
 const [tester, bundle, flowPath, ...flags] = process.argv.slice(2);
 const quiet = flags.includes('--quiet');
+const serving = flags.includes('--serve');
 const shots = flags.find(f => f.startsWith('--shots='))?.slice(8);
 const {default: flow, network = 'none', websocket = 'none'} = await import(pathToFileURL(resolve(flowPath)).href);
 const t0 = performance.now();
@@ -25,6 +28,12 @@ const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
 let virtualMs = 0, logsDropped = 0;
 const MAX_LOGS = 200;
 const pending = new Map(), unanswered = new Set(), logs = [];
+const submittedFillValues = new Set();
+const diagnostics = createSessionDiagnostics({secrets: submittedFillValues});
+function noteFailure(message) {
+  if (serving && unanswered.size >= MAX_LOGS) return;
+  unanswered.add(serving ? sanitizeDiagnosticText(message, submittedFillValues) : message);
+}
 const events = [], acknowledgements = [];
 let overflow = false;
 function enqueue(event) {
@@ -39,7 +48,7 @@ const connections = sockets(websocket, enqueue);
 const streaming = streams(event => new Promise(resolve => {
   enqueue(event);
   acknowledgements.push(resolve);
-}), error => unanswered.add(error.message));
+}), error => noteFailure(error.message));
 async function deliverEvents() {
   const batch = events.splice(0);
   const ready = acknowledgements.splice(0);
@@ -49,6 +58,7 @@ async function deliverEvents() {
 child.once('close', streaming.stop);
 child.once('close', connections.stop);
 async function call(name, arg) {
+  rememberFillValue(name, arg);
   if (events.length) await deliverEvents();
   const value = await command(name, arg);
   let batches = 0;
@@ -56,7 +66,7 @@ async function call(name, arg) {
     if (!pending.size) { await deliverEvents(); continue; }
     const result = await Promise.race([...pending.values()].map(item => item.result));
     const {text} = pending.get(result.id);
-    if (result.error) unanswered.add(result.error);
+    if (result.error && !(serving && diagnostics.controlledError(result.id))) noteFailure(result.error);
     const {source, ...headers} = result;
     if (source) streaming.register(result.id, source, text);
     try { await command('respond', headers); }
@@ -74,9 +84,10 @@ async function command(name, arg) {
     let message;
     try { message = JSON.parse(line); } catch { message = {line}; }
     if (message.type === 'socket') connections.handle(message);
+    else if (message.type === 'native-call') { if (serving) diagnostics.recordNativeCall(message); }
     else if (message.type === 'request') {
       const controller = new AbortController();
-      pending.set(message.id, {controller, text: message.streaming === 'text', result: answer(network, message, controller.signal)});
+      pending.set(message.id, {controller, text: message.streaming === 'text', result: serving ? diagnostics.answer(network, message, controller.signal) : answer(network, message, controller.signal)});
     } else if (message.type === 'streamReady') {
       streaming.ready(message.id);
     } else if (message.type === 'abort') {
@@ -87,6 +98,7 @@ async function command(name, arg) {
     else if (message.type === 'console-log') {
       const level = String(message.level ?? 'info').toLowerCase();
       if (['warn', 'warning', 'error', 'fatal'].includes(level)) {
+        if (serving) diagnostics.recordConsole(message);
         if (logs.length < MAX_LOGS) {
           logs.push({level: level === 'warning' ? 'warn' : level, message: String(message.message ?? '').slice(0, 4000)});
         } else {
@@ -124,7 +136,6 @@ async function waitForOpenTarget(target, kind, timeout = 3000) {
     if (t >= timeout) throw new Error(formatOpenTargetError(res, target, kind));
   }
 }
-const submittedFillValues = new Set();
 function rememberFillValue(name, arg) {
   if (name === 'openFill' && typeof arg?.value === 'string' && arg.value.length > 0) {
     submittedFillValues.add(arg.value);
@@ -165,18 +176,29 @@ function print(n, indent = '') {
   console.log(`${indent}${n.role} ${[x, y, width, height].map(Math.round)}${n.testId ? ' #' + n.testId : ''}${label ? ' ' + JSON.stringify(label.slice(0, 80)) : ''}${n.states.hidden ? ' hidden' : ''}`);
   for (const child of n.children) print(child, indent + '  ');
 }
+let semantic;
 let failed = 0, first, shot = 0, launched = false;
 if (shots) mkdirSync(shots, {recursive: true});
 for (const [name, arg, meta] of flow) {
+  if (serving && (name === 'observe' || name === 'report')) continue; // serve takes the first snapshot at startup
   if (failed && name !== 'report' && !(meta?.onFailure && launched && !hostStopped())) continue;
   const t = performance.now();
   let error;
   try {
     if (name !== 'openFill') rememberFillValue(name, arg);
-    const value = await (steps[name] ? steps[name](arg) : call(name, arg));
+    const commandArg = name === 'launch' && serving ? {
+      ...arg, redactSecure: true,
+      initialProps: {...arg?.initialProps, __petasosDiagnostics: true},
+    } : name === 'observe' && flags.includes('--semantic') ? {...arg, semantic: true} : arg;
+    const value = await (steps[name] ? steps[name](arg) : call(name, commandArg));
     if (name === 'launch') launched = true;
-    if (name === 'report') console.log(JSON.stringify({__petasosReport: true, ...value, unanswered: [...unanswered], logs, ...(logsDropped && {logsDropped})}));
-    if (name === 'observe') print(value.root);
+    if (name === 'report') console.log(JSON.stringify({__petasosReport: true, semanticTree: semantic, ...value, unanswered: [...unanswered], logs, ...(logsDropped && {logsDropped})}));
+    if (name === 'observe') {
+      if (flags.includes('--semantic')) {
+        semantic = semanticTree().snapshot(value, flags.includes('--interactive'), false);
+        console.log(formatSnapshot(semantic));
+      } else print(value.root);
+    }
   } catch (e) { error = sanitizeFillError(e, submittedFillValues); failed++; }
   first ??= performance.now() - t0;
   const shownArg = redactStepArg(name, arg);
@@ -184,9 +206,18 @@ for (const [name, arg, meta] of flow) {
   if (shots && !hostStopped()) await call('screenshot', resolve(shots, `${String(++shot).padStart(2, '0')}-${name}.png`)).catch(e => console.log(`no picture: ${redactFillValues(e.message, submittedFillValues).split('\n')[0]}`));
   if (error && hostStopped()) break;
 }
+if (serving && !failed) {
+  try {
+    const {serve} = await import('./session.mjs');
+    await (/** @type {(...args: any[]) => Promise<void>} */ (serve))(process.env.PETASOS_PROJECT, call, child, flags, unanswered, diagnostics.handle, () => pending.size > 0);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    failed++;
+  }
+}
 const totalMs = performance.now() - t0;
 streaming.stop();
 connections.stop();
 child.stdin.end();
-console.log(JSON.stringify({failed, steps: flow.length, firstScreenMs: +first.toFixed(1), totalMs: +totalMs.toFixed(1), virtualMs}));
-process.exitCode = failed ? 1 : 0;
+if (!serving) console.log(JSON.stringify({failed, steps: flow.length, firstScreenMs: +first.toFixed(1), totalMs: +totalMs.toFixed(1), virtualMs}));
+process.exitCode = failed ? 1 : typeof process.exitCode === 'number' ? process.exitCode : 0;
