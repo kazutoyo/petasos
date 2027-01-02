@@ -304,8 +304,69 @@
   const reactNativeVersion = parsedRn
     ? {major: parsedRn.core[0], minor: parsedRn.core[1], patch: parsedRn.core[2], prerelease: parsedRn.pre ? parsedRn.pre.join('.') : null}
     : (nativeModules.PlatformConstants?.getConstants?.()?.reactNativeVersion ?? {major: 0, minor: 0, patch: 0, prerelease: null});
+  const UNBATCHED_ANIMATED_METHODS = new Set([
+    'queueAndExecuteBatchedOperations',
+    'addListener',
+    'removeListeners',
+    'startListeningToAnimatedNodeValue',
+    'stopListeningToAnimatedNodeValue',
+    'getConstants',
+    'getValue',
+  ]);
+  // RN 0.77.1 iOS sends individual NativeAnimated operations without start/finishOperationBatch,
+  // leaving completion callbacks unfired in Fantom; auto-batch unbatched calls without nesting explicit batches.
+  const wrapNativeAnimatedModule = raw => {
+    if (!raw || typeof raw.startOperationBatch !== 'function' || typeof raw.finishOperationBatch !== 'function') {
+      return raw;
+    }
+    let batchDepth = 0;
+    const cache = Object.create(null);
+    return new Proxy(raw, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (typeof key !== 'string' || typeof value !== 'function') return value;
+        if (key in cache) return cache[key];
+        let wrapped;
+        if (key === 'startOperationBatch') {
+          wrapped = (...args) => {
+            batchDepth++;
+            try {
+              return value.apply(target, args);
+            } catch (err) {
+              batchDepth--;
+              throw err;
+            }
+          };
+        } else if (key === 'finishOperationBatch') {
+          wrapped = (...args) => {
+            try {
+              return value.apply(target, args);
+            } finally {
+              if (batchDepth > 0) batchDepth--;
+            }
+          };
+        } else if (UNBATCHED_ANIMATED_METHODS.has(key) || Object.hasOwn(Object.prototype, key)) {
+          wrapped = value.bind(target);
+        } else {
+          wrapped = (...args) => {
+            if (batchDepth > 0) return value.apply(target, args);
+            target.startOperationBatch();
+            batchDepth++;
+            try {
+              return value.apply(target, args);
+            } finally {
+              batchDepth--;
+              target.finishOperationBatch();
+            }
+          };
+        }
+        cache[key] = wrapped;
+        return wrapped;
+      },
+    });
+  };
   if (ios) {
-    modules.NativeAnimatedTurboModule = nativeModules.NativeAnimatedModule; // the name on iOS
+    modules.NativeAnimatedTurboModule = wrapNativeAnimatedModule(nativeModules.NativeAnimatedModule); // the name on iOS
     modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: /ipad/i.test(device.model ?? '') ? 'pad' : 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
     modules.KeyboardObserver = emitterMethods;
     modules.LinkingManager = linking;
@@ -361,19 +422,27 @@
   petasos.viewConfigs = Object.create(null);
   // React Native's bridgeless interop layer asks these globals for the view-manager config of a non-core component.
   // Native mocks register theirs here, which lets codegenNativeComponent mount the same JS type as on a phone.
+  const androidAccessibilityEventTypes = {typeViewFocused: 8, typeWindowStateChanged: 32, typeViewClicked: 1};
   const nativeViewConfigs = Object.create(null);
-  petasos.registerNativeView = (name, config) => {
-    nativeViewConfigs[name] = config;
+  const installLegacyUIManagerInterop = () => {
     globalThis.RN$LegacyInterop_UIManager_getConstantsForViewManager = key => nativeViewConfigs[key] ?? null;
     // The bridgeless UIManager copies entries of the constants object onto itself. Supplying this one there is
     // what exposes it as UIManager.getDefaultEventTypes, which the view-config normalizer requires.
     globalThis.RN$LegacyInterop_UIManager_getConstants = () => ({
       // RN 0.77 iOS would replace eager configs with getters for an Android-only method.
-      ...(!ios && {ViewManagerNames: Object.keys(nativeViewConfigs)}),
+      ...(!ios && {
+        ViewManagerNames: Object.keys(nativeViewConfigs),
+        AccessibilityEventTypes: {...androidAccessibilityEventTypes},
+      }),
       getDefaultEventTypes: () => ({}),
       ...nativeViewConfigs,
     });
     globalThis.RN$LegacyInterop_UIManager_getDefaultEventTypes ??= () => ({});
+  };
+  installLegacyUIManagerInterop();
+  petasos.registerNativeView = (name, config) => {
+    nativeViewConfigs[name] = config;
+    installLegacyUIManagerInterop();
   };
   petasos.wrapModule = (name, target, skipKeys = []) => {
     const stubs = new Map();

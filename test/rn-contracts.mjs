@@ -7,7 +7,8 @@ import vm from 'node:vm';
 
 const driverSrc = readFileSync(resolve(import.meta.dirname, '../src/driver.js'), 'utf8');
 
-function bootDriver({platform = 'ios', versions = {}, featureFlags = {commonTestFlag: () => true}} = {}) {
+function bootDriver({platform = 'ios', versions = {}, featureFlags = {commonTestFlag: () => true}, nativeAnimatedModule} = {}) {
+  const animatedModule = arguments[0] && Object.hasOwn(arguments[0], 'nativeAnimatedModule') ? nativeAnimatedModule : {};
   const dispatched = [];
   const replies = [];
   const layout = new Map();
@@ -62,7 +63,7 @@ function bootDriver({platform = 'ios', versions = {}, featureFlags = {commonTest
       NativeFantomCxx: fantom,
       NativePerformanceCxx: {now: () => 0, mark: () => 'ok'},
       NativeReactNativeFeatureFlagsCxx: featureFlags,
-      NativeAnimatedModule: {},
+      NativeAnimatedModule: animatedModule,
       PlatformConstants: {getConstants: () => ({reactNativeVersion: {major: 1000, minor: 0, patch: 0, prerelease: null}})},
     },
     nativeFabricUIManager: {
@@ -246,6 +247,249 @@ for (const platform of ['ios', 'android']) {
 
   const androidAppState = androidEnv.sandbox.__turboModuleProxy('AppState');
   assert.deepEqual({...androidAppState.getConstants()}, {initialAppState: 'active'});
+}
+
+// --- 5. #65: Android UIManager AccessibilityEventTypes & startup legacy interop ---
+{
+  const expectedEventTypes = {typeViewFocused: 8, typeWindowStateChanged: 32, typeViewClicked: 1};
+
+  const androidEnv = bootDriver({platform: 'android'});
+  assert.equal(typeof androidEnv.sandbox.RN$LegacyInterop_UIManager_getConstants, 'function');
+  assert.equal(typeof androidEnv.sandbox.RN$LegacyInterop_UIManager_getConstantsForViewManager, 'function');
+  assert.equal(typeof androidEnv.sandbox.RN$LegacyInterop_UIManager_getDefaultEventTypes, 'function');
+
+  const before = androidEnv.sandbox.RN$LegacyInterop_UIManager_getConstants();
+  assert.deepEqual({...before.AccessibilityEventTypes}, expectedEventTypes);
+  assert.deepEqual([...before.ViewManagerNames], []);
+
+  const someViewConfig = {validAttributes: {}};
+  androidEnv.sandbox.__petasos.registerNativeView('SomeView', someViewConfig);
+  const after = androidEnv.sandbox.RN$LegacyInterop_UIManager_getConstants();
+  assert.deepEqual({...after.AccessibilityEventTypes}, expectedEventTypes);
+  assert.deepEqual([...after.ViewManagerNames], ['SomeView']);
+  assert.equal(after.SomeView, someViewConfig);
+  assert.equal(androidEnv.sandbox.RN$LegacyInterop_UIManager_getConstantsForViewManager('SomeView'), someViewConfig);
+
+  const iosEnv = bootDriver({platform: 'ios'});
+  const iosConstants = iosEnv.sandbox.RN$LegacyInterop_UIManager_getConstants();
+  assert.equal(iosConstants.AccessibilityEventTypes, undefined);
+  assert.equal('AccessibilityEventTypes' in iosConstants, false);
+}
+
+// --- 6. #67: iOS NativeAnimatedTurboModule auto-batching for unbatched RN 0.77.1 calls ---
+{
+  const makeAnimatedMock = ({throwOnOp = null, throwOnStartBatch = false, throwOnFinishBatch = false} = {}) => {
+    const calls = [];
+    const mock = {
+      startOperationBatch() {
+        calls.push(['startOperationBatch']);
+        if (throwOnStartBatch) throw new Error('startOperationBatch failed');
+      },
+      finishOperationBatch() {
+        calls.push(['finishOperationBatch']);
+        if (throwOnFinishBatch) throw new Error('finishOperationBatch failed');
+      },
+      createAnimatedNode(tag, config) {
+        assert.equal(this, mock);
+        calls.push(['createAnimatedNode', tag, config]);
+        if (throwOnOp === 'createAnimatedNode') throw new Error('boom');
+        return 'created';
+      },
+      startAnimatingNode(animId, nodeTag, config, cb) {
+        assert.equal(this, mock);
+        calls.push(['startAnimatingNode', animId, nodeTag, config, cb]);
+      },
+      queueAndExecuteBatchedOperations(ops) {
+        assert.equal(this, mock);
+        calls.push(['queueAndExecuteBatchedOperations', ops]);
+      },
+      addListener(eventName) {
+        assert.equal(this, mock);
+        calls.push(['addListener', eventName]);
+      },
+      removeListeners(count) {
+        assert.equal(this, mock);
+        calls.push(['removeListeners', count]);
+      },
+      startListeningToAnimatedNodeValue(tag) {
+        assert.equal(this, mock);
+        calls.push(['startListeningToAnimatedNodeValue', tag]);
+      },
+      stopListeningToAnimatedNodeValue(tag) {
+        assert.equal(this, mock);
+        calls.push(['stopListeningToAnimatedNodeValue', tag]);
+      },
+      getConstants() {
+        assert.equal(this, mock);
+        calls.push(['getConstants']);
+        return {native: true};
+      },
+      getValue(tag, cb) {
+        assert.equal(this, mock);
+        calls.push(['getValue', tag, cb]);
+      },
+      someProp: 42,
+    };
+    return {mock, calls};
+  };
+
+  // Unbatched calls wrap each operation in startOperationBatch -> op -> finishOperationBatch
+  {
+    const {mock, calls} = makeAnimatedMock();
+    const env = bootDriver({platform: 'ios', versions: {'react-native': '0.77.1'}, nativeAnimatedModule: mock});
+    const mod = env.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+
+    const ret = mod.createAnimatedNode(1, {type: 'value'});
+    assert.equal(ret, 'created');
+    const cb = () => {};
+    mod.startAnimatingNode(10, 1, {type: 'timing'}, cb);
+
+    assert.deepEqual(calls, [
+      ['startOperationBatch'],
+      ['createAnimatedNode', 1, {type: 'value'}],
+      ['finishOperationBatch'],
+      ['startOperationBatch'],
+      ['startAnimatingNode', 10, 1, {type: 'timing'}, cb],
+      ['finishOperationBatch'],
+    ]);
+    assert.equal(mod.someProp, 42);
+    // Function identity caching
+    assert.equal(mod.createAnimatedNode, mod.createAnimatedNode);
+    assert.equal(mod.startOperationBatch, mod.startOperationBatch);
+    assert.equal(mod.finishOperationBatch, mod.finishOperationBatch);
+    assert.equal(mod.addListener, mod.addListener);
+    assert.equal(mod.startAnimatingNode, env.sandbox.nativeModuleProxy.NativeAnimatedTurboModule.startAnimatingNode);
+  }
+
+  // Explicit batching (including nested) does not emit extra/nested batch calls
+  {
+    const {mock, calls} = makeAnimatedMock();
+    const env = bootDriver({platform: 'ios', versions: {'react-native': '0.88.2'}, nativeAnimatedModule: mock});
+    const mod = env.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+
+    mod.startOperationBatch();
+    mod.createAnimatedNode(1, {type: 'value'});
+    mod.startOperationBatch();
+    mod.startAnimatingNode(10, 1, {type: 'timing'}, null);
+    mod.finishOperationBatch();
+    mod.createAnimatedNode(2, {type: 'value'});
+    mod.finishOperationBatch();
+    // Extra unmatched finishOperationBatch clamps batchDepth at 0
+    mod.finishOperationBatch();
+    // Subsequent unbatched call still auto-batches
+    mod.createAnimatedNode(3, {type: 'value'});
+
+    assert.deepEqual(calls, [
+      ['startOperationBatch'],
+      ['createAnimatedNode', 1, {type: 'value'}],
+      ['startOperationBatch'],
+      ['startAnimatingNode', 10, 1, {type: 'timing'}, null],
+      ['finishOperationBatch'],
+      ['createAnimatedNode', 2, {type: 'value'}],
+      ['finishOperationBatch'],
+      ['finishOperationBatch'],
+      ['startOperationBatch'],
+      ['createAnimatedNode', 3, {type: 'value'}],
+      ['finishOperationBatch'],
+    ]);
+  }
+
+  // Excluded methods do not trigger startOperationBatch / finishOperationBatch
+  {
+    const {mock, calls} = makeAnimatedMock();
+    const env = bootDriver({platform: 'ios', versions: {'react-native': '0.77.1'}, nativeAnimatedModule: mock});
+    const mod = env.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+    const cb = () => {};
+
+    mod.queueAndExecuteBatchedOperations([1, 2]);
+    mod.addListener('onAnimatedValueUpdate');
+    mod.removeListeners(1);
+    mod.startListeningToAnimatedNodeValue(5);
+    mod.stopListeningToAnimatedNodeValue(5);
+    assert.deepEqual(mod.getConstants(), {native: true});
+    mod.getValue(5, cb);
+
+    assert.deepEqual(calls, [
+      ['queueAndExecuteBatchedOperations', [1, 2]],
+      ['addListener', 'onAnimatedValueUpdate'],
+      ['removeListeners', 1],
+      ['startListeningToAnimatedNodeValue', 5],
+      ['stopListeningToAnimatedNodeValue', 5],
+      ['getConstants'],
+      ['getValue', 5, cb],
+    ]);
+    // Object.prototype methods also never trigger batching
+    assert.equal(typeof mod.toString(), 'string');
+    assert.equal(calls.length, 7);
+  }
+
+  // Exception safety: throwing unbatched op still calls finishOperationBatch and restores batchDepth
+  {
+    const {mock, calls} = makeAnimatedMock({throwOnOp: 'createAnimatedNode'});
+    const env = bootDriver({platform: 'ios', versions: {'react-native': '0.77.1'}, nativeAnimatedModule: mock});
+    const mod = env.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+
+    assert.throws(() => mod.createAnimatedNode(1, {type: 'value'}), /boom/);
+    mod.startAnimatingNode(10, 1, {type: 'timing'}, null);
+
+    assert.deepEqual(calls, [
+      ['startOperationBatch'],
+      ['createAnimatedNode', 1, {type: 'value'}],
+      ['finishOperationBatch'],
+      ['startOperationBatch'],
+      ['startAnimatingNode', 10, 1, {type: 'timing'}, null],
+      ['finishOperationBatch'],
+    ]);
+  }
+
+  // Exception safety: throwing explicit startOperationBatch decrements batchDepth; throwing finishOperationBatch still decrements
+  {
+    const startFail = makeAnimatedMock({throwOnStartBatch: true});
+    const env1 = bootDriver({platform: 'ios', nativeAnimatedModule: startFail.mock});
+    const mod1 = env1.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+    assert.throws(() => mod1.startOperationBatch(), /startOperationBatch failed/);
+    assert.throws(() => mod1.createAnimatedNode(1, {}), /startOperationBatch failed/);
+    // No finishOperationBatch should have been called when startOperationBatch threw
+    assert.deepEqual(startFail.calls, [
+      ['startOperationBatch'],
+      ['startOperationBatch'],
+    ]);
+
+    let failFinishOnce = true;
+    const finishCalls = [];
+    const finishMock = {
+      startOperationBatch() { finishCalls.push('start'); },
+      finishOperationBatch() {
+        finishCalls.push('finish');
+        if (failFinishOnce) { failFinishOnce = false; throw new Error('finish failed'); }
+      },
+      createAnimatedNode(tag) { finishCalls.push(['create', tag]); },
+    };
+    const env2 = bootDriver({platform: 'ios', nativeAnimatedModule: finishMock});
+    const mod2 = env2.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+    mod2.startOperationBatch();
+    assert.throws(() => mod2.finishOperationBatch(), /finish failed/);
+    // batchDepth returned to 0 so next op auto-batches
+    mod2.createAnimatedNode(9);
+    assert.deepEqual(finishCalls, ['start', 'finish', 'start', ['create', 9], 'finish']);
+  }
+
+  // Defensive fallback: missing startOperationBatch / finishOperationBatch passes through unchanged
+  for (const partial of [
+    {createAnimatedNode: tag => tag * 2},
+    {startOperationBatch() {}, createAnimatedNode: tag => tag * 2},
+    {finishOperationBatch() {}, createAnimatedNode: tag => tag * 2},
+    undefined,
+    null,
+  ]) {
+    const env = bootDriver({platform: 'ios', nativeAnimatedModule: partial});
+    if (partial) {
+      const mod = env.sandbox.__turboModuleProxy('NativeAnimatedTurboModule');
+      assert.equal(mod.createAnimatedNode(3), 6);
+    } else {
+      assert.equal(env.sandbox.__turboModuleProxy('NativeAnimatedTurboModule'), null);
+    }
+  }
 }
 
 console.log('ok  rn-contracts');
