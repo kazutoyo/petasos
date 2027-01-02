@@ -39,6 +39,10 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs && node test/mcp.mjs",
+    "test:quality": "vitest run --config vitest.config.mjs",
+    "test:oracles": "vitest run --config vitest.config.mjs test/quality/oracles.test.mjs",
+    "test:mutations": "mutator",
+    "test:mutations:diff": "mutator --since \"${MUTATOR_BASE:-origin/main}\"",
     "test:regression": "node test/regression-comparison.mjs && node adapters/e2e/regression/run.mjs",
     "test:device": "node adapters/e2e/regression/compare.mjs",
     "test:libraries": "REGRESSION_LIBRARIES=1 node adapters/e2e/regression/run.mjs",
@@ -50,12 +54,16 @@
   },
   "devDependencies": {
     "@e2e-dev/core": "0.26.1",
+    "@mizchi/mutator": "0.5.15",
+    "@tanstack/oracles": "0.0.11",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "e2e": "0.26.1",
+    "fast-check": "4.11.1",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vitest": "4.1.12"
   },
   "peerDependenciesMeta": {
     "e2e": {
