@@ -8,8 +8,85 @@
   if (!host) return;
   const write = (module, method, count = 1) => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-call', module, method, count}));
   const writeOverflow = count => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-call', overflow: count}));
+  const writeContract = (module, method, shape) => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-contract', module, method, shape}));
   const pendingCounts = new Map();
-  let enabled = false, pendingOverflow = 0;
+  const pendingShapes = new Map();
+  const sentShapes = new Map();
+  let enabled = false, contractsEnabled = false, pendingOverflow = 0;
+  let allowedValues = new Set();
+
+  function mergeShapes(shapes) {
+    const unique = [];
+    const seen = new Set();
+    for (let i = 0; i < shapes.length; i++) {
+      const s = shapes[i];
+      const key = JSON.stringify(s);
+      if (!seen.has(key)) { seen.add(key); unique.push(s); }
+    }
+    return unique.length === 1 ? unique[0] : {kind: 'union', variants: unique};
+  }
+  function shapeOf(value, allowValues, maxDepth, seen) {
+    if (value === null) return {kind: 'null'};
+    if (value === undefined) return {kind: 'undefined'};
+    if (value instanceof Error) {
+      const out = {kind: 'error', name: value.name || 'Error'};
+      if (value.code != null) out.code = String(value.code);
+      return out;
+    }
+    const t = typeof value;
+    if (t === 'boolean') return allowValues ? {kind: 'boolean', value} : {kind: 'boolean'};
+    if (t === 'number') return allowValues ? {kind: 'number', value} : {kind: 'number'};
+    if (t === 'string') return allowValues ? {kind: 'string', value} : {kind: 'string'};
+    if (t === 'function') return {kind: 'function'};
+    if (t !== 'object' || maxDepth <= 0) return {kind: 'unknown'};
+    if (seen.has(value)) return {kind: 'unknown'};
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        if (!value.length) return {kind: 'array', items: {kind: 'unknown'}};
+        const limit = Math.min(value.length, 32);
+        const items = [];
+        for (let i = 0; i < limit; i++) items.push(shapeOf(value[i], allowValues, maxDepth - 1, seen));
+        return {kind: 'array', items: mergeShapes(items)};
+      }
+      const keys = {};
+      const names = Object.keys(value).sort();
+      const limit = Math.min(names.length, 64);
+      for (let i = 0; i < limit; i++) {
+        const k = names[i];
+        keys[k] = shapeOf(value[k], allowValues, maxDepth - 1, seen);
+      }
+      return {kind: 'object', keys};
+    } catch {
+      return {kind: 'unknown'};
+    } finally {
+      seen.delete(value);
+    }
+  }
+  function noteContract(module, method, result, isError, error) {
+    module = module.slice(0, 200);
+    method = method.slice(0, 200);
+    const key = module + '\0' + method;
+    if (!contractsEnabled) {
+      if (enabled) return;
+      if (pendingShapes.size < 512 && !pendingShapes.has(key)) {
+        const shape = isError
+          ? shapeOf(error instanceof Error ? error : new Error(String(error)), false, 6, new Set())
+          : shapeOf(result, false, 6, new Set());
+        pendingShapes.set(key, shape);
+      }
+      return;
+    }
+    const keepValue = allowedValues.has(`${module}.${method}`);
+    const shape = isError
+      ? shapeOf(error instanceof Error ? error : new Error(String(error)), keepValue, 6, new Set())
+      : shapeOf(result, keepValue, 6, new Set());
+    const serialized = JSON.stringify(shape);
+    if (sentShapes.get(key) === serialized) return;
+    if (!sentShapes.has(key) && sentShapes.size >= 512) return;
+    sentShapes.set(key, serialized);
+    writeContract(module, method, shape);
+  }
   function note(module, method) {
     module = module.slice(0, 200);
     method = method.slice(0, 200);
@@ -30,6 +107,21 @@
     if (pendingOverflow) writeOverflow(pendingOverflow);
     pendingOverflow = 0;
   }
+  function enableContracts(config) {
+    if (contractsEnabled) return;
+    contractsEnabled = true;
+    const list = Array.isArray(config?.allowValues) ? config.allowValues : [];
+    allowedValues = new Set(list.filter(v => typeof v === 'string'));
+    for (const [key, shape] of pendingShapes) {
+      if (sentShapes.size >= 512) break;
+      const separator = key.indexOf('\0');
+      const module = key.slice(0, separator);
+      const method = key.slice(separator + 1);
+      sentShapes.set(key, JSON.stringify(shape));
+      writeContract(module, method, shape);
+    }
+    pendingShapes.clear();
+  }
 
   // React Native assigns RN$AppRegistry while the bundle loads, before the driver's launch command uses it.
   // Intercepting that assignment is the only launch-argument channel available outside driver.js.
@@ -40,11 +132,23 @@
       Object.defineProperty(registry, '__petasosDiagnosticsPatched', {value: true});
       registry.runApplication = function (key, options, ...rest) {
         const initialProps = options?.initialProps;
-        if (initialProps && typeof initialProps === 'object' && initialProps.__petasosDiagnostics === true) {
-          enable();
-          const cleaned = {...initialProps};
-          delete cleaned.__petasosDiagnostics;
-          options = {...options, initialProps: cleaned};
+        if (initialProps && typeof initialProps === 'object') {
+          let cleaned = null;
+          if (initialProps.__petasosDiagnostics === true) {
+            enable();
+            cleaned = {...initialProps};
+            delete cleaned.__petasosDiagnostics;
+          }
+          if (initialProps.__petasosContracts && typeof initialProps.__petasosContracts === 'object') {
+            enableContracts(initialProps.__petasosContracts);
+            cleaned ??= {...initialProps};
+            delete cleaned.__petasosContracts;
+          } else {
+            pendingShapes.clear();
+          }
+          if (cleaned) options = {...options, initialProps: cleaned};
+        } else {
+          pendingShapes.clear();
         }
         return runApplication.call(this, key, options, ...rest);
       };
@@ -79,7 +183,23 @@
         const wrapped = new Proxy(value, {
           apply(fn, thisArg, args) {
             note(name, key);
-            return Reflect.apply(fn, thisArg, args);
+            if (!contractsEnabled && enabled) return Reflect.apply(fn, thisArg, args);
+            let result;
+            try {
+              result = Reflect.apply(fn, thisArg, args);
+            } catch (error) {
+              try { noteContract(name, key, undefined, true, error); } catch {}
+              throw error;
+            }
+            if (result && (typeof result === 'object' || typeof result === 'function') && typeof result.then === 'function') {
+              result.then(
+                resolved => { try { noteContract(name, key, resolved, false); } catch {} },
+                error => { try { noteContract(name, key, undefined, true, error); } catch {} },
+              );
+            } else {
+              try { noteContract(name, key, result, false); } catch {}
+            }
+            return result;
           },
           construct(fn, args, newTarget) {
             note(name, key);

@@ -1,6 +1,7 @@
 // Session-only diagnostics: bounded console and network history, deterministic network overrides,
 // and privacy-safe native invocation counts. This module never records request headers or bodies.
 import {STATUS_CODES} from 'node:http';
+import {evaluateCoverageContracts} from './contract.mjs';
 import {answer as answerNetwork} from './network.mjs';
 import {redactFillValues} from './open-actions.mjs';
 
@@ -56,14 +57,16 @@ const integer = (raw, name, minimum, maximum) => {
 
 /**
  * Create the diagnostics state for one runner. Nothing in this object is shared with another run.
- * @param {{secrets?: Iterable<string>}} [options]
+ * @param {{secrets?: Iterable<string>, contracts?: {entries: import('./types.d.ts').ContractEntry[], allowValues?: string[], file?: string} | null}} [options]
  */
-export function createSessionDiagnostics({secrets = []} = {}) {
+export function createSessionDiagnostics({secrets = [], contracts = null} = {}) {
   const logs = [];
   const requests = [];
   const activeRequests = new Map();
   const nativeCounts = new Map();
   const nativeModules = new Set();
+  /** @type {Map<string, import('./types.d.ts').ContractEntry>} */
+  const observedContracts = new Map();
   const controlledErrors = new Set();
   /** @type {{offline: boolean, delayMs: number, failStatus: number | null}} */
   const overrides = {offline: false, delayMs: 0, failStatus: null};
@@ -153,6 +156,16 @@ export function createSessionDiagnostics({secrets = []} = {}) {
     else nativeDropped += count;
   }
 
+  function recordNativeContract(message) {
+    if (typeof message.module !== 'string' || typeof message.method !== 'string') return;
+    if (!message.shape || typeof message.shape !== 'object' || Array.isArray(message.shape)) return;
+    const module = message.module.slice(0, NAME_LIMIT);
+    const method = message.method.slice(0, NAME_LIMIT);
+    const name = `${module}.${method}`;
+    if (!observedContracts.has(name) && observedContracts.size >= NATIVE_METHOD_LIMIT) return;
+    observedContracts.set(name, {module, method, source: 'simplified', shape: message.shape});
+  }
+
   const copyOverrides = () => ({offline: overrides.offline, delayMs: overrides.delayMs, failStatus: overrides.failStatus});
   const copyRequest = entry => Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined));
   const logsSnapshot = () => ({
@@ -221,20 +234,30 @@ export function createSessionDiagnostics({secrets = []} = {}) {
   }
 
   async function nativeCommand(args, call) {
-    const usage = 'Expected native calls|missing|coverage';
+    const usage = 'Expected native calls|missing|coverage|contracts';
     const [action, extra] = args;
     if (!action || extra !== undefined) throw new Error(usage);
     if (action === 'calls') return nativeSnapshot();
+    if (action === 'contracts') {
+      const entries = [...observedContracts.values()].sort((a, b) => `${a.module}.${a.method}`.localeCompare(`${b.module}.${b.method}`));
+      return {
+        entries,
+        attached: contracts ? {file: contracts.file ?? null, count: contracts.entries.length} : null,
+      };
+    }
     if (!['missing', 'coverage'].includes(action)) throw new Error(usage);
     const report = await nativeReport(call);
     if (action === 'missing') return report;
     const calls = nativeSnapshot();
+    const verification = contracts
+      ? evaluateCoverageContracts(contracts.entries, [...observedContracts.values()], nativeCounts.keys(), {file: contracts.file})
+      : {
+          status: 'unknown',
+          evidence: 'none',
+          reason: 'No device-recorded native contract comparison is attached to this session.',
+        };
     return {
-      verification: {
-        status: 'unknown',
-        evidence: 'none',
-        reason: 'No device-recorded native contract comparison is attached to this session.',
-      },
+      verification,
       coverage: {
         modules: nativeModules.size,
         methods: calls.calls.length,
@@ -264,6 +287,7 @@ export function createSessionDiagnostics({secrets = []} = {}) {
     handle,
     recordConsole,
     recordNativeCall,
+    recordNativeContract,
     /** Offline failures are intentional simulation, not unanswered application mocks. */
     controlledError(id) {
       const yes = controlledErrors.has(id);

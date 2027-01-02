@@ -48,6 +48,12 @@ assert.throws(() => parseClockTime('not a date'), /ISO-8601/);
   busyState.timers.delayedJobs.count = 0;
   busyState.animations.moving.count = 1;
   assert.equal((await activity(async () => busyState)).busy, true);
+  busyState.animations.moving.count = 0;
+  busyState.timers.nativeQueue = {status: 'observed', count: 1, nextInMs: 64};
+  assert.equal((await activity(async () => busyState)).busy, true);
+  busyState.timers.nativeQueue = {status: 'observed', count: 0, nextInMs: null};
+  busyState.animations.other = {status: 'observed', count: 1, nextInMs: 16};
+  assert.equal((await activity(async () => busyState)).busy, true);
 }
 
 const root = resolve(import.meta.dirname, '..');
@@ -111,8 +117,12 @@ try {
     assert.equal(firstActivity.animations.moving.count, 0);
     assert.equal(firstActivity.timers.delayedJobs.count, 1);
     assert.equal(firstActivity.timers.delayedJobs.nextInMs, 600);
-    assert.equal(firstActivity.timers.nativeQueue.status, 'unknown');
-    assert.equal(firstActivity.animations.other.status, 'unknown');
+    assert.equal(firstActivity.timers.nativeQueue.status, 'observed');
+    assert.equal(firstActivity.timers.nativeQueue.count, 2);
+    assert.equal(firstActivity.timers.nativeQueue.nextInMs, 64);
+    assert.equal(firstActivity.animations.other.status, 'observed');
+    assert.equal(firstActivity.animations.other.count, 0);
+    assert.equal(firstActivity.animations.other.nextInMs, null);
     JSON.parse(JSON.stringify(firstActivity));
 
     const frozen = replies[3].value;
@@ -141,8 +151,90 @@ try {
     assert.deepEqual(replies[15].value.expo.map(e => e[0]), ['start', 'frozenProbe', 'job', 'timer']);
     const lastActivity = replies[16].value;
     assert.equal(lastActivity.timers.delayedJobs.count, 0);
+    assert.equal(lastActivity.timers.nativeQueue.status, 'observed');
+    assert.equal(lastActivity.timers.nativeQueue.count, 0);
+    assert.equal(lastActivity.timers.nativeQueue.nextInMs, null);
     assert.equal(lastActivity.animations.moving.count, 0);
+    assert.equal(lastActivity.animations.other.status, 'observed');
+    assert.equal(lastActivity.animations.other.count, 0);
+    assert.equal(lastActivity.animations.other.nextInMs, null);
     console.log('PASS', platform, 'session clock and activity');
+  }
+
+  // Dedicated host check for timer cancel/interval, rAF, NativeAnimatedModule, and animationSources.
+  function queueApp() {
+    const p = globalThis.__petasos;
+    globalThis.performance ??= {now: () => p.now()};
+    const events = p.expo = [];
+    const cancelled = setTimeout(() => events.push('shouldNotFire'), 500);
+    clearTimeout(cancelled);
+    const interval = setInterval(() => events.push('tick'), 64);
+    p.stopTestInterval = () => clearInterval(interval);
+    setTimeout(() => events.push('oneshot'), 32);
+    const rafCancelled = requestAnimationFrame(() => events.push('rafCancelled'));
+    cancelAnimationFrame(rafCancelled);
+    requestAnimationFrame(() => events.push('rafFired'));
+    const animated = globalThis.__turboModuleProxy('NativeAnimatedTurboModule') ?? globalThis.__turboModuleProxy('NativeAnimatedModule');
+    if (animated?.startAnimatingNode) {
+      animated.startAnimatingNode(101, 1, {type: 'timing', toValue: 1, duration: 100}, () => events.push('animDone'));
+      animated.startAnimatingNode(102, 1, {type: 'timing', toValue: 1, duration: 100}, () => events.push('animStopped'));
+      p.stopAnim = () => animated.stopAnimation(102);
+      p.hasNativeAnimated = true;
+    } else {
+      p.hasNativeAnimated = false;
+    }
+    let extraCount = 2;
+    (p.animationSources ??= []).push(() => ({count: extraCount, nextInMs: extraCount ? 16 : null}));
+    p.clearExtra = () => { extraCount = 0; };
+  }
+  const queueScript = join(dir, 'queue.js'), queuePacked = join(dir, 'queue.hbc');
+  writeFileSync(queueScript, '(' + queueApp + ')();');
+  for (const platform of ['ios', 'android']) {
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, queueScript, queuePacked]);
+    const steps = [
+      ['activity'],
+      ['advance', {ms: 16}],
+      ['activity'],
+      ['advance', {ms: 16}],
+      ['activity'],
+      ['advance', {ms: 32}],
+      ['activity'],
+      ['report'],
+    ];
+    const input = steps.map(args => {
+      const source = '$$petasos(...' + JSON.stringify(args) + ')';
+      return Buffer.byteLength(source) + '\n' + source;
+    }).join('');
+    const out = execFileSync(tester, ['--bundlePath', queuePacked, '--interactive', '--minLogLevel', 'error'], {
+      input,
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    const replies = out.trim().split('\n').map(line => JSON.parse(line)).filter(m => m.type === 'lc');
+    assert.equal(replies.length, steps.length, out);
+    assert.ok(replies.every(r => r.ok), out);
+    const a0 = replies[0].value;
+    assert.equal(a0.timers.nativeQueue.status, 'observed');
+    assert.equal(a0.timers.nativeQueue.count, 2); // interval + oneshot timeout (cancelled excluded)
+    assert.equal(a0.timers.nativeQueue.nextInMs, 32);
+    assert.equal(a0.animations.other.status, 'observed');
+    assert.ok(a0.animations.other.count >= 3, JSON.stringify(a0)); // rAF + animationSources(2) (+ optional NativeAnimated)
+    const a1 = replies[2].value;
+    assert.equal(a1.timers.nativeQueue.count, 2);
+    assert.equal(a1.timers.nativeQueue.nextInMs, 16);
+    assert.equal(a1.animations.other.count, a0.animations.other.count - 1); // rAF fired and cleared
+    const a2 = replies[4].value;
+    assert.equal(a2.timers.nativeQueue.count, 1); // one-shot timeout was removed
+    assert.equal(a2.timers.nativeQueue.nextInMs, 32);
+    const a3 = replies[6].value;
+    assert.equal(a3.timers.nativeQueue.count, 1); // interval rescheduled after firing
+    assert.equal(a3.timers.nativeQueue.nextInMs, 64);
+    assert.ok(replies[7].value.expo.includes('oneshot'));
+    assert.ok(replies[7].value.expo.includes('tick'));
+    assert.ok(replies[7].value.expo.includes('rafFired'));
+    assert.ok(!replies[7].value.expo.includes('rafCancelled'));
+    assert.ok(!replies[7].value.expo.includes('shouldNotFire'));
+    console.log('PASS', platform, 'timer and animation queue observation');
   }
   console.log('ok  session-clock');
 } finally {

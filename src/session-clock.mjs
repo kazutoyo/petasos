@@ -57,6 +57,8 @@ export async function activity(call) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('The host returned no activity state');
   const count = value => Number.isFinite(value) && value > 0 ? value : 0;
   const moving = count(state?.animations?.moving?.count);
+  const otherAnimations = count(state?.animations?.other?.count);
   const delayedJobs = count(state?.timers?.delayedJobs?.count);
-  return {...state, busy: moving + delayedJobs > 0};
+  const nativeTimers = count(state?.timers?.nativeQueue?.count);
+  return {...state, busy: moving + otherAnimations + delayedJobs + nativeTimers > 0};
 }

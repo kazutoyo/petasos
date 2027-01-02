@@ -341,17 +341,22 @@ for (const platform of ['ios', 'android']) {
 
     const ret = mod.createAnimatedNode(1, {type: 'value'});
     assert.equal(ret, 'created');
-    const cb = () => {};
+    let cbResult = null;
+    const cb = res => { cbResult = res; };
     mod.startAnimatingNode(10, 1, {type: 'timing'}, cb);
 
-    assert.deepEqual(calls, [
+    assert.equal(calls.length, 6);
+    assert.deepEqual(calls.slice(0, 4), [
       ['startOperationBatch'],
       ['createAnimatedNode', 1, {type: 'value'}],
       ['finishOperationBatch'],
       ['startOperationBatch'],
-      ['startAnimatingNode', 10, 1, {type: 'timing'}, cb],
-      ['finishOperationBatch'],
     ]);
+    assert.deepEqual(calls[4].slice(0, 4), ['startAnimatingNode', 10, 1, {type: 'timing'}]);
+    assert.equal(typeof calls[4][4], 'function');
+    calls[4][4]({finished: true});
+    assert.deepEqual(cbResult, {finished: true});
+    assert.deepEqual(calls[5], ['finishOperationBatch']);
     assert.equal(mod.someProp, 42);
     // Function identity caching
     assert.equal(mod.createAnimatedNode, mod.createAnimatedNode);

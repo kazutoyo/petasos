@@ -7,7 +7,7 @@ import {resolveModules} from './resolve-modules.mjs';
 
 const usage = `usage: petasos <command>
 
-  serve [open options] [--session name] [--output full|diff|interactive|none]
+  serve [open options] [--session name] [--output full|diff|interactive|none] [--contracts <file.json>]
                            keep the app open in this terminal and print a semantic snapshot
   diff snapshot [-i] [--json] [--session name]
                            show changes since serve, snapshot or the last diff
@@ -35,8 +35,8 @@ const usage = `usage: petasos <command>
   logs [--json]            print warnings and errors from the running session
   network list|offline|reset|delay <ms>|fail <status> [--json]
                            inspect or control session network traffic
-  native calls|missing|coverage [--json]
-                           inspect native module use and mock coverage
+  native calls|missing|coverage|contracts [--json]
+                           inspect native module use, mock coverage and contract verification
   clock [status]|freeze|resume|set <iso|ms>|skip <duration> [--json]
                            inspect or control the wall clock
   record|replay|export|forms|fill-form|batch ...
@@ -150,9 +150,9 @@ const commands = {
     const json = args.includes('--json');
     const [expectedPath, actualPath, extra] = args.filter(a => a !== '--json');
     if (!expectedPath || !actualPath || extra) throw new Error('usage: petasos verify-contracts <expected.json> <actual.json> [--json]');
-    const {compareContracts} = await import('./contract.mjs');
-    const expected = JSON.parse(readFileSync(resolve(expectedPath), 'utf8'));
-    const actual = JSON.parse(readFileSync(resolve(actualPath), 'utf8'));
+    const {compareContracts, parseContracts} = await import('./contract.mjs');
+    const expected = parseContracts(JSON.parse(readFileSync(resolve(expectedPath), 'utf8'))).entries;
+    const actual = parseContracts(JSON.parse(readFileSync(resolve(actualPath), 'utf8'))).entries;
     const result = compareContracts(expected, actual);
     if (json) {
       console.log(JSON.stringify(result, null, 2));

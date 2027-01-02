@@ -14,6 +14,7 @@ petasos network reset [--json]
 petasos native calls [--json]
 petasos native missing [--json]
 petasos native coverage [--json]
+petasos native contracts [--json]
 ```
 
 All output is JSON-serializable. In text output the session layer may format it; `--json` returns the object unchanged.
@@ -114,14 +115,40 @@ Only module names, method names and counts cross the host boundary. Arguments, r
 
 ## Native coverage and verification
 
+Start a session with `--contracts <file.json>` to attach a contract file for live verification:
+
+```text
+petasos serve --contracts contracts/device.json
+```
+
+The file may be a JSON array of `ContractEntry` objects or an envelope `{version?: 1, allowValues?: string[], entries: ContractEntry[]}`. It is validated eagerly before the app starts. When attached, the host emits privacy-safe `native-contract` shapes for invoked module mocks (stripping raw values except for entries listed in `allowValues` or containing literal expected values in the contract). Without `--contracts`, no `native-contract` events are emitted.
+
+`native contracts` returns the observed runtime shapes alongside the attached contract metadata:
+
+```json
+{
+  "entries": [
+    {"module": "ExpoDevice", "method": "osName", "source": "simplified", "shape": {"kind": "string", "value": "iOS"}}
+  ],
+  "attached": {"file": "/abs/path/to/device.json", "count": 1}
+}
+```
+
 `native coverage` returns invocation coverage plus an explicit verification object:
 
 ```json
 {
   "verification": {
-    "status": "unknown",
-    "evidence": "none",
-    "reason": "No device-recorded native contract comparison is attached to this session."
+    "status": "verified",
+    "evidence": "device-contract",
+    "reason": "All 1 observed session native call(s) matched device-recorded contracts.",
+    "file": "/abs/path/to/device.json",
+    "checked": 1,
+    "matched": 1,
+    "deviceMatched": 1,
+    "mismatches": [],
+    "unverifiedCalls": [],
+    "sources": {"device": 1, "native-source": 0, "simplified": 0}
   },
   "coverage": {
     "modules": 2,
@@ -134,7 +161,14 @@ Only module names, method names and counts cross the host boundary. Arguments, r
 }
 ```
 
-The status is `unknown` unless device-recorded contract evidence is actually attached to the session. Petasos does not infer verification from the fact that a call was counted, a mock exists or a library is listed as tested. The existing `petasos verify-contracts` command can compare externally recorded contract files, but those files are not automatically attached to an interactive session.
+Verification states:
+
+- `verified`: at least one observed session call matched a `source: "device"` entry, with no mismatches and no unverified calls.
+- `partial`: at least one observed call matched a `source: "device"` entry, with no mismatches, but other observed calls lacked device-recorded evidence (`unverifiedCalls`).
+- `mismatch`: one or more observed call shapes differed from the attached contract (`mismatches`). `evidence` is `"device-contract"` if the file contains device entries, or `"contract"` otherwise.
+- `unknown`: no contract is attached (`evidence: "none"`), the attached file has no `source: "device"` entries (`evidence: "none"`), or no observed session call matched a device entry (`evidence: "device-contract"`).
+
+`sources` counts checked entries by provenance (`device`, `native-source`, `simplified`). Only `source: "device"` entries count as device verification evidence. Petasos does not infer verification from the fact that a call was counted, a mock exists or a library is listed as tested. `petasos verify-contracts <expected.json> <actual.json>` remains available for offline comparison and accepts both array and envelope contract files.
 
 ## Instrumentation limitations
 

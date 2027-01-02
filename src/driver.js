@@ -104,6 +104,144 @@
     else wallBase += ms;
   };
   const clockStatus = () => ({wallMs: wallNow(), iso: new RealDate(wallNow()).toISOString(), frozen: frozenWall != null, monotonicMs: now});
+  const animationSources = (petasos.animationSources ??= []);
+  const pendingTimers = new Map();
+  const pendingRaf = new Map();
+  const activeNativeAnimations = new Set();
+  let timersInstrumented = false;
+  let rafInstrumented = false;
+  let nativeAnimatedInstrumented = false;
+  let timerCallDepth = 0;
+  let rafCallDepth = 0;
+  const isTimerId = id => id !== undefined && id !== null;
+  function instrumentGlobal(name, wrap) {
+    const desc = Object.getOwnPropertyDescriptor(globalThis, name);
+    if (desc && !desc.configurable) {
+      if (typeof desc.value === 'function') globalThis[name] = wrap(desc.value);
+      return;
+    }
+    let current = typeof desc?.value === 'function' ? wrap(desc.value) : desc?.value;
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      enumerable: desc?.enumerable ?? true,
+      get() { return current; },
+      set(value) { current = typeof value === 'function' ? wrap(value) : value; },
+    });
+  }
+  function wrapSetTimer(fn, isInterval) {
+    timersInstrumented = true;
+    return function (...args) {
+      if (timerCallDepth > 0) return fn.apply(this, args);
+      const [callback, delay] = args;
+      const hasCallback = typeof callback === 'function';
+      const rawDelay = Number(delay);
+      const delayMs = Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 0;
+      let id;
+      let settled = false;
+      const onFire = hasCallback ? function (...cbArgs) {
+        if (isInterval) {
+          if (isTimerId(id) && pendingTimers.has(id)) pendingTimers.set(id, {at: now + delayMs, interval: delayMs});
+        } else {
+          settled = true;
+          if (isTimerId(id)) pendingTimers.delete(id);
+        }
+        return callback.apply(this, cbArgs);
+      } : callback;
+      const callArgs = hasCallback ? [onFire, delay, ...args.slice(2)] : args;
+      timerCallDepth++;
+      try {
+        id = fn.apply(this, callArgs);
+      } finally {
+        timerCallDepth--;
+      }
+      if (hasCallback && isTimerId(id) && !settled) {
+        pendingTimers.set(id, {at: now + delayMs, interval: isInterval ? delayMs : null});
+      }
+      return id;
+    };
+  }
+  function wrapClearTimer(fn) {
+    return function (...args) {
+      const [id] = args;
+      if (isTimerId(id)) pendingTimers.delete(id);
+      return fn.apply(this, args);
+    };
+  }
+  function wrapRaf(fn) {
+    rafInstrumented = true;
+    return function (...args) {
+      if (rafCallDepth > 0) return fn.apply(this, args);
+      const [callback] = args;
+      const hasCallback = typeof callback === 'function';
+      let id;
+      let settled = false;
+      const onFrame = hasCallback ? function (...cbArgs) {
+        settled = true;
+        if (isTimerId(id)) pendingRaf.delete(id);
+        return callback.apply(this, cbArgs);
+      } : callback;
+      const callArgs = hasCallback ? [onFrame, ...args.slice(1)] : args;
+      rafCallDepth++;
+      try {
+        id = fn.apply(this, callArgs);
+      } finally {
+        rafCallDepth--;
+      }
+      if (hasCallback && isTimerId(id) && !settled) {
+        pendingRaf.set(id, {at: now + FRAME});
+      }
+      return id;
+    };
+  }
+  function wrapCancelRaf(fn) {
+    return function (...args) {
+      const [id] = args;
+      if (isTimerId(id)) pendingRaf.delete(id);
+      return fn.apply(this, args);
+    };
+  }
+  const wrappedNativeAnimatedCache = new WeakMap();
+  function wrapNativeAnimated(target) {
+    if (!target || typeof target !== 'object') return target;
+    if (wrappedNativeAnimatedCache.has(target)) return wrappedNativeAnimatedCache.get(target);
+    nativeAnimatedInstrumented = true;
+    const cache = Object.create(null);
+    const proxy = new Proxy(target, {
+      get(t, key) {
+        if (typeof key === 'string' && key in cache) return cache[key];
+        const value = Reflect.get(t, key, t);
+        if (typeof value !== 'function') return value;
+        let wrapped;
+        if (key === 'startAnimatingNode') {
+          wrapped = function (animationId, nodeTag, animConfig, endCallback, ...rest) {
+            const hasId = animationId !== undefined && animationId !== null;
+            if (hasId) activeNativeAnimations.add(animationId);
+            const wrappedEnd = typeof endCallback === 'function' ? function (...cbArgs) {
+              if (hasId) activeNativeAnimations.delete(animationId);
+              return endCallback.apply(this, cbArgs);
+            } : endCallback;
+            try {
+              return value.call(t, animationId, nodeTag, animConfig, wrappedEnd, ...rest);
+            } catch (err) {
+              if (hasId) activeNativeAnimations.delete(animationId);
+              throw err;
+            }
+          };
+        } else if (key === 'stopAnimation') {
+          wrapped = function (animationId, ...rest) {
+            if (animationId !== undefined && animationId !== null) activeNativeAnimations.delete(animationId);
+            return value.call(t, animationId, ...rest);
+          };
+        } else {
+          wrapped = (...args) => value.apply(t, args);
+        }
+        if (typeof key === 'string') cache[key] = wrapped;
+        return wrapped;
+      },
+    });
+    wrappedNativeAnimatedCache.set(target, proxy);
+    return proxy;
+  }
   function activitySnapshot() {
     const movingRuns = new Set(moving.values());
     let movingFrames = 0, nextMove = null, nextJob = null;
@@ -115,20 +253,62 @@
         if (nextMove == null || inMs < nextMove) nextMove = inMs;
       }
     }
+    let otherAnimations;
+    if (rafInstrumented || nativeAnimatedInstrumented || animationSources.length > 0) {
+      let otherCount = pendingRaf.size + activeNativeAnimations.size;
+      let nextOther = null;
+      for (const raf of pendingRaf.values()) {
+        const inMs = Math.max(0, raf.at - now);
+        if (nextOther == null || inMs < nextOther) nextOther = inMs;
+      }
+      if (activeNativeAnimations.size > 0 && (nextOther == null || FRAME < nextOther)) nextOther = FRAME;
+      for (const source of animationSources) {
+        if (typeof source !== 'function') continue;
+        const result = source();
+        if (typeof result === 'number') {
+          if (Number.isFinite(result) && result > 0) otherCount += result;
+        } else if (result && typeof result === 'object') {
+          if (Number.isFinite(result.count) && result.count > 0) otherCount += result.count;
+          if (Number.isFinite(result.nextInMs) && result.nextInMs >= 0 && (nextOther == null || result.nextInMs < nextOther)) {
+            nextOther = result.nextInMs;
+          }
+        }
+      }
+      otherAnimations = {status: 'observed', count: otherCount, nextInMs: nextOther};
+    } else {
+      otherAnimations = {status: 'unknown', count: null, nextInMs: null};
+    }
+    let nativeQueue;
+    if (timersInstrumented) {
+      let nextTimer = null;
+      for (const timer of pendingTimers.values()) {
+        const inMs = Math.max(0, timer.at - now);
+        if (nextTimer == null || inMs < nextTimer) nextTimer = inMs;
+      }
+      nativeQueue = {status: 'observed', count: pendingTimers.size, nextInMs: nextTimer};
+    } else {
+      nativeQueue = {status: 'unknown', count: null, nextInMs: null};
+    }
     return {
       monotonicMs: now,
       wallMs: wallNow(),
       animations: {
         moving: {count: moving.size, tags: [...moving.keys()], scheduledFrames: movingFrames, nextInMs: nextMove},
-        other: {status: 'unknown', count: null, nextInMs: null},
+        other: otherAnimations,
       },
       timers: {
         delayedJobs: {count: later.length, nextInMs: nextJob, movingFrames, unclassified: later.length - movingFrames},
-        nativeQueue: {status: 'unknown', count: null, nextInMs: null},
+        nativeQueue,
       },
     };
   }
   host.setTimerMockEnabled(true);
+  instrumentGlobal('setTimeout', fn => wrapSetTimer(fn, false));
+  instrumentGlobal('clearTimeout', wrapClearTimer);
+  instrumentGlobal('setInterval', fn => wrapSetTimer(fn, true));
+  instrumentGlobal('clearInterval', wrapClearTimer);
+  instrumentGlobal('requestAnimationFrame', wrapRaf);
+  instrumentGlobal('cancelAnimationFrame', wrapCancelRaf);
   const after = (ms, run) => later.push({at: now + ms, run});
   // Runtime tasks drain Hermes promise jobs before the next command.
   petasos.after = (ms, run) => after(ms, () => globalThis.nativeRuntimeScheduler.unstable_scheduleCallback(1, run));
@@ -365,8 +545,12 @@
       },
     });
   };
+  const wrappedNativeAnimated = nativeModules.NativeAnimatedModule ? wrapNativeAnimated(nativeModules.NativeAnimatedModule) : null;
+  if (wrappedNativeAnimated) modules.NativeAnimatedModule = wrappedNativeAnimated;
   if (ios) {
-    modules.NativeAnimatedTurboModule = wrapNativeAnimatedModule(nativeModules.NativeAnimatedModule); // the name on iOS
+    if (nativeModules.NativeAnimatedModule) {
+      modules.NativeAnimatedTurboModule = wrapNativeAnimated(wrapNativeAnimatedModule(nativeModules.NativeAnimatedModule)); // the name on iOS
+    }
     modules.PlatformConstants = {getConstants: () => ({reactNativeVersion, isTesting: false, osVersion: device.osVersion, systemName: device.osName, interfaceIdiom: /ipad/i.test(device.model ?? '') ? 'pad' : 'phone', forceTouchAvailable: false, isMacCatalyst: false})};
     modules.KeyboardObserver = emitterMethods;
     modules.LinkingManager = linking;
@@ -488,7 +672,7 @@
       },
     });
   };
-  const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx', 'NativeReactNativeFeatureFlagsCxx']); // these answer for themselves
+  const whole = new WeakMap(), complete = new Set(['NativePerformanceCxx', 'NativeReactNativeFeatureFlagsCxx', ...(wrappedNativeAnimated ? ['NativeAnimatedModule', 'NativeAnimatedTurboModule'] : [])]); // these answer for themselves
   const guarded = name => {
     const module = modules[name];
     if (!module || complete.has(name)) return module;
@@ -621,6 +805,30 @@
       ...(typeof source.columnNumber === 'number' && {columnNumber: source.columnNumber}),
     };
   }
+  const REACT_INTERNAL_FRAME_RE = /(?:\breactStackBottomFrame\b|\bfakeJSXCallSite\b|\bjsxDEV\b|\bjsxs?\b|\bcreateElement(?:WithValidation)?\b|\brenderWithHooks\b|\bbeginWork\b|\bperformUnitOfWork\b|node_modules\/(?:react|react-dom|react-reconciler|scheduler)\/|jsx-(?:dev-)?runtime|react\/cjs\/|Libraries\/Renderer\/)/;
+  function debugStackLocationOf(f) {
+    const raw = f?._debugStack;
+    const stack = typeof raw === 'string' ? raw : (raw && typeof raw.stack === 'string' ? raw.stack : null);
+    if (!stack) return null;
+    const lines = stack.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line || REACT_INTERNAL_FRAME_RE.test(line)) continue;
+      // Match V8/Hermes (`at fn (file:line:col)` / `at file:line:col`) and JSC (`fn@file:line:col`).
+      const match = /\(([^()]+):(\d+):(\d+)\)$/.exec(line)
+        ?? /^at\s+(\S+):(\d+):(\d+)$/.exec(line)
+        ?? /@([^@]+):(\d+):(\d+)$/.exec(line);
+      if (!match) continue;
+      const lineNumber = Number(match[2]);
+      const rawColumn = Number(match[3]);
+      if (!Number.isInteger(lineNumber) || lineNumber < 1 || !Number.isInteger(rawColumn) || rawColumn < 0) continue;
+      return {
+        lineNumber,
+        columnNumber: Math.max(0, rawColumn - 1),
+      };
+    }
+    return null;
+  }
   function fiberAncestry(f, limit = 32) {
     const ancestry = [];
     let current = f, truncated = false;
@@ -631,7 +839,12 @@
         try { entry.hostTag = String(tagOf(current)); } catch {}
       }
       const source = debugSourceOf(current);
-      if (source) entry.source = source;
+      if (source) {
+        entry.source = source;
+      } else {
+        const generated = debugStackLocationOf(current);
+        if (generated) entry.generatedSource = generated;
+      }
       ancestry.push(entry);
     }
     if (current) truncated = true;

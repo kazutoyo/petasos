@@ -4,10 +4,11 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join, dirname, resolve} from 'node:path';
 import {appVersions, requireHost} from './host.mjs';
 import {discoverAppFonts} from './app-fonts.mjs';
 import {resolveModules} from './resolve-modules.mjs';
+import {extractInlineSourceMap, sidecarPathFor} from './source-map.mjs';
 
 const usage = 'usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<dir>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]';
 /** @type {string | null} */
@@ -107,8 +108,23 @@ if (minified) {
 const scratch = mkdtempSync(join(tmpdir(), 'petasos-pack-'));
 const js = join(scratch, 'bundle.js');
 try {
-  writeFileSync(js, ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), appFonts: appFonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}', bundleSource].join('\n'));
+  const header = ['if (globalThis.__RUNTIME_KIND == null || globalThis.__RUNTIME_KIND === 1) {', `globalThis.__petasosConfig = ${JSON.stringify({platform, fonts: fonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), appFonts: appFonts.filter(f => existsSync(f.slice(f.indexOf('\n') + 1))), assets, versions, minified, modules: resolvedModules.ids})};`, ...prelude, '}'].join('\n');
+  const preludeLines = header.split('\n').length;
+  writeFileSync(js, header + '\n' + bundleSource);
   execFileSync(join(rn, 'private/react-native-fantom/build/hermesc/hermesc'), ['-w', '-emit-binary', optimize ? '-O' : '-O0', '-out', out, js], {stdio: 'inherit'});
+  const sidecar = sidecarPathFor(out);
+  const absBundle = resolve(bundle);
+  const adjacentMap = `${absBundle}.map`;
+  const extracted = !existsSync(adjacentMap) ? extractInlineSourceMap(bundleSource) : null;
+  if (existsSync(adjacentMap)) {
+    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, mapPath: adjacentMap}));
+  } else if (extracted?.type === 'inline') {
+    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, inlineMap: extracted.data}));
+  } else if (extracted?.type === 'file' && existsSync(resolve(dirname(absBundle), extracted.url))) {
+    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, mapPath: resolve(dirname(absBundle), extracted.url)}));
+  } else {
+    rmSync(sidecar, {force: true});
+  }
 } finally {
   rmSync(scratch, {recursive: true, force: true});
 }
