@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
+### Added
+- **e2e 0.27 beta support with automatic SPI detection**: `petasos/e2e` now detects `@e2e-dev/core` 0.25/0.26 vs 0.27+ automatically at runtime and in TypeScript declarations, implementing the new `provision` / `start` / `EngineRuntime.launch` / `EngineSessionHandle` lifecycle, `Blob`-based screenshots and videos, `ACTION_MAY_HAVE_COMMITTED` timeout translation, and `petasos({ app: { linkBase, permissions } })` configuration ([#73](https://github.com/kazutoyo/petasos/pull/73), [#64](https://github.com/kazutoyo/petasos/issues/64)).
+- Added **Pressing**, a standalone React Native record shop example app for Petasos sessions ([#71](https://github.com/kazutoyo/petasos/pull/71)).
+
+### Fixed
+- Exposed Android `UIManager.getConstants().AccessibilityEventTypes` (`typeViewFocused`, `typeWindowStateChanged`, `typeViewClicked`) at driver startup even when no custom native views are registered ([#74](https://github.com/kazutoyo/petasos/pull/74), [#65](https://github.com/kazutoyo/petasos/issues/65)).
+- Auto-batched unbatched iOS `NativeAnimatedTurboModule` operations so `Animated.timing` completion callbacks fire on older iOS bundles such as React Native 0.77.1 without nesting explicit batches on newer versions ([#74](https://github.com/kazutoyo/petasos/pull/74), [#67](https://github.com/kazutoyo/petasos/issues/67)).
+
+### Performance
+- Added a two-level screenshot cache (`captureVisibleState`) in the native host so staggered offscreen native animations that leave the visible viewport unchanged reuse the cached PNG instead of re-rasterizing and re-encoding every frame (`host-c2a26d6ef6b8`, [#75](https://github.com/kazutoyo/petasos/pull/75), [#66](https://github.com/kazutoyo/petasos/issues/66)).
+
 ## [0.6.0] - 2027-01-02
 
 ### Added
