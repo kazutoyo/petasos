@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."; dir=$(mktemp -d); name=petasos-clean-$$
 trap 'docker rm -f "$name" >/dev/null 2>&1; rm -rf "$dir"' EXIT
-npm pack --silent --pack-destination "$dir" >/dev/null; mv "$dir"/petasos-*.tgz "$dir/petasos.tgz"
+npm pack --pack-destination "$dir" >/dev/null; mv "$dir"/petasos-*.tgz "$dir/petasos.tgz"
 docker build -q -t petasos-clean - >/dev/null <<'IMAGE'
 FROM ubuntu:24.04
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates xz-utils >/dev/null
