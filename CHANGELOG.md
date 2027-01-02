@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-02
+
 ### Added
 - Explore React Native apps in named sessions with semantic snapshots, diffs, selectors, gestures, waits and an MCP bridge. Record and replay flows, inspect React commits and diagnose network and native calls ([#68](https://github.com/kazutoyo/petasos/pull/68)).
 - Check session behavior with TanStack Oracles and report mutation coverage for snapshot and clock logic.
+- Read the English and Japanese guides for AI agents, testing, debugging and CLI usage ([#70](https://github.com/kazutoyo/petasos/pull/70)).
+
+### Fixed
+- Prevent duplicate session launches and handle reloads during pending actions. Preserve literal selectors and recorded input values, keep visible controls accessible above the keyboard, and redact sensitive diagnostics before truncation ([#70](https://github.com/kazutoyo/petasos/pull/70)).
 
 ## [0.4.0] - 2027-01-01
 
@@ -73,6 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ImageLoader` TurboModule mock and remote image reload handling ([#23](https://github.com/kazutoyo/petasos/pull/23)).
 - `textDecorationLine` drawing and iOS Simplified Chinese fallback font ([#24](https://github.com/kazutoyo/petasos/pull/24)).
 
+[0.5.0]: https://github.com/kazutoyo/petasos/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kazutoyo/petasos/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kazutoyo/petasos/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/kazutoyo/petasos/compare/v0.2.0...v0.2.1
