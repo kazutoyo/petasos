@@ -132,6 +132,10 @@ npx skills add kazutoyo/petasos -y
 
 ### アプリを起動したまま操作する
 
+[デモアプリ Pressing](https://github.com/kazutoyo/petasos/tree/main/example/pressing) で、レコードを探してカートに追加し、画面の差分を確認できます。
+
+リポジトリの `example/pressing` で `npm ci`、`npm start` の順に実行します。起動後、別のターミナルで同じディレクトリを開き、`npm run demo` を実行してください。終了時は `npx petasos close` を使います。
+
 アプリのディレクトリで `npx petasos serve` を実行すると、最初の画面が Semantic Tree で表示され、アプリはそのまま起動し続けます。別のターミナルで同じディレクトリを開き、実際に表示された参照 ID を使って操作します。
 
 ```bash

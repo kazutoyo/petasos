@@ -132,6 +132,8 @@ The skills also cover filling in native modules from their source, and tell the 
 
 ### Explore a running app
 
+Try [Pressing, the record shop demo](https://github.com/kazutoyo/petasos/tree/main/example/pressing) to scroll to a record, tap it and inspect the bag diff.
+
 Run `npx petasos serve` in the app directory. It prints the first semantic tree and keeps the app running in that terminal. In another terminal in the same directory, use the refs shown for your app.
 
 ```bash
