@@ -1,4 +1,3 @@
-import type { EngineHandle } from '@e2e-dev/core/engine'
 import type { Network, SocketMode } from '../../src/network.mjs'
 import type { DeviceProfile } from '../../src/types.d.ts'
 
@@ -49,4 +48,60 @@ export interface Device {
   /** Answers the permission dialog that is open. */
   alert(action: 'accept' | 'dismiss'): Promise<void>
 }
-export function petasos(options?: PetasosOptions): EngineHandle<{ device: Device }, 'ios' | 'android', 'attempt'>
+
+type E2eEngineModule = typeof import('@e2e-dev/core/engine')
+type PetasosV1Return<H> = Omit<H, 'platform' | 'isolation' | 'e2e.engine.fixtures.v1'> & {
+  readonly platform: 'ios' | 'android'
+  readonly isolation: 'attempt'
+  readonly 'e2e.engine.fixtures.v1'?: { device: Device }
+}
+
+type PetasosV2Engine = {
+  readonly name: 'petasos'
+  readonly version: string
+  readonly platform: 'ios' | 'android'
+  appIdentity(options: { readonly projectRoot: string }): string
+  provision(options: { readonly projectRoot: string, readonly signal: AbortSignal }): Promise<{}>
+  start(options: { readonly projectRoot: string }): Promise<{
+    launch(options: {
+      readonly signal: AbortSignal
+      readonly onEvent?: (event: any) => void
+    }): Promise<{
+      readonly logs: true
+      observe(options: any, call: any): Promise<any>
+      locate(expression: any, call: any): Promise<readonly any[]>
+      measureViewportIntersection(ref: any, call: any): Promise<{ readonly intersects: boolean }>
+      readonly actions: { readonly kinds: readonly ('press' | 'tap' | 'doubleTap' | 'longPress' | 'focus' | 'blur' | 'clear' | 'scrollIntoView' | 'fill' | 'swipe')[] }
+      perform(ref: any, action: any, call: any): Promise<void>
+      readonly pointerActions: { readonly kinds: readonly ('tap' | 'swipe' | 'swipeTo')[] }
+      performAt(point: any, action: any, call: any): Promise<void>
+      readonly keyboard: {
+        type(options: any, call: any): Promise<void>
+        press(options: any, call: any): Promise<void>
+        dismiss(call: any): Promise<void>
+      }
+      navigate(options: any, call: any): Promise<void>
+      back(call: any): Promise<void>
+      openApp(options: unknown, call: any): Promise<void>
+      closeApp(call: any): Promise<void>
+      reset(call: any): Promise<void>
+      flush(call: any): Promise<void>
+      readonly artifacts: {
+        screenshot(options: any, call: any): Promise<Blob>
+        startVideo(call: any): Promise<void>
+        stopVideo(call: any): Promise<readonly { readonly data: Blob, readonly startedAt: string }[]>
+      }
+      extend(step: any, screen: any): { readonly context: { readonly device: Device } }
+      dispose(options: { readonly signal: AbortSignal }): Promise<void>
+    }>
+    dispose(options: { readonly signal: AbortSignal }): Promise<void>
+  }>
+}
+
+type PetasosEngine = 'ENGINE_SPI_VERSION' extends keyof E2eEngineModule
+  ? E2eEngineModule extends { defineEngine: (...args: any[]) => infer H }
+    ? PetasosV1Return<H>
+    : never
+  : PetasosV2Engine
+
+export function petasos(options?: PetasosOptions): PetasosEngine

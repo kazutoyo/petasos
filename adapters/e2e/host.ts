@@ -4,9 +4,19 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
+import { EngineError } from '@e2e-dev/core/engine'
 import { sockets } from '../../src/sockets.mjs'
 import { answer, streams, type Network, type SocketMode } from '../../src/network.mjs'
+
+export interface HostAttempt {
+  readonly signal: AbortSignal
+  appLog(entry: { source: 'console', level: 'info' | 'warning' | 'error', text: string }): void
+}
+
+export interface HostCallContext {
+  readonly signal: AbortSignal
+  readonly timeoutMs: number
+}
 
 type Reply =
   | { ok: true, value: unknown, unsupported?: string[], virtualMs?: number, inFlight?: number, pending?: number }
@@ -27,7 +37,7 @@ function saveImage(response: NetworkResponse): NetworkResponse {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void, websocket: SocketMode = 'none') {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: HostAttempt, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void, websocket: SocketMode = 'none') {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
@@ -183,7 +193,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   function request(
     command: string,
     arg: unknown,
-    context: EngineCleanupContext,
+    context: HostCallContext,
     { external = true, startTimerOnSend = false }: { external?: boolean, startTimerOnSend?: boolean } = {},
   ) {
     const requestId = profileFile ? randomUUID() : undefined
@@ -192,6 +202,12 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     const result = Promise.withResolvers<unknown>()
     let callerSettled = false
     const cancel = () => {
+      if (callerSettled) return
+      const reason = context.signal.aborted ? context.signal.reason : undefined
+      if (postLaunchExternal && !attempt.signal.aborted && reason instanceof EngineError && reason.code === 'OPERATION_TIMEOUT') {
+        expireCaller()
+        return
+      }
       callerSettled = true
       abort()
       result.reject(failure)
