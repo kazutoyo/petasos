@@ -22,7 +22,7 @@
     },
     "./contracts": {
       "types": "./src/contract.d.mts",
-      "default": "./src/contract.mjs"
+      "default": "./dist/src/contract.mjs"
     },
     "./package.json": "./package.json"
   },

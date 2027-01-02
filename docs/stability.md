@@ -31,7 +31,7 @@ The stdio MCP server exposed by `src/session-mcp.mts`:
 
 - **Tools (8)**: `snapshot`, `diff`, `press`, `fill`, `wait`, `scroll`, `find`, `advance`
 - **Strict `inputSchema`**: each tool declares `additionalProperties: false` and validates inputs against its documented schema
-- **Secret redaction**: `fill` values are redacted from tool responses and error messages
+- **Secret redaction**: `fill` values are redacted from the immediate `fill` tool response and error messages. Redaction does not persist across subsequent calls—later `snapshot` calls may expose non-secure filled text in node labels (secure text inputs remain masked).
 
 ### 4. Project & File Formats
 

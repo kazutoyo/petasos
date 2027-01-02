@@ -410,6 +410,11 @@ process.stdin.on('data', chunk => {
   const unknownRes = spawnSync(process.execPath, [cli, 'nonexistent-command'], {encoding: 'utf8'});
   assert.equal(unknownRes.status, 2);
   assert.match(unknownRes.stderr, /no command nonexistent-command/);
+
+  for (const args of [['verify-contracts'], ['doctor', '--bogus'], ['mcp', '--bogus']]) {
+    const res = spawnSync(process.execPath, [cli, ...args], {encoding: 'utf8'});
+    assert.equal(res.status, 2, `${args.join(' ')} exited ${res.status}: ${res.stderr}`);
+  }
 }
 
 console.log('ok  cli-ux');
