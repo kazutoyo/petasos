@@ -667,6 +667,207 @@
       fiber: fiberAncestry(f),
     };
   }
+  const VERIFY_INTERACTIVE_ROLES = new Set([
+    'button', 'link', 'tab', 'menuitem', 'switch', 'checkbox', 'radio', 'combobox', 'textbox', 'searchbox',
+  ]);
+  // Read-only mounted-tree diagnosis for reachability failures. Never mutates state, scrolls, focuses, or exposes secure/input values.
+  function diagnoseTarget({testId, label, role, any, limit = 5} = {}) {
+    for (const [k, v] of [['testId', testId], ['label', label], ['role', role], ['any', any]]) {
+      if (v !== undefined && typeof v !== 'string') fail('INVALID_ARGUMENT', `diagnoseTarget.${k} must be a string`);
+    }
+    if (testId === undefined && label === undefined && role === undefined && any === undefined) {
+      fail('INVALID_ARGUMENT', 'diagnoseTarget needs at least one of testId, label, role, or any');
+    }
+    const maxMatches = Math.max(1, Math.min(50, Math.trunc(Number(limit) || 5)));
+    if (!fiberRoot?.current) return {mounted: false, matchCount: 0, matches: []};
+    find(0);
+    const matched = [];
+    for (const f of byTag.values()) {
+      const control = controls.get(f), p = control?.props ?? propsOf(f);
+      const secure = isInput(f) && !!p.secureTextEntry;
+      const rawRole = roleOf(f, p);
+      const pressable = !!(control?.press || p.onStartShouldSetResponder || p.onPress);
+      const scrollable = isScroll(f);
+      const effectiveRole = scrollable ? 'scrollview' : rawRole === 'generic' && pressable ? 'pressable' : rawRole;
+      const interactive = VERIFY_INTERACTIVE_ROLES.has(effectiveRole) || pressable || scrollable;
+      const ownLabel = p.accessibilityLabel ?? p['aria-label'];
+      const text = secure ? undefined : (control?.text != null ? control.text : isText(f) ? textIn(f) : undefined);
+      const placeholder = isInput(f) ? p.placeholder : undefined;
+      const hasAccessible = p.accessible === true || isInput(f);
+      const computedName = ownLabel != null
+        ? ownLabel
+        : (!text && !isInput(f) && (hasAccessible || (!ios && givenRole(f, p) != null) || pressable) ? spoken(f) : undefined);
+      const displayLabel = ownLabel ?? text ?? placeholder ?? computedName;
+      if (testId !== undefined && p.testID !== testId) continue;
+      if (role !== undefined && effectiveRole !== role && rawRole !== role) continue;
+      if (label !== undefined && !(displayLabel === label || ownLabel === label || text === label || placeholder === label || computedName === label)) continue;
+      if (any !== undefined && !(p.testID === any || displayLabel === any || ownLabel === any || text === any || placeholder === any || computedName === any)) continue;
+      matched.push({f, interactive, effectiveRole});
+    }
+    const allowCollapse = testId === undefined && (
+      role === undefined || VERIFY_INTERACTIVE_ROLES.has(role) || role === 'pressable' || role === 'scrollview'
+    );
+    let collapsed = matched;
+    if (allowCollapse && matched.length > 1) {
+      const byFiber = new Map(matched.map(entry => [entry.f, entry]));
+      const ancestorTags = new Map();
+      for (const entry of matched) {
+        const set = new Set();
+        for (let anc = parentView(entry.f); anc; anc = parentView(anc)) set.add(tagOf(anc));
+        ancestorTags.set(entry.f, set);
+      }
+      const leaves = matched.filter(m => !matched.some(other => other !== m && ancestorTags.get(other.f).has(tagOf(m.f))));
+      const picked = [], seen = new Set();
+      for (const leaf of leaves) {
+        const chain = [];
+        for (let anc = parentView(leaf.f); anc; anc = parentView(anc)) {
+          const matchAnc = byFiber.get(anc);
+          if (matchAnc && !leaves.some(other => other !== leaf && ancestorTags.get(other.f).has(tagOf(anc)))) {
+            chain.unshift(matchAnc);
+          }
+        }
+        chain.push(leaf);
+        let chosen = leaf;
+        for (let i = chain.length - 1; i >= 0; i--) {
+          if (chain[i].interactive) { chosen = chain[i]; break; }
+        }
+        const tag = tagOf(chosen.f);
+        if (!seen.has(tag)) { seen.add(tag); picked.push(chosen); }
+      }
+      collapsed = picked;
+    }
+    const top = topPresented();
+    const eps = 1;
+    const matches = collapsed.slice(0, maxMatches).map(({f, interactive, effectiveRole}) => {
+      const rawId = inspectIdentity(f);
+      const identity = {
+        id: rawId.id,
+        type: rawId.type,
+        role: effectiveRole,
+        ...(rawId.testId != null && {testId: rawId.testId}),
+        ...(rawId.name != null && {name: rawId.name}),
+        ...(rawId.text != null && {text: rawId.text}),
+        ...(rawId.secure && {secure: true}),
+      };
+      const fullBounds = inspectBounds(f);
+      const rect = fullBounds.rect, visible = fullBounds.visibleRect, viewport = fullBounds.viewport;
+      const ht = hitDiagnosis(f);
+      let actionable = ht.actionable, htReason = ht.reason;
+      if (actionable) {
+        for (let anc = parentView(f); anc; anc = parentView(anc)) {
+          const ap = controls.get(anc)?.props ?? propsOf(anc);
+          const au = host.getFabricUpdateProps(anc.stateNode.node);
+          const aop = host.getDirectManipulationProps(anc.stateNode.node).opacity ?? au.opacity ?? styleOf(ap).opacity;
+          if (aop === 0) { actionable = false; htReason = 'transparent'; break; }
+          if (anc === top) break;
+        }
+      }
+      const hitTest = {
+        actionable,
+        ...(htReason !== undefined && {reason: htReason}),
+        ...(ht.coveringView && {coveringView: ht.coveringView}),
+        ...(ht.coveringAncestor && {coveringAncestor: ht.coveringAncestor}),
+        ...(ht.coveringWindow && {coveringWindow: ht.coveringWindow}),
+      };
+      const edges = [];
+      const hasSize = rect.width > 0 && rect.height > 0;
+      if (hasSize) {
+        if (visible.width <= 0 || visible.height <= 0) {
+          if (rect.y < -eps) edges.push('top');
+          if (rect.y + rect.height > viewport.height + eps) edges.push('bottom');
+          if (rect.x < -eps) edges.push('left');
+          if (rect.x + rect.width > viewport.width + eps) edges.push('right');
+        } else {
+          if (visible.y > rect.y + eps) edges.push('top');
+          if (visible.y + visible.height < rect.y + rect.height - eps) edges.push('bottom');
+          if (visible.x > rect.x + eps) edges.push('left');
+          if (visible.x + visible.width < rect.x + rect.width - eps) edges.push('right');
+        }
+      }
+      const rectArea = Math.max(0, rect.width) * Math.max(0, rect.height);
+      const visArea = Math.max(0, visible.width) * Math.max(0, visible.height);
+      const visibleRatio = rectArea > 0 ? Math.min(1, visArea / rectArea) : 0;
+      let clippingAncestor;
+      let running = rect;
+      for (let anc = parentView(f); anc; anc = parentView(anc)) {
+        if (clips(anc)) {
+          const ar = rectOf(anc);
+          const next = intersect(running, ar);
+          if (next.width < running.width - eps || next.height < running.height - eps) {
+            const ap = controls.get(anc)?.props ?? propsOf(anc);
+            clippingAncestor = {
+              id: String(tagOf(anc)),
+              type: String(anc.type),
+              role: roleOf(anc, ap),
+              ...(ap.testID != null && {testId: shortText(ap.testID)}),
+              rect: ar,
+            };
+            break;
+          }
+          running = next;
+        }
+        if (anc === top) break;
+      }
+      if (hasSize && !edges.length && (visible.width <= 0 || visible.height <= 0) && clippingAncestor) {
+        const cr = clippingAncestor.rect;
+        if (rect.y < cr.y - eps) edges.push('top');
+        if (rect.y + rect.height > cr.y + cr.height + eps) edges.push('bottom');
+        if (rect.x < cr.x - eps) edges.push('left');
+        if (rect.x + rect.width > cr.x + cr.width + eps) edges.push('right');
+      }
+      const clipped = hasSize && (visible.width < rect.width - eps || visible.height < rect.height - eps);
+      const scrollAncestors = [];
+      for (let anc = parentView(f); anc; anc = parentView(anc)) {
+        if (isScroll(anc)) {
+          const ap = controls.get(anc)?.props ?? propsOf(anc);
+          const s = scrollInfo(anc);
+          const scrollEnabled = ap.scrollEnabled !== false;
+          const horizontal = ap.horizontal === true;
+          const frameHeight = s?.frame?.height ?? rectOf(anc).height;
+          const contentHeight = s?.content?.height ?? frameHeight;
+          const canScrollY = !!s && scrollEnabled && !horizontal && (s.maxY - s.minY) > 0.5;
+          const canScrollX = !!s && scrollEnabled && horizontal && s.maxX > 0.5;
+          scrollAncestors.push({
+            id: String(tagOf(anc)),
+            ...(ap.testID != null && {testId: shortText(ap.testID)}),
+            horizontal,
+            scrollEnabled,
+            canScrollY,
+            canScrollX,
+            frameHeight,
+            contentHeight,
+          });
+        }
+        if (anc === top) break;
+      }
+      const fa = fiberAncestry(f);
+      const firstSource = fa.ancestry.find(entry => entry.source)?.source;
+      const fiber = {
+        ancestry: fa.ancestry.map(entry => entry.name),
+        sourceAvailable: fa.sourceAvailable,
+        ...(firstSource && {source: firstSource}),
+      };
+      return {
+        identity,
+        interactive,
+        bounds: {rect, visibleRect: visible, viewport},
+        hitTest,
+        clipping: {
+          clipped,
+          edges,
+          visibleRatio,
+          ...(clippingAncestor && {clippingAncestor}),
+        },
+        scrollAncestors,
+        fiber,
+      };
+    });
+    return {
+      mounted: collapsed.length > 0,
+      matchCount: collapsed.length,
+      matches,
+    };
+  }
 
   // --- Inspection of synthetic controls. Header items and the items of operating-system windows are visible and pressable
   // but have no host view, so get() cannot find them. The diagnosis below reads the same state the tap path uses —
@@ -2047,6 +2248,15 @@
       }
       if (headerItems.has(String(id))) return {id: String(id), synthetic: 'header-item', ...headerItemHit(headerItems.get(String(id)))};
       return {id: String(id), ...hitDiagnosis(get(id))};
+    },
+    diagnoseTarget(arg) { return diagnoseTarget(arg); },
+    verifyDevice() {
+      return {
+        platform: device.platform,
+        width: device.width,
+        height: device.height,
+        fontScale: device.fontScale,
+      };
     },
     profile({action} = {}) {
       if (action === 'start') return startProfile();

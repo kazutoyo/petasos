@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Run `petasos verify` with an optional flow and explicit reachability checks across device and font scale combinations. Inspect failed cases with JSON reports and screenshots, or follow the new `petasos-verify` agent skill.
+
 ## [0.5.0] - 2027-01-02
 
 ### Added

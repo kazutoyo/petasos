@@ -77,6 +77,10 @@ npx petasos open myapp://profile --json
 | `forms, fill-form fields.json, batch steps.json` | フォーム候補を探し、指定値を入力するか、コマンドを順番に実行します。 |
 | `record start flow.json, record stop, replay flow.json, export flow.json --format e2e` | 操作を記録・再生します。必要な PETASOS_SECRET_* は再生側のターミナルで設定します。E2E 出力には変換可能な要素指定が必要です。 |
 
+## `petasos verify [link] [options]`
+
+操作を再生した後、各端末で目的のボタンに到達できるか確認します。 [文字サイズ別に操作を検証する](/ja/verify)
+
 ## `petasos build [options]`
 
 アプリを起動せずに `petasos/build/<platform>.hbc` を生成します。

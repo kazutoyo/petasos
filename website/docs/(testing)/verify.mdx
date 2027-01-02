@@ -1,0 +1,32 @@
+---
+title: Verify controls at different text sizes
+description: Check whether a control is reachable on each device after replaying a flow.
+---
+
+# Verify controls at different text sizes
+
+Use the development CLI in an initialized app. Each case starts a fresh host. Without `--reachable`, the command checks launch and any supplied flow only.
+
+For the Pressing sample, save the following as `flow.json` in the app root.
+
+```json
+{
+  "version": 1,
+  "steps": [
+    {"command": "scroll", "args": ["until", "Soft Focus"]},
+    {"command": "tap", "args": ["Soft Focus"]},
+    {"command": "wait", "args": ["--idle"]}
+  ]
+}
+```
+
+```bash
+npx petasos verify --device iphone-se,pixel-9 --font-scale 1,2 \
+  --flow flow.json --reachable "label:Add to bag" --json
+```
+
+Read `cases[].checks[].via`. A value of `initial` means the button was already actionable. `scroll` means the host found it by scrolling. The check does not tap the button. Use `--max-scrolls 0` to require visibility without scrolling, or `--scroll-container id:products` to choose a list.
+
+Use stable selectors like `id:submit` or `role:button/Save` instead of session references. Exit codes are 0 for success, 1 for failed cases and 2 for setup or input errors. Inspect `failure`, `checks` and `evidence` on failed cases. Screenshots under `petasos/build/verify/` can contain personal data. Use test accounts.
+
+On Linux, prefer Android because Apple fonts are unavailable. The host applies a uniform React Native font multiplier. Check native text styles and screen readers on a device.
