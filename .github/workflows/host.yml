@@ -55,6 +55,13 @@ jobs:
           docker build -t petasos --build-arg SETUP=--build .
           docker run --rm -v "$PWD/out:/out" petasos scripts/package-all.sh /out
       - run: npm ci
+      - name: Test e2e 0.27 beta adapter contract
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          npm install --prefix "$dir" --no-audit --no-fund @e2e-dev/core@0.27.0-beta.2
+          E2E_027_CORE="$dir/node_modules/@e2e-dev/core" node test/e2e-027.mjs
       - name: Install SDK 58 navigation fixtures
         if: runner.os == 'macOS'
         run: npm ci --prefix adapters/e2e/regression/native

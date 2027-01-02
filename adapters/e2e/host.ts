@@ -4,9 +4,19 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { EngineError, type EngineAttemptContext, type EngineCleanupContext } from '@e2e-dev/core/engine'
+import { EngineError } from '@e2e-dev/core/engine'
 import { sockets } from '../../src/sockets.mjs'
 import { answer, streams, type Network, type SocketMode } from '../../src/network.mjs'
+
+export interface HostAttempt {
+  readonly signal: AbortSignal
+  appLog(entry: { source: 'console', level: 'info' | 'warning' | 'error', text: string }): void
+}
+
+export interface HostCallContext {
+  readonly signal: AbortSignal
+  readonly timeoutMs: number
+}
 
 type Reply =
   | { ok: true, value: unknown, unsupported?: string[], virtualMs?: number, inFlight?: number, pending?: number }
@@ -27,7 +37,7 @@ function saveImage(response: NetworkResponse): NetworkResponse {
   return { ...response, body: null, file }
 }
 
-export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: EngineAttemptContext, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void, websocket: SocketMode = 'none') {
+export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv, attempt: HostAttempt, network: Network = 'none', onUnsupported?: (error: EngineError, unsupported?: string[]) => void, websocket: SocketMode = 'none') {
   const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], { env })
   const tail: string[] = []
   let failure: EngineError | undefined
@@ -183,8 +193,8 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
   function request(
     command: string,
     arg: unknown,
-    context: EngineCleanupContext,
-    { external = true, startTimerOnSend = false }: { external?: boolean, startTimerOnSend?: boolean } = {},
+    context: HostCallContext,
+    { external = true, startTimerOnSend = false, mayHaveCommitted = false }: { external?: boolean, startTimerOnSend?: boolean, mayHaveCommitted?: boolean } = {},
   ) {
     const requestId = profileFile ? randomUUID() : undefined
     const queuedAt = performance.now()
@@ -192,6 +202,12 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     const result = Promise.withResolvers<unknown>()
     let callerSettled = false
     const cancel = () => {
+      if (callerSettled) return
+      const reason = context.signal.aborted ? context.signal.reason : undefined
+      if (postLaunchExternal && !attempt.signal.aborted && reason instanceof EngineError && reason.code === 'OPERATION_TIMEOUT') {
+        expireCaller()
+        return
+      }
       callerSettled = true
       abort()
       result.reject(failure)
@@ -213,11 +229,19 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       profile({ kind: 'caller-timeout', requestId, command, external, phase: sent ? 'sent' : 'queued',
         timeoutMs: context.timeoutMs, elapsedMs: performance.now() - queuedAt })
       if (postLaunchExternal) {
-        return result.reject(new EngineError(
+        const timeoutError = new EngineError(
           'OPERATION_TIMEOUT',
           `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
           { retryable: false },
-        ))
+        )
+        if (mayHaveCommitted && sent) {
+          return result.reject(new EngineError(
+            'ACTION_MAY_HAVE_COMMITTED',
+            `Petasos timed out after sending ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
+            { retryable: false, cause: timeoutError },
+          ))
+        }
+        return result.reject(timeoutError)
       }
       fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
       kill()

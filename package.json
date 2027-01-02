@@ -49,8 +49,8 @@
     "benchmark": "node adapters/e2e/regression/benchmark.mjs"
   },
   "peerDependencies": {
-    "@e2e-dev/core": "^0.25.0 || ^0.26.0",
-    "e2e": "^0.25.0 || ^0.26.0"
+    "@e2e-dev/core": "^0.25.0 || ^0.26.0 || ^0.27.0-beta.2",
+    "e2e": "^0.25.0 || ^0.26.0 || ^0.27.0-beta.2"
   },
   "devDependencies": {
     "@e2e-dev/core": "0.26.1",
