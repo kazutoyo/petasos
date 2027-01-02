@@ -9,30 +9,28 @@
   },
   "type": "module",
   "bin": {
-    "petasos": "src/cli.mjs"
+    "petasos": "dist/src/cli.mjs"
   },
   "exports": {
     "./e2e": {
       "types": "./adapters/e2e/index.d.mts",
-      "default": "./adapters/e2e/index.js"
+      "default": "./dist/adapters/e2e/index.js"
     },
     "./e2e/trace": {
       "types": "./adapters/e2e/trace.d.mts",
-      "default": "./adapters/e2e/trace.js"
+      "default": "./dist/adapters/e2e/trace.js"
     },
     "./package.json": "./package.json"
   },
   "files": [
-    "adapters/e2e/index.js",
-    "adapters/e2e/host.js",
-    "adapters/e2e/screenshot.js",
-    "adapters/e2e/trace.js",
-    "adapters/e2e/*.ts",
     "adapters/e2e/*.mjs",
     "adapters/e2e/*.mts",
     "adapters/e2e/README.md",
-    "src",
-    "src/*.mjs",
+    "dist",
+    "src/**/*.js",
+    "src/**/*.d.ts",
+    "src/**/*.d.mts",
+    "src/expo/LICENSE",
     "skills",
     "host.json",
     "compat.json",
@@ -42,7 +40,7 @@
     "node": "^22.23.0 || >=24.8.0"
   },
   "scripts": {
-    "prepack": "tsc -p tsconfig.build.json && node scripts/stage-package.mjs",
+    "prepare": "node scripts/clean-dist.mjs && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "cd adapters/e2e && node test/compare.mjs && node test/run.mjs && node test/mcp.mjs",
     "test:quality": "vitest run --config vitest.config.mjs",

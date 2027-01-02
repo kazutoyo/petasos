@@ -1,7 +1,9 @@
+import {resolve} from 'node:path';
+import {packageRoot} from './package-paths.mts';
 import {readFileSync} from 'node:fs';
 import {redactedErrorMessage, redactSessionJson} from './session-redaction.mts';
 
-const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const version = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).version;
 const LATEST_PROTOCOL_VERSION = '2025-11-25';
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07']);
 const PARSE_ERROR = -32700;

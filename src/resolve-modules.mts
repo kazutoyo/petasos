@@ -1,4 +1,5 @@
 // Resolves which runtime modules are packed into a bundle, based on app dependencies or an explicit --modules / PETASOS_MODULES spec.
+import {sourceDir} from './package-paths.mts';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {BRIDGE_FILES, CORE_FILES, EXPO_PRELUDE_FILE, MODULE_API_VERSION, MODULE_BY_ID, MODULES} from './module-manifest.mts';
@@ -228,7 +229,7 @@ export function resolveModules({appDir = null, modulesSpec}: {appDir?: string | 
  * Validates manifest integrity against the `src/` directory on disk.
  * Throws if any file is missing, duplicated, unregistered, or has cyclic/out-of-order dependencies.
  */
-export function validateManifest(srcDir: string = import.meta.dirname) {
+export function validateManifest(srcDir: string = sourceDir) {
   const seenIds = new Set();
   const seenFiles = new Set();
   const indexById = new Map();

@@ -1,4 +1,5 @@
 // petasos init, build and open: the files that an app needs, its bundle, and what petasos lacks for it.
+import {sourceDir} from './package-paths.mts';
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
@@ -135,7 +136,7 @@ async function bundle(project: string, platform: string, hostInfo: import('./typ
   ]));
   const embeddedAssets = platform === 'android' ? assetFiles.filter(f => /\/drawable[^/]*\/.*\.xml$/.test(f.replaceAll('\\', '/'))) : [];
   const mapFile = `${js}.map`;
-  for (const file of [js, ...(existsSync(mapFile) ? [mapFile] : []), ...mocks, ...embeddedAssets, ...files(src)]) hash.update(file).update(readFileSync(file));
+  for (const file of [js, ...(existsSync(mapFile) ? [mapFile] : []), ...mocks, ...embeddedAssets, ...files(src), ...(src === sourceDir ? [] : files(sourceDir))]) hash.update(file).update(readFileSync(file));
   const key = hash.digest('hex');
   const hashFile = file => createHash('sha256').update(readFileSync(file)).digest('hex');
   const cacheHit = existsSync(hbc) && existsSync(stamp) && readFileSync(stamp, 'utf8') === `${key}\n${hashFile(hbc)}`;

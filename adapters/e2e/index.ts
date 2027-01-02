@@ -121,7 +121,7 @@ function swipeParams(action: AnySwipe, platform: 'ios' | 'android') {
 
 const failureKey = (error: EngineError) => `${error.code}\0${error.message}`
 
-const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8'))
+const { version } = JSON.parse(readFileSync(join(import.meta.dirname, import.meta.filename.endsWith('.ts') ? '../../package.json' : '../../../package.json'), 'utf8'))
 const cli = join(import.meta.dirname, import.meta.filename.endsWith('.ts') ? '../../src/cli.mts' : '../../src/cli.mjs')
 
 interface ValidatedOptions {

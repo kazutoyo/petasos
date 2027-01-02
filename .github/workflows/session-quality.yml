@@ -24,6 +24,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run test:quality
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.0
+          package-manager-cache: false
+      - name: Smoke-test source and compiled CLI on Node 22
+        run: |
+          node src/cli.mts --help > /dev/null
+          node dist/src/cli.mjs --help > /dev/null
 
   mutation-report:
     runs-on: ubuntu-24.04

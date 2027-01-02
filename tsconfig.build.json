@@ -5,7 +5,7 @@
     "noEmitOnError": true,
     "rewriteRelativeImportExtensions": true,
     "rootDir": ".",
-    "outDir": ".package-build"
+    "outDir": "dist"
   },
   "include": ["src/*.mts", "src/types.d.ts", "adapters/e2e/index.ts", "adapters/e2e/trace.ts"]
 }

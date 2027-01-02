@@ -1,6 +1,7 @@
 // Puts the driver and the native mocks in front of an app bundle, and compiles the result to bytecode.
 // usage: node src/pack.mts <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<the bundler's assets directory>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]
 // Hermes takes 6 s to optimize a bundle of 10 MB and 1 s without that, and the app then does the same, a little slower.
+import {sourceDir as src} from './package-paths.mts';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -50,7 +51,7 @@ for (let i = 0; i < process.argv.length - 2; i++) {
 const [platform, bundle, out, ...mocks] = positional;
 if (!['ios', 'android'].includes(platform) || !bundle || !out) fail(usage);
 const resolvedModules = resolveModules({appDir, modulesSpec});
-const src = import.meta.dirname, rn = requireHost(appDir ?? '.', {checkCompatibility: !!appDir, allowMismatch});
+const rn = requireHost(appDir ?? '.', {checkCompatibility: !!appDir, allowMismatch});
 const versions = appDir ? appVersions(appDir) : {};
 const fonts = ['', '-Bold', '-Oblique', '-BoldOblique'].map(s => join(rn, `node_modules/dejavu-fonts-ttf/ttf/DejaVuSans${s}.ttf`));
 fonts.push(join(rn, 'node_modules/@expo-google-fonts/noto-color-emoji/400Regular/NotoColorEmoji_400Regular.ttf'));

@@ -1,4 +1,5 @@
 // Finds the compiled host for this computer, and downloads it. host.json names the one that belongs to this version.
+import {packageRoot as root} from './package-paths.mts';
 import {execFile, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {accessSync, constants, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync} from 'node:fs';
@@ -9,7 +10,6 @@ import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
-const root = resolve(import.meta.dirname, '..');
 export const pinned: {tag: string, sets: Record<string, {packages: Record<string, string>, sha256: Record<string, string>}>} = JSON.parse(readFileSync(join(root, 'host.json'), 'utf8')); // {tag, sets: {name: {packages, sha256: {system-cpu: digest}}}}
 export const compat = JSON.parse(readFileSync(join(root, 'compat.json'), 'utf8')); // {version, reactNative, packages, combinations}
 export const testedReactNativeVersions = Array.isArray(compat.reactNative) ? compat.reactNative : [];

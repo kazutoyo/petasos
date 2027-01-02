@@ -1,20 +1,9 @@
-export type Network = 'device' | 'none' | ((request: Request) => Response | undefined | Promise<Response | undefined>)
+import type {Network} from './network-types.d.mts'
+export type {Network, SocketMode} from './network-types.d.mts'
 
 type Message = {
   id: number, method: string, url: string, headers: [string, string][], body: string | null, redirect?: 'manual', streaming?: 'bytes' | 'text'
 }
-
-export type SocketMode = 'none' | 'device' | ((connection: {
-  url: string
-  protocols: string[]
-  headers: Record<string, string>
-  accept(protocol?: string): void
-  send(data: string | Uint8Array, options?: { delay?: number }): void
-  close(code?: number, reason?: string): void
-  fail(message?: string): void
-  onMessage(handler: (data: string | Uint8Array) => void): void
-  onClose(handler: () => void): void
-}) => void | Promise<void>)
 
 // Answers the app's requests: from the test, from the real network, or not at all.
 export async function answer(network: Network, message: Message, signal: AbortSignal): Promise<{ id: number, error?: string, source?: ReadableStream<Uint8Array>, [key: string]: unknown }> {
