@@ -5,7 +5,7 @@ description: Check whether a control is reachable on each device after replaying
 
 # Verify controls at different text sizes
 
-Use the development CLI in an initialized app. Each case starts a fresh host. Without `--reachable`, the command checks launch and any supplied flow only.
+Use petasos 0.6.0 or later in an initialized app. Each case starts a fresh host. Without `--reachable`, the command checks launch and any supplied flow only.
 
 For the Pressing sample, save the following as `flow.json` in the app root.
 
@@ -21,7 +21,7 @@ For the Pressing sample, save the following as `flow.json` in the app root.
 ```
 
 ```bash
-npx petasos verify --device iphone-se,pixel-9 --font-scale 1,2 \
+npx petasos@0.6.0 verify --device iphone-se,pixel-9 --font-scale 1,2 \
   --flow flow.json --reachable "label:Add to bag" --json
 ```
 

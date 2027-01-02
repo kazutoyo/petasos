@@ -132,7 +132,7 @@ npx skills add kazutoyo/petasos -y
 
 ### 文字サイズ別に操作を検証する
 
-開発版の CLI で、小型画面・標準文字と 2 倍の文字サイズを指定して testID でボタンを確認します。
+petasos 0.6.0 以降 で、小型画面・標準文字と 2 倍の文字サイズを指定して testID でボタンを確認します。
 
 ```bash
 npx petasos verify --device iphone-se --font-scale 1,2 --reachable id:submit

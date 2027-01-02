@@ -132,7 +132,7 @@ The skills also cover filling in native modules from their source, and tell the 
 
 ### Verify controls at different text sizes
 
-With the development CLI, check a control by testID on a small screen at normal and double text size.
+With petasos 0.6.0 or later, check a control by testID on a small screen at normal and double text size.
 
 ```bash
 npx petasos verify --device iphone-se --font-scale 1,2 --reachable id:submit

@@ -5,7 +5,7 @@ description: 操作を再生した後、各端末で目的のボタンに到達�
 
 # 文字サイズ別に操作を検証する
 
-初期設定済みのアプリで開発版 CLI を使います。各ケースは新しいホストで実行します。`--reachable` を省略した場合、起動と指定したフローだけを検証します。
+初期設定済みのアプリで petasos 0.6.0 以降 を使います。各ケースは新しいホストで実行します。`--reachable` を省略した場合、起動と指定したフローだけを検証します。
 
 サンプルの Pressing では、次の内容をアプリ直下の `flow.json` に保存します。
 
@@ -21,7 +21,7 @@ description: 操作を再生した後、各端末で目的のボタンに到達�
 ```
 
 ```bash
-npx petasos verify --device iphone-se,pixel-9 --font-scale 1,2 \
+npx petasos@0.6.0 verify --device iphone-se,pixel-9 --font-scale 1,2 \
   --flow flow.json --reachable "label:Add to bag" --json
 ```
 

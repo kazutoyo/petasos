@@ -6,8 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
 ### Added
-- Run `petasos verify` with an optional flow and explicit reachability checks across device and font scale combinations. Inspect failed cases with JSON reports and screenshots, or follow the new `petasos-verify` agent skill.
+- Run `petasos verify` with an optional flow and explicit reachability checks across device and font scale combinations. Inspect failed cases with JSON reports and screenshots, or follow the new `petasos-verify` agent skill. ([#72](https://github.com/kazutoyo/petasos/pull/72))
 
 ## [0.5.0] - 2027-01-02
 
@@ -82,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ImageLoader` TurboModule mock and remote image reload handling ([#23](https://github.com/kazutoyo/petasos/pull/23)).
 - `textDecorationLine` drawing and iOS Simplified Chinese fallback font ([#24](https://github.com/kazutoyo/petasos/pull/24)).
 
+[0.6.0]: https://github.com/kazutoyo/petasos/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kazutoyo/petasos/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kazutoyo/petasos/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kazutoyo/petasos/compare/v0.2.1...v0.3.0
