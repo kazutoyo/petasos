@@ -1,0 +1,18 @@
+---
+title: "React Profiler"
+description: "一つの操作に伴う React のコミットを記録します。"
+---
+
+# React Profiler
+
+一つの操作に伴う React のコミットを記録します。
+
+
+
+```bash
+npx petasos profile start
+npx petasos tap --id expand
+npx petasos profile stop --json
+```
+
+同じ初期画面から再実行してコミットを比較します。ホスト上の時間から実機のフレームレートは判断できません。

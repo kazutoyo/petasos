@@ -1,0 +1,21 @@
+---
+title: "操作と画面遷移"
+description: "検索語を入力し、キーボードを閉じて結果までスクロールします。"
+---
+
+# 操作と画面遷移
+
+検索語を入力し、キーボードを閉じて結果までスクロールします。
+
+
+
+```bash
+npx petasos fill --id search apple
+npx petasos key Enter
+npx petasos keyboard dismiss
+npx petasos scroll until "Apple"
+npx petasos tap "Apple"
+npx petasos back
+```
+
+要素指定はアプリに合わせてください。ジェスチャーには論理画面座標で `swipe 200 600 200 200` を使います。文字列 `--name` の入力には `fill --role textbox --value --name` を使います。

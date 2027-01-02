@@ -1,0 +1,23 @@
+---
+title: "MCP ツール"
+description: "tools/list で仕様を取得し、tools/call で実行します。以下は引数オブジェクトの例です。"
+---
+
+# MCP ツール
+
+tools/list で仕様を取得し、tools/call で実行します。以下は引数オブジェクトの例です。
+
+| Tool | JSON |
+|---|---|
+| `snapshot` | `{"interactive":true}` |
+| `diff` | `{}` |
+| `find` | `{"selector":{"ref":"@e1"}}` |
+| `press` | `{"selector":{"testId":"submit"}}` |
+| `fill` | `{"selector":{"role":"textbox"},"value":"apple"}` |
+| `wait` | `{"selector":{"label":"Welcome"},"timeout":5000}` |
+| `scroll` | `{"direction":"down"}` |
+| `advance` | `{"ms":500}` |
+
+成功時は JSON テキストと `structuredContent` が返ります。実行エラーは `isError` で確認します。
+
+[MCP 接続](/ja/mcp) · [セレクター](/ja/selectors)

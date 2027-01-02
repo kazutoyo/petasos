@@ -1,0 +1,18 @@
+---
+title: "Snapshot & Diff"
+description: "Compare semantic output before and after an action."
+---
+
+# Snapshot & Diff
+
+Compare semantic output before and after an action.
+
+
+
+```bash
+npx petasos snapshot
+npx petasos tap --id expand --diff
+npx petasos diff snapshot
+```
+
+The tap reports only its own changes. The final command compares against the explicit snapshot and moves the baseline forward. Before the first snapshot the baseline is the initial screen. JSON changes use `added` and `removed`.

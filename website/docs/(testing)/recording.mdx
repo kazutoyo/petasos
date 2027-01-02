@@ -1,0 +1,18 @@
+---
+title: "Recording & Replay"
+description: "Capture a successful interaction in a running session."
+---
+
+# Recording & Replay
+
+Capture a successful interaction in a running session.
+
+
+
+```bash
+npx petasos record start flow.json
+npx petasos tap --id expand
+npx petasos record stop
+```
+
+Restore the initial screen before `npx petasos replay flow.json`. Supply referenced `PETASOS_SECRET_*` variables in the replay terminal. Use `npx petasos export flow.json --format e2e` for supported steps with stable selectors.

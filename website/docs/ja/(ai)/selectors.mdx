@@ -1,0 +1,19 @@
+---
+title: "セレクター"
+description: "testID、役割と名前、ラベル、現在の参照 ID のいずれかで表示要素を一意に指定します。"
+---
+
+# セレクター
+
+testID、役割と名前、ラベル、現在の参照 ID のいずれかで表示要素を一意に指定します。
+
+
+
+```bash
+npx petasos find --id search
+npx petasos find --role textbox --name Search
+npx petasos find --label @e1
+npx petasos find @e1
+```
+
+3 行目は文字列「@e1」、4 行目は参照 ID を検索します。再生には安定した testID が便利です。複数一致したら条件を絞ってください。

@@ -56,38 +56,10 @@ npx petasos open myapp://profile --json
 
 > **Note:** `petasos open` runs in a headless host backed by mocked native modules and `petasos/network.mts`. A passing run checks JavaScript, layout, and touch handling against those mocks — it does not prove mock fidelity or replace verification on a simulator, emulator, or physical device.
 
-## Semantic Tree
-
-The Semantic Tree describes visible elements by role, label, and state. Use `npx petasos open --semantic` for a one-time view. In a running session, use `npx petasos snapshot` or add `-i` to show only interactive elements.
-
-A login screen in a session might look like this.
-
-```text
-@e1 textbox "Email" #"email"
-@e2 button "Sign in" disabled
-```
-
-In the first line, `@e1` is the reference, `textbox` is the role, `"Email"` is the label, and `#"email"` is the testID. Enter text with `npx petasos fill @e1 me@example.com`. The second line shows that the button is disabled.
-
-References belong to a single session. An element gets a new reference if it disappears and returns or its label changes. Check the latest output after navigation.
 
 ## Interactive sessions
 
-Start `npx petasos serve --session shop --output diff` in the app directory. Leave that terminal running. In another terminal in the same directory, use the controls from your snapshot. This example assumes a search field with testID `search`.
-
-```bash
-npx petasos snapshot -i --session shop
-npx petasos fill --id search apple --session shop
-npx petasos key Enter --session shop
-npx petasos wait "Apple" --timeout 5000 --session shop
-npx petasos diff snapshot --session shop
-npx petasos screenshot shots/results.png --session shop
-npx petasos close --session shop
-```
-
-Omit `--session shop` on all commands to use the default session. Each session has its own app and refs. After editing code, run `reload` and wait for the new snapshot. Startup taps and fills run only once. Choose `--output full`, `diff`, `interactive` or `none` for action responses. Use `--json` for scripts.
-
-Use the current ref (`@e1`), an exact label, `--id search` or `--role textbox --name Search`. Use `--label @e1` for a literal label and `fill --role textbox --value --name` to enter the literal value `--name`. Replace the example identifiers with your own.
+[Interactive Sessions](/sessions) · [Semantic Tree](/semantic-tree) · [Selectors](/selectors) · [Snapshot & Diff](/diff)
 
 | Command after `npx petasos` | Behavior |
 |---|---|
@@ -104,8 +76,6 @@ Use the current ref (`@e1`), an exact label, `--id search` or `--role textbox --
 | `advance 800, clock status, clock freeze, clock set 2026-01-01T00:00:00Z, clock skip 7d, clock resume` | Advance timers with `advance`. Clock commands change Date without firing timers. |
 | `forms, fill-form fields.json, batch steps.json` | Detect candidate forms, apply explicit values or run a list of commands. |
 | `record start flow.json, record stop, replay flow.json, export flow.json --format e2e` | Record and replay actions. Set referenced PETASOS_SECRET_* values in the replay terminal. Export requires supported locators. |
-
-[Flows](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [Diagnostics](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [Clock](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
 
 ## `petasos build [options]`
 

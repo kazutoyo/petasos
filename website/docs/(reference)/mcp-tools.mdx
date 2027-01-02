@@ -1,0 +1,23 @@
+---
+title: "MCP Tools"
+description: "Use tools/list for the schema and tools/call to invoke a tool. Examples show the arguments object."
+---
+
+# MCP Tools
+
+Use tools/list for the schema and tools/call to invoke a tool. Examples show the arguments object.
+
+| Tool | JSON |
+|---|---|
+| `snapshot` | `{"interactive":true}` |
+| `diff` | `{}` |
+| `find` | `{"selector":{"ref":"@e1"}}` |
+| `press` | `{"selector":{"testId":"submit"}}` |
+| `fill` | `{"selector":{"role":"textbox"},"value":"apple"}` |
+| `wait` | `{"selector":{"label":"Welcome"},"timeout":5000}` |
+| `scroll` | `{"direction":"down"}` |
+| `advance` | `{"ms":500}` |
+
+Successful calls return JSON text and `structuredContent`. Check `isError` for execution failures.
+
+[MCP](/mcp) · [Selectors](/selectors)

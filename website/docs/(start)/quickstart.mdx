@@ -1,0 +1,42 @@
+---
+title: "Quickstart"
+description: "Open your first screen and check the output."
+---
+
+# Quickstart
+
+Open your first screen and check the output.
+
+Check compatibility first (downloads nothing):
+
+```bash
+npm install -D petasos
+npx petasos doctor
+```
+
+Initialize petasos in your app and open the first screen:
+
+```bash
+npx petasos init   # downloads the prebuilt host (~60 MB), creates petasos/, and drafts missing mocks
+npx petasos open   # bundles the app, opens it, prints the accessibility tree, and saves a screenshot
+```
+
+Example output:
+
+```text
+What is on the ios screen:
+
+  generic 0,0,402,874
+    text 65,230,271,29 "Welcome to React Native"
+    ...
+
+Screenshot: petasos/build/ios.png
+```
+
+Open a specific deep link or platform:
+
+```bash
+npx petasos open myapp://settings --platform android --color-scheme dark
+```
+
+[Network Mocking](/network) · [Interactive Sessions](/sessions)

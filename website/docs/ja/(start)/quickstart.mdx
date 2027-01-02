@@ -1,0 +1,30 @@
+---
+title: "クイックスタート"
+description: "最初の画面を開いて出力を確認します。"
+---
+
+# クイックスタート
+
+最初の画面を開いて出力を確認します。
+
+まず、お使いの環境や依存ライブラリが対応しているかを確認します（この段階ではホストをダウンロードしません）。
+
+```bash
+npm install -D petasos
+npx petasos doctor
+```
+
+問題がなければ、初期化して画面を開きます。
+
+```bash
+npx petasos init   # プリビルドホスト（約 60 MB）を取得し、petasos/ の作成と不足モックの雛形生成を行う
+npx petasos open   # アプリをバンドルして起動し、画面ツリーを表示してスクリーンショットを保存する
+```
+
+ディープリンク・プラットフォーム・ダークモードなどを指定して開くこともできます。
+
+```bash
+npx petasos open myapp://settings --platform android --color-scheme dark
+```
+
+[ネットワークのモック](/ja/network) · [インタラクティブセッション](/ja/sessions)

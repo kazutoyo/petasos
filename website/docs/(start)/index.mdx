@@ -9,11 +9,14 @@ description: Run React Native apps in seconds without a simulator, an emulator, 
 
 petasos runs your app's real JavaScript inside React Native's own C++ engine (Hermes, Fabric, and Yoga) from the command line. It opens your app, prints what is on screen, saves a screenshot, and can run your end-to-end tests on a laptop, in CI, or inside a cloud coding agent.
 
+[Run your app](/quickstart) · [Use with AI agents](/agents) · [Write E2E tests](/e2e)
+
 ![The same seven tests side by side: petasos finishes in 2.14 seconds, an iOS simulator in 71 seconds](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
 
 *Seven tests of the same app on an M2 Max, already built on both sides, petasos with `--optimize` (2.14s vs 71s on an iOS simulator).*
 
 > **Experimental (beta):** Commands and options are actively evolving. Use petasos alongside simulator and device tests, not as a complete replacement.
+
 
 ## Why petasos
 
@@ -22,55 +25,4 @@ petasos runs your app's real JavaScript inside React Native's own C++ engine (He
 - **Real layout & engine:** Hermes, Fabric, and Yoga run your app's real bundle. A button covered by another view cannot be tapped, just like on a phone.
 - **Fail-closed:** When your app calls a native module or function that petasos lacks, it fails loudly and names it instead of silently returning `undefined`.
 
-## Requirements
-
-- **App:** Expo or bare React Native app with dependencies installed in `node_modules` (tested with React Native 0.88–0.89 and Expo SDK 58–59).
-- **Node.js:** `22.23+` or `24.8+`.
-- **OS:** macOS 14+ (Apple Silicon) or Linux (glibc 2.39+, e.g. Ubuntu 24.04). On Linux, Android layout and fonts are accurate; iOS fonts require macOS.
-
-## Quickstart
-
-Check compatibility first (downloads nothing):
-
-```bash
-npm install -D petasos
-npx petasos doctor
-```
-
-Initialize petasos in your app and open the first screen:
-
-```bash
-npx petasos init   # downloads the prebuilt host (~60 MB), creates petasos/, and drafts missing mocks
-npx petasos open   # bundles the app, opens it, prints the accessibility tree, and saves a screenshot
-```
-
-Example output:
-
-```text
-What is on the ios screen:
-
-  generic 0,0,402,874
-    text 65,230,271,29 "Welcome to React Native"
-    ...
-
-Screenshot: petasos/build/ios.png
-```
-
-Open a specific deep link or platform:
-
-```bash
-npx petasos open myapp://settings --platform android --color-scheme dark
-```
-
-## Answering network requests
-
-By default, app requests stay offline. Handle them in `petasos/network.mts`:
-
-```ts
-export function network(request: Request) {
-  const { pathname } = new URL(request.url)
-  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
-}
-```
-
-Any unanswered request fails and is listed in the output of `petasos open`.
+[Installation](/installation) · [Architecture](/architecture) · [Headless React Native](/headless)

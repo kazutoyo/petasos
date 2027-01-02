@@ -1,0 +1,28 @@
+---
+title: "Network Mocking"
+description: "Define repeatable responses in the app project."
+---
+
+# Network Mocking
+
+Define repeatable responses in the app project.
+
+By default, app requests stay offline. Handle them in `petasos/network.mts`:
+
+```ts
+export function network(request: Request) {
+  const { pathname } = new URL(request.url)
+  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
+}
+```
+
+Any unanswered request fails and is listed in the output of `petasos open`.
+
+```bash
+npx petasos network fail 503
+npx petasos tap --id retry
+npx petasos network list
+npx petasos network reset
+```
+
+Reset the fault before testing recovery. The project handler remains in place.

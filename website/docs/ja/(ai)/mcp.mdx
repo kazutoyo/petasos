@@ -1,0 +1,16 @@
+---
+title: "MCP 接続"
+description: "アプリのディレクトリで `npx petasos serve --session review` を起動します。MCP クライアントの作業ディレクトリを同じ場所に設定し、stdio で `npx petasos mcp --session review` を実行します。起動済みのアプリに接続したら、`snapshot` で最新の参照 ID を取得し、`find`、`fill`、`press`、`wait`、`scroll`、`advance`、`diff` を使います。終了時は `npx petasos close --session review` を実行します。"
+---
+
+# MCP 接続
+
+アプリのディレクトリで `npx petasos serve --session review` を起動します。MCP クライアントの作業ディレクトリを同じ場所に設定し、stdio で `npx petasos mcp --session review` を実行します。起動済みのアプリに接続したら、`snapshot` で最新の参照 ID を取得し、`find`、`fill`、`press`、`wait`、`scroll`、`advance`、`diff` を使います。終了時は `npx petasos close --session review` を実行します。
+
+作業ディレクトリがアプリのルートの場合のクライアント設定例です。
+
+```json
+{"mcpServers":{"petasos":{"command":"npx","args":["petasos","mcp","--session","review"]}}}
+```
+
+[MCP Tools](/ja/mcp-tools)

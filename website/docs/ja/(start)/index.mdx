@@ -9,11 +9,14 @@ description: シミュレータ・エミュレータ・実機を使わずに、R
 
 petasos は、React Native 本来の C++ エンジン（Hermes・Fabric・Yoga）上で、アプリの JavaScript バンドルをコマンドラインからそのまま実行します。画面の要素ツリーをテキストで表示し、スクリーンショットを保存できるほか、E2E テストの実行にも対応しています。手元の PC・CI・クラウド上のコーディングエージェントのいずれでも動作します。
 
+[アプリを起動する](/ja/quickstart) · [AI エージェントで操作する](/ja/agents) · [E2E テストを書く](/ja/e2e)
+
 ![同じ 7 本のテストの比較: petasos は 2.14 秒、iOS シミュレータは 71 秒](https://raw.githubusercontent.com/kazutoyo/petasos/main/docs/comparison.gif)
 
 *M2 Max 上で同じアプリのテスト 7 本を実行した比較（どちらもビルド済み、petasos は `--optimize` 指定：2.14 秒 vs iOS シミュレータ 71 秒）。*
 
 > **実験的（Beta）:** コマンドやオプションは今後変更される場合があります。実機・シミュレータでのテストを完全に置き換えるのではなく、開発中の高速なフィードバック手段として併用してください。
+
 
 ## petasos の特徴
 
@@ -22,43 +25,4 @@ petasos は、React Native 本来の C++ エンジン（Hermes・Fabric・Yoga�
 - **実機に近い描画・レイアウト:** ブラウザやモックではなく、React Native 本来の C++ コード（Hermes・Fabric・Yoga）が動きます。ほかの要素に隠れたボタンは実機と同様にタップできません。
 - **未対応の機能を隠さない（Fail-Closed）:** モックのないネイティブモジュールや関数が呼ばれた場合、黙って `undefined` を返さず、名前を明示してエラー終了します。
 
-## 動作要件
-
-- **アプリ:** `node_modules` がインストール済みの Expo または React Native アプリ（React Native 0.88〜0.89、Expo SDK 58〜59 で動作確認済み）。
-- **Node.js:** `22.23` 以上、または `24.8` 以上。
-- **OS:** Apple Silicon 搭載の macOS 14 以上、または Linux（glibc 2.39 以上、例: Ubuntu 24.04）。Linux では Android のレイアウトとフォントが正確に再現されます（iOS フォントは macOS が必要です）。
-
-## クイックスタート
-
-まず、お使いの環境や依存ライブラリが対応しているかを確認します（この段階ではホストをダウンロードしません）。
-
-```bash
-npm install -D petasos
-npx petasos doctor
-```
-
-問題がなければ、初期化して画面を開きます。
-
-```bash
-npx petasos init   # プリビルドホスト（約 60 MB）を取得し、petasos/ の作成と不足モックの雛形生成を行う
-npx petasos open   # アプリをバンドルして起動し、画面ツリーを表示してスクリーンショットを保存する
-```
-
-ディープリンク・プラットフォーム・ダークモードなどを指定して開くこともできます。
-
-```bash
-npx petasos open myapp://settings --platform android --color-scheme dark
-```
-
-## ネットワーク応答の定義
-
-既定ではアプリから外部サーバーへ接続しません。返すレスポンスを `petasos/network.mts` に定義します。
-
-```ts
-export function network(request: Request) {
-  const { pathname } = new URL(request.url)
-  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
-}
-```
-
-応答が定義されていないリクエストは失敗扱いとなり、`petasos open` の結果に一覧表示されます。
+[インストール](/ja/installation) · [アーキテクチャ](/ja/architecture) · [ヘッドレス React Native](/ja/headless)

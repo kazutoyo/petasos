@@ -1,0 +1,20 @@
+---
+title: "仮想時計"
+description: "有効期限とタイマーの処理を分けて検証します。"
+---
+
+# 仮想時計
+
+有効期限とタイマーの処理を分けて検証します。
+
+
+
+```bash
+npx petasos clock freeze
+npx petasos clock skip 7d
+npx petasos clock status
+npx petasos clock resume
+npx petasos advance 1000
+```
+
+7 日進めるとアプリから見える日付が変わります。7 日分のタイマーは発火しません。最後の行でタイマーとアニメーションを 1 秒進めます。

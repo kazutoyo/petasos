@@ -1,0 +1,24 @@
+---
+title: For Coding Agents
+description: Give Claude Code, Codex, Cursor, and cloud agents instant visual and behavioral feedback on React Native apps.
+---
+
+# Using petasos with Coding Agents
+
+Cloud and CLI coding agents usually run on Linux without Xcode, simulators, or an Android emulator. With petasos, an agent can open your app, inspect the accessibility tree, view screenshots, and run `e2e` tests in seconds after every edit.
+
+[Interactive Sessions](/sessions) · [Semantic Tree](/semantic-tree) · [MCP](/mcp) · [Agent Skills](/skills)
+
+## Interaction loop
+
+Run `npx petasos serve` in another terminal. This example assumes a search field with testID `search`.
+
+```bash
+npx petasos snapshot -i
+npx petasos fill --id search apple --diff
+npx petasos key Enter
+npx petasos wait "Apple"
+npx petasos close
+```
+
+[Selectors](/selectors) · [Actions & Navigation](/actions) · [Wait & Synchronization](/wait) · [Snapshot & Diff](/diff)

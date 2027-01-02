@@ -56,38 +56,10 @@ npx petasos open myapp://profile --json
 
 > **注意:** `petasos open` はネイティブモックと `petasos/network.mts` を用いたヘッドレスホスト上で動作します。モックの再現精度や OS 標準 UI・実機特有の挙動までは保証しないため、重要な確認はシミュレータ・エミュレータ・実機と併用してください。
 
-## Semantic Tree
-
-Semantic Tree は、画面に表示されている要素を役割・ラベル・状態で表したツリーです。`npx petasos open --semantic` で一度だけ確認できます。起動中のセッションでは `npx petasos snapshot` で取得し、`-i` を付けると操作対象だけに絞れます。
-
-たとえば、ログイン画面のセッションでは次のように表示されます。
-
-```text
-@e1 textbox "Email" #"email"
-@e2 button "Sign in" disabled
-```
-
-1 行目の `@e1` は参照 ID、`textbox` は役割、`"Email"` はラベル、`#"email"` は testID です。`npx petasos fill @e1 me@example.com` で入力できます。2 行目の `disabled` はボタンが無効な状態を示します。
-
-参照 ID はセッション内でのみ使えます。要素が消えて再表示されたり、ラベルが変わったりすると ID が変わるため、画面遷移後は最新の出力を確認してください。
 
 ## アプリを起動したまま操作する
 
-アプリのディレクトリで `npx petasos serve --session shop --output diff` を実行し、そのまま起動しておきます。別のターミナルで同じディレクトリを開き、画面に表示された要素を使って操作します。以下は検索欄の testID が `search` の例です。
-
-```bash
-npx petasos snapshot -i --session shop
-npx petasos fill --id search apple --session shop
-npx petasos key Enter --session shop
-npx petasos wait "Apple" --timeout 5000 --session shop
-npx petasos diff snapshot --session shop
-npx petasos screenshot shots/results.png --session shop
-npx petasos close --session shop
-```
-
-すべてのコマンドで `--session shop` を省略すると既定のセッションを使います。アプリの状態と参照 ID はセッションごとに独立しています。コード変更後は `reload` を実行し、新しい画面の表示を待ちます。起動時の入力・タップは初回だけ実行されます。操作後の表示は `--output full`、`diff`、`interactive`、`none` から選べます。スクリプトでは `--json` を使えます。
-
-要素は最新の参照 ID（`@e1`）、ラベルの完全一致、`--id search`、`--role textbox --name Search` で指定します。ラベル自体が `@e1` なら `--label @e1`、入力値自体が `--name` なら `fill --role textbox --value --name` と書きます。
+[インタラクティブセッション](/ja/sessions) · [Semantic Tree](/ja/semantic-tree) · [セレクター](/ja/selectors) · [スナップショットと差分](/ja/diff)
 
 | `npx petasos` に続くコマンド | 動作 |
 |---|---|
@@ -104,8 +76,6 @@ npx petasos close --session shop
 | `advance 800, clock status, clock freeze, clock set 2026-01-01T00:00:00Z, clock skip 7d, clock resume` | タイマーは `advance` で進めます。`clock` で日時を動かしてもタイマーは発火しません。 |
 | `forms, fill-form fields.json, batch steps.json` | フォーム候補を探し、指定値を入力するか、コマンドを順番に実行します。 |
 | `record start flow.json, record stop, replay flow.json, export flow.json --format e2e` | 操作を記録・再生します。必要な PETASOS_SECRET_* は再生側のターミナルで設定します。E2E 出力には変換可能な要素指定が必要です。 |
-
-[記録と再生](https://github.com/kazutoyo/petasos/blob/main/docs/session-flows.md) · [診断](https://github.com/kazutoyo/petasos/blob/main/docs/session-diagnostics.md) · [仮想時計](https://github.com/kazutoyo/petasos/blob/main/docs/session-clock.md) · [MCP](https://github.com/kazutoyo/petasos/blob/main/docs/session-mcp.md)
 
 ## `petasos build [options]`
 
