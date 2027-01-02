@@ -146,9 +146,13 @@ function resolveNavigateUrl(url: string, linkBase: string | undefined): string {
   if (!linkBase) {
     throw new ConfigurationError('APP_URL_REQUIRED', `Navigating to relative path ${JSON.stringify(url)} requires petasos({ app: { linkBase } })`)
   }
-  const suffix = url.replace(/^\/+/, '')
+  let start = 0
+  while (start < url.length && url[start] === '/') start++
+  const suffix = url.slice(start)
   if (linkBase.endsWith('://')) return linkBase + suffix
-  return `${linkBase.replace(/\/+$/, '')}/${suffix}`
+  let end = linkBase.length
+  while (end > 0 && linkBase[end - 1] === '/') end--
+  return `${linkBase.slice(0, end)}/${suffix}`
 }
 
 function validateOptions(options: PetasosOptions): ValidatedOptions {
