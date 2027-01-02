@@ -56,6 +56,21 @@ npx petasos open myapp://profile --json
 
 > **注意:** `petasos open` はネイティブモックと `petasos/network.mts` を用いたヘッドレスホスト上で動作します。モックの再現精度や OS 標準 UI・実機特有の挙動までは保証しないため、重要な確認はシミュレータ・エミュレータ・実機と併用してください。
 
+## Semantic Tree
+
+Semantic Tree は、画面に表示されている要素を役割・ラベル・状態で表したツリーです。`npx petasos open --semantic` で一度だけ確認できます。起動中のセッションでは `npx petasos snapshot` で取得し、`-i` を付けると操作対象だけに絞れます。
+
+たとえば、ログイン画面のセッションでは次のように表示されます。
+
+```text
+@e1 textbox "Email" #"email"
+@e2 button "Sign in" disabled
+```
+
+1 行目の `@e1` は参照 ID、`textbox` は役割、`"Email"` はラベル、`#"email"` は testID です。`npx petasos fill @e1 me@example.com` で入力できます。2 行目の `disabled` はボタンが無効な状態を示します。
+
+参照 ID はセッション内でのみ使えます。要素が消えて再表示されたり、ラベルが変わったりすると ID が変わるため、画面遷移後は最新の出力を確認してください。
+
 ## アプリを起動したまま操作する
 
 アプリのディレクトリで `npx petasos serve --session shop --output diff` を実行し、そのまま起動しておきます。別のターミナルで同じディレクトリを開き、画面に表示された要素を使って操作します。以下は検索欄の testID が `search` の例です。

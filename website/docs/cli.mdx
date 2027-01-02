@@ -56,6 +56,21 @@ npx petasos open myapp://profile --json
 
 > **Note:** `petasos open` runs in a headless host backed by mocked native modules and `petasos/network.mts`. A passing run checks JavaScript, layout, and touch handling against those mocks — it does not prove mock fidelity or replace verification on a simulator, emulator, or physical device.
 
+## Semantic Tree
+
+The Semantic Tree describes visible elements by role, label, and state. Use `npx petasos open --semantic` for a one-time view. In a running session, use `npx petasos snapshot` or add `-i` to show only interactive elements.
+
+A login screen in a session might look like this.
+
+```text
+@e1 textbox "Email" #"email"
+@e2 button "Sign in" disabled
+```
+
+In the first line, `@e1` is the reference, `textbox` is the role, `"Email"` is the label, and `#"email"` is the testID. Enter text with `npx petasos fill @e1 me@example.com`. The second line shows that the button is disabled.
+
+References belong to a single session. An element gets a new reference if it disappears and returns or its label changes. Check the latest output after navigation.
+
 ## Interactive sessions
 
 Start `npx petasos serve --session shop --output diff` in the app directory. Leave that terminal running. In another terminal in the same directory, use the controls from your snapshot. This example assumes a search field with testID `search`.
