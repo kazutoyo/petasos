@@ -99,6 +99,9 @@ assert.deepEqual((await client.request('ping')).result, {});
 const listed = await client.request('tools/list', {});
 assert.deepEqual(listed.result.tools.map(tool => tool.name), ['snapshot', 'diff', 'press', 'fill', 'wait', 'scroll', 'find', 'advance']);
 for (const tool of listed.result.tools) assert.equal(tool.inputSchema.type, 'object');
+const waitTool = listed.result.tools.find(tool => tool.name === 'wait');
+assert.equal(waitTool.inputSchema.properties.idle.const, true);
+assert.equal(waitTool.inputSchema.oneOf.length, 2);
 
 async function callTool(name, args) {
   const response = await client.request('tools/call', {name, arguments: args});

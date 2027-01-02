@@ -22,6 +22,19 @@ try {
   delete env.PETASOS_RN;
   const petasos = (args, more) => spawnSync(process.execPath, [bin, ...args], {cwd: dir, encoding: 'utf8', env: {...env, ...more}}), output = r => r.stdout + r.stderr;
 
+  // Verify --version and the petasos/contracts export from the installed package.
+  const expectedVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  const versionRun = petasos(['--version']);
+  assert.equal(versionRun.status, 0, output(versionRun));
+  assert.equal(versionRun.stdout.trim(), expectedVersion);
+  assert.ok(existsSync(join(install, 'src/contract.d.mts')), 'src/contract.d.mts missing from packed tarball');
+  const contractsCheck = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', "import assert from 'node:assert/strict'; import {createRecorder, instrumentModule, compareContracts, parseContracts} from 'petasos/contracts'; const rec = createRecorder(); const mod = instrumentModule('Demo', {ping: () => 'pong'}, rec); assert.equal(mod.ping(), 'pong'); const parsed = parseContracts(rec.entries()); const cmp = compareContracts(parsed.entries, parsed.entries); assert.equal(cmp.ok, true);"],
+    {cwd: dir, encoding: 'utf8', env},
+  );
+  assert.equal(contractsCheck.status, 0, output(contractsCheck));
+
   // A small archive in the place of the real one.
   const system = `${process.platform}-${process.arch}`, manifest = join(install, 'host.json'), pinned = JSON.parse(readFileSync(manifest, 'utf8'));
   const [usual, second] = Object.keys(pinned.sets), named = set => `${pinned.tag}-${set}-${system}`, release = join(dir, 'release', pinned.tag), archive = join(release, `${named(usual)}.tar.gz`), tester = 'private/react-native-fantom/build/tester-opt/fantom_tester';

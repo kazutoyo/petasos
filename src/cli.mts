@@ -3,6 +3,7 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fetchHost, installed, isTestedReactNative, pinned, resolveHost, system, systemProblem, testedReactNativeVersions} from './host.mts';
+import {packageRoot} from './package-paths.mts';
 import {resolveModules} from './resolve-modules.mts';
 
 const usage = `usage: petasos <command>
@@ -60,15 +61,17 @@ const usage = `usage: petasos <command>
   draft <app directory> [module ...]
                            draft mocks for native modules from their source
   verify-contracts <expected.json> <actual.json>
-                           compare device-recorded native module contracts against petasos mock answers`;
+                           compare device-recorded native module contracts against petasos mock answers
+  --version, -v, version   print the installed petasos version`;
 
 const script = (load: () => Promise<unknown>, args: string[]) => { process.argv.splice(2, Infinity, ...args); return load(); };
+const usageError = (message: string) => Object.assign(new Error(message), {exitCode: 2});
 const commands = {
   doctor(...args) {
     const json = args.includes('--json');
     const positional = args.filter(a => a !== '--json');
     const unknown = positional.find(a => a.startsWith('-'));
-    if (unknown) throw new Error(`There is no option ${unknown}`);
+    if (unknown) throw usageError(`There is no option ${unknown}`);
     const app = positional[0] ?? '.';
     const file = join(resolve(app), 'package.json');
     if (!existsSync(file)) throw new Error(`${file} does not exist. Give the directory of the app.`);
@@ -148,7 +151,7 @@ const commands = {
   async 'verify-contracts'(...args) {
     const json = args.includes('--json');
     const [expectedPath, actualPath, extra] = args.filter(a => a !== '--json');
-    if (!expectedPath || !actualPath || extra) throw new Error('usage: petasos verify-contracts <expected.json> <actual.json> [--json]');
+    if (!expectedPath || !actualPath || extra) throw usageError('usage: petasos verify-contracts <expected.json> <actual.json> [--json]');
     const {compareContracts, parseContracts} = await import('./contract.mts');
     const expected = parseContracts(JSON.parse(readFileSync(resolve(expectedPath), 'utf8'))).entries;
     const actual = parseContracts(JSON.parse(readFileSync(resolve(actualPath), 'utf8'))).entries;
@@ -175,16 +178,23 @@ const sessionCommands = new Set([
 
 const [name, ...args] = process.argv.slice(2);
 if (!name || ['help', '--help', '-h'].includes(name)) console.log(usage);
+else if (['--version', '-v', 'version'].includes(name)) {
+  const pkg = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+  console.log(pkg.version);
+}
 else if (name === 'mcp') {
   try {
     const [{findProject}, {mcp}, {send}, {parseSessionOption}] = await Promise.all([
       import('./project.mts'), import('./session-mcp.mts'), import('./session.mts'), import('./session-actions.mts'),
     ]);
     const {session, rest} = parseSessionOption(args);
-    if (rest.length) throw new Error('usage: petasos mcp [--session name]');
+    if (rest.length) throw usageError('usage: petasos mcp [--session name]');
     const project = findProject(process.cwd());
     await mcp((command, commandArgs) => send(project, command, commandArgs, session));
-  } catch (error) { console.error('petasos: ' + (error instanceof Error ? error.message : String(error))); process.exitCode = 1; }
+  } catch (error) {
+    console.error('petasos: ' + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = typeof (error as {exitCode?: unknown})?.exitCode === 'number' ? (error as {exitCode: number}).exitCode : 1;
+  }
 }
 else if (sessionCommands.has(name)) {
   try {

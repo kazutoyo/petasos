@@ -227,12 +227,15 @@ const definitions: {name: string, title: string, description: string, inputSchem
       properties: {
         selector: selectorSchema,
         condition: {type: 'string', enum: ['visible', 'hidden', 'enabled'], description: 'Condition for a selector wait. Defaults to visible.'},
-        idle: {type: 'boolean', description: 'When true, wait for the semantic tree to stop changing.'},
+        idle: {type: 'boolean', const: true, description: 'When true, wait for the semantic tree to stop changing.'},
         timeout: timeoutSchema,
         interactive: interactiveSchema,
         diff: diffFlagSchema,
       },
-      anyOf: [{required: ['selector']}, {required: ['idle']}],
+      oneOf: [
+        {required: ['selector'], not: {required: ['idle']}},
+        {required: ['idle'], not: {anyOf: [{required: ['selector']}, {required: ['condition']}]}},
+      ],
     },
     annotations: {readOnlyHint: true, idempotentHint: true, openWorldHint: false},
     plan: waitPlan,
