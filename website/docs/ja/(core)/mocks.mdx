@@ -61,7 +61,7 @@ __petasos.nativeModule('MySettings', {
 
 ## 契約検証（Contract Verification）
 
-モックと実機の挙動のズレを検出するため、契約検証ツール（`src/contract.mjs` / `petasos verify-contracts`）を用意しています。
+モックと実機の挙動のズレを検出するため、契約検証ツール（`src/contract.mts` / `petasos verify-contracts`）を用意しています。
 
 - 既定では `shapeOf()` と `createRecorder()` はスカラー値（文字列・数値・真偽値）を取り除き、型と構造だけを記録します（`allowValues` に明示的に指定した `Module.method` を除く）。ただし、**オブジェクトのキー名** と **`Error.name` / `Error.code`** はそのまま保持されるため、CI に保存する前はダミーデータで記録するか、機密情報が含まれないようサニタイズしてください。
 - 実機で記録したファイルと petasos モックの出力を CI で比較できます。

@@ -4,14 +4,14 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {MODULES} from '../src/module-manifest.mjs';
-import {bundlePathOf} from '../src/project.mjs';
-import {resolveModules, validateManifest} from '../src/resolve-modules.mjs';
+import {MODULES} from '../src/module-manifest.mts';
+import {bundlePathOf} from '../src/project.mts';
+import {resolveModules, validateManifest} from '../src/resolve-modules.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = resolve(process.env.PETASOS_RN ?? join(root, '.rn'));
 const tester = join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 const dir = mkdtempSync(join(tmpdir(), 'module-isolation-'));
 
 function writeJson(path, value) {
@@ -45,7 +45,7 @@ function runOnFantom(platform, code, {modulesSpec, appDir} = {}) {
     }
   `;
   writeFileSync(js, harness);
-  const packArgs = [join(root, 'src/pack.mjs'), platform, js, hbc];
+  const packArgs = [join(root, 'src/pack.mts'), platform, js, hbc];
   if (appDir) packArgs.push('--app=' + appDir);
   if (modulesSpec !== undefined) packArgs.push('--modules=' + modulesSpec);
   execFileSync(process.execPath, packArgs, {cwd: root, env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''}});
@@ -493,7 +493,7 @@ try {
   {
     const dummyJs = join(dir, 'dummy.js'), dummyHbc = join(dir, 'dummy.hbc');
     writeFileSync(dummyJs, '');
-    const pack = extra => spawnSync(process.execPath, [join(root, 'src/pack.mjs'), 'android', dummyJs, dummyHbc, ...extra], {
+    const pack = extra => spawnSync(process.execPath, [join(root, 'src/pack.mts'), 'android', dummyJs, dummyHbc, ...extra], {
       cwd: root,
       encoding: 'utf8',
       env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''},

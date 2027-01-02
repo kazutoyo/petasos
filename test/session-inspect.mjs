@@ -5,9 +5,9 @@ import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {semanticTree} from '../src/semantic.mjs';
-import {inspectSession} from '../src/session-inspect.mjs';
-import {loadSourceMapForBundle, parseSourceMap, sidecarPathFor} from '../src/source-map.mjs';
+import {semanticTree} from '../src/semantic.mts';
+import {inspectSession} from '../src/session-inspect.mts';
+import {loadSourceMapForBundle, parseSourceMap, sidecarPathFor} from '../src/source-map.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = process.env.PETASOS_RN ?? join(root, '.rn');
@@ -93,7 +93,7 @@ writeFileSync(`${appJs}.map`, JSON.stringify({
   names: [],
   mappings: mapLines.join(';'),
 }));
-execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, appJs, appHbc], {cwd: root, stdio: 'inherit', env: {...process.env, PETASOS_RN: rn}});
+execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, appJs, appHbc], {cwd: root, stdio: 'inherit', env: {...process.env, PETASOS_RN: rn}});
 assert.ok(existsSync(sidecarPathFor(appHbc)), 'pack.mjs writes a source map sidecar when adjacent .map exists');
 const packedSourceMap = loadSourceMapForBundle(appHbc);
 assert.ok(packedSourceMap && packedSourceMap.preludeLines > 0, 'packed source map sidecar loads with preludeLines');
@@ -325,7 +325,7 @@ try {
 // --- Actual host synthetic controls, without React: the compact date picker exposes its pills as header items and
 // opens a nonmodal popover window. The popover takes every touch while it is open, even though it is not modal. iOS only. ---
 if (platform === 'ios') {
-  const {requireHost, testerIn} = await import('../src/host.mjs');
+  const {requireHost, testerIn} = await import('../src/host.mts');
   function pickerFixture() {
     const m = nativeFabricUIManager;
     globalThis.RN$stopSurface = () => {};
@@ -350,7 +350,7 @@ if (platform === 'ios') {
   const pickerChild = await (async () => {
     const js = join(dir, 'app.js'), bundle = join(dir, 'app.hbc');
     writeFileSync(js, `(${pickerFixture})();`);
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', js, bundle], {cwd: root, stdio: 'inherit', env: {...process.env, PETASOS_RN: rn}});
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), 'ios', js, bundle], {cwd: root, stdio: 'inherit', env: {...process.env, PETASOS_RN: rn}});
     const host = requireHost();
     return spawn(testerIn(host), ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error'], {stdio: ['pipe', 'pipe', 'inherit']});
   })();

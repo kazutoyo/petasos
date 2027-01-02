@@ -5,7 +5,7 @@ import {chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFi
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {parseOpenArgs} from '../src/open-actions.mjs';
+import {parseOpenArgs} from '../src/open-actions.mts';
 import {
   acquireSessionOwnership,
   endpoint,
@@ -17,7 +17,7 @@ import {
   sessionRunFlags,
   sessionScreenshotPath,
   sessionOwnershipPath,
-} from '../src/session-lifecycle.mjs';
+} from '../src/session-lifecycle.mts';
 
 // 1. Session names: the omitted name stays compatible, useful Unicode names work, unsafe names do not.
 assert.equal(sessionName(), 'default');
@@ -133,7 +133,7 @@ const ownershipTiming = {heartbeatMs: 20, staleAfterMs: 80};
 {
   const root = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-race-'));
   const helper = join(root, 'ownership-helper.mjs');
-  const lifecycle = pathToFileURL(resolve(import.meta.dirname, '../src/session-lifecycle.mjs')).href;
+  const lifecycle = pathToFileURL(resolve(import.meta.dirname, '../src/session-lifecycle.mts')).href;
   writeFileSync(helper, `import {existsSync, writeFileSync} from 'node:fs';
 import {acquireSessionOwnership} from ${JSON.stringify(lifecycle)};
 const [mode, project, session, marker, result] = process.argv.slice(2);

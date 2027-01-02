@@ -4,7 +4,7 @@
 
 ## Names and endpoints
 
-`src/session-lifecycle.mjs` exports:
+`src/session-lifecycle.mts` exports:
 
 ```js
 sessionName(value)       // validated name; undefined -> "default"

@@ -32,13 +32,13 @@ Before adding new code, each existing subsystem was audited against P0 requireme
 
 | Module & Symbols | What `verify` Reuses | Limitations & Required Adjustments |
 |---|---|---|
-| `src/device.mjs` (`DEVICE_PRESETS`, `resolveDeviceOption`, `mergeDeviceEnvs`, `parseDeviceEnv`, `resolveClockOption`) | Reuses all 5 device presets (`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`), JSON device overrides, `colorScheme`, `insets`, `clock`, and positive-number validation for `fontScale` (`src/device.mjs:81`). | `resolveDeviceOption` accepts any positive `fontScale`; `verify` should bound `fontScale` to `[0.5, 4.0]` to catch typos like `200`. On Linux, Apple fonts are absent (`src/cli.mjs:115`, RFC 0001), so default devices must be Android-only on Linux (`['pixel-9']`) vs `['iphone-17', 'pixel-9']` on macOS, with an explicit warning if an iOS device is requested on Linux. |
-| `src/project.mjs` (`findProject`, `bundle`, `host`, `networkOf`, `websocketOf`, `bundlePathOf`) | Reuses `findProject`, `networkOf`, `websocketOf`, `bundlePathOf`, and the SHA-256 cached Metro+`hermesc` pipeline so a 4-case matrix bundles **at most once per unique platform** (ios/android). | `host()` (`src/project.mjs:89`) and `bundle()` (`src/project.mjs:102`) are currently module-private; export thin wrappers (`prepareProjectHost`, `prepareProjectBundle`). `explore()` (`src/project.mjs:210`) is hardcoded to `open.mjs` and overwrites `build/<platform>.png`; do **not** reuse `explore()`. |
-| `src/session.mjs` & `src/session-lifecycle.mjs` (`serve`, `endpoint`, `acquireSessionOwnership`) | Do **not** route `verify` over Unix sockets or `petasos serve`. Reuse `src/session-redaction.mjs` (`redactSessionJson`, `redactedErrorMessage`). | Interactive session sockets + lockfile ownership generations are designed for long-lived multi-command CLI/MCP sessions, not short-lived matrix runs; adding a socket hop adds process overhead, lock cleanup risk on `SIGKILL`, and blocks internal diagnostic calls. Spawn `fantom_tester` directly per case (like `src/run.mjs:22` and `adapters/e2e/host.ts:32`). |
-| `src/semantic.mjs` & `src/session-actions.mjs` (`semanticTree`, `act`, `parseSession`, `required`) | Reuses `semanticTree()`, `parseSession()`, `required()`, and `act()` verbatim in-process for flow steps and scroll gestures. | `act()`'s `scroll until` (`src/session-actions.mjs:199-213`) stops as soon as `select(screen, target)` finds *any* visible node—even a 1pt sliver or a button covered by a sticky bar—and has no off-screen diagnosis on failure. `verify` needs its own reachability evaluator built on `observe` + `swipe` + `explain`/`inspect` + mounted-tree diagnosis. |
-| `src/session-flows.mjs` (`createFlows`, `replaySecrets`) | Reuses `replaySecrets(path)` (validates flow file and reads only referenced `PETASOS_SECRET_*` env vars) and `createFlows({project, tree, read, execute, parseSession, required})` verbatim! | `createFlows` is completely decoupled from Unix sockets. Only constraint: forbid `screenshot` steps inside a verify flow from escaping the run's artifact directory (or resolve relative paths into the case's artifact directory). |
-| `src/session-inspect.mjs` & `src/driver.js` (`inspect`, `explain`, `describe`, `hitDiagnosis`, `visibleRect`, `scrollInfo`) | Reuses `launch({redactSecure: true})`, `observe({semantic: true})`, `inspect`, `explain`, `swipe`, `report`, `screenshot`, and native `fontScale` wiring (`host.startSurface(w, h, scale, device.fontScale ?? 1, 0, 0)` at `src/driver.js:2031`, `DeviceInfo` at `src/driver.js:209`, `Unistyles` at `native/Unistyles.cpp:81`, `PlatformText.inc:224`). | **Key limitation**: `describe()` (`src/driver.js:1236-1276`) omits nodes where `seen.width <= 0 || seen.height <= 0` (`gone = true`), so off-screen or completely clipped controls are **absent from `observe()`**. `session-inspect.mjs` also cannot inspect non-control semantic nodes (`no-host-reference`, `src/session-inspect.mjs:27`). Solution: add one ~55-line read-only `diagnoseTarget` command in `src/driver.js` (pure JS, no C++ host rebuild needed) that scans mounted `byTag` fibers on failure. |
-| `src/session-diagnostics.mjs` (`createSessionDiagnostics`, `sanitizeDiagnosticText`, `sanitizeDiagnosticUrl`) | Reuses per-case bounded, redacted console log history (`LOG_LIMIT = 200`), redacted network history, and URL secret stripping. | Currently `run.mjs` only invokes `diagnostics.recordConsole` / `diagnostics.answer` when `--serve` is set. `verify-runner.mjs` wires `createSessionDiagnostics({secrets})` unconditionally for every case. |
+| `src/device.mts` (`DEVICE_PRESETS`, `resolveDeviceOption`, `mergeDeviceEnvs`, `parseDeviceEnv`, `resolveClockOption`) | Reuses all 5 device presets (`iphone-17`, `iphone-se`, `ipad-pro`, `pixel-9`, `pixel-tablet`), JSON device overrides, `colorScheme`, `insets`, `clock`, and positive-number validation for `fontScale` (`src/device.mts:81`). | `resolveDeviceOption` accepts any positive `fontScale`; `verify` should bound `fontScale` to `[0.5, 4.0]` to catch typos like `200`. On Linux, Apple fonts are absent (`src/cli.mts:115`, RFC 0001), so default devices must be Android-only on Linux (`['pixel-9']`) vs `['iphone-17', 'pixel-9']` on macOS, with an explicit warning if an iOS device is requested on Linux. |
+| `src/project.mts` (`findProject`, `bundle`, `host`, `networkOf`, `websocketOf`, `bundlePathOf`) | Reuses `findProject`, `networkOf`, `websocketOf`, `bundlePathOf`, and the SHA-256 cached Metro+`hermesc` pipeline so a 4-case matrix bundles **at most once per unique platform** (ios/android). | `host()` (`src/project.mts:89`) and `bundle()` (`src/project.mts:102`) are currently module-private; export thin wrappers (`prepareProjectHost`, `prepareProjectBundle`). `explore()` (`src/project.mts:210`) is hardcoded to `open.mjs` and overwrites `build/<platform>.png`; do **not** reuse `explore()`. |
+| `src/session.mts` & `src/session-lifecycle.mts` (`serve`, `endpoint`, `acquireSessionOwnership`) | Do **not** route `verify` over Unix sockets or `petasos serve`. Reuse `src/session-redaction.mts` (`redactSessionJson`, `redactedErrorMessage`). | Interactive session sockets + lockfile ownership generations are designed for long-lived multi-command CLI/MCP sessions, not short-lived matrix runs; adding a socket hop adds process overhead, lock cleanup risk on `SIGKILL`, and blocks internal diagnostic calls. Spawn `fantom_tester` directly per case (like `src/run.mts:22` and `adapters/e2e/host.ts:32`). |
+| `src/semantic.mts` & `src/session-actions.mts` (`semanticTree`, `act`, `parseSession`, `required`) | Reuses `semanticTree()`, `parseSession()`, `required()`, and `act()` verbatim in-process for flow steps and scroll gestures. | `act()`'s `scroll until` (`src/session-actions.mts:199-213`) stops as soon as `select(screen, target)` finds *any* visible node—even a 1pt sliver or a button covered by a sticky bar—and has no off-screen diagnosis on failure. `verify` needs its own reachability evaluator built on `observe` + `swipe` + `explain`/`inspect` + mounted-tree diagnosis. |
+| `src/session-flows.mts` (`createFlows`, `replaySecrets`) | Reuses `replaySecrets(path)` (validates flow file and reads only referenced `PETASOS_SECRET_*` env vars) and `createFlows({project, tree, read, execute, parseSession, required})` verbatim! | `createFlows` is completely decoupled from Unix sockets. Only constraint: forbid `screenshot` steps inside a verify flow from escaping the run's artifact directory (or resolve relative paths into the case's artifact directory). |
+| `src/session-inspect.mts` & `src/driver.js` (`inspect`, `explain`, `describe`, `hitDiagnosis`, `visibleRect`, `scrollInfo`) | Reuses `launch({redactSecure: true})`, `observe({semantic: true})`, `inspect`, `explain`, `swipe`, `report`, `screenshot`, and native `fontScale` wiring (`host.startSurface(w, h, scale, device.fontScale ?? 1, 0, 0)` at `src/driver.js:2031`, `DeviceInfo` at `src/driver.js:209`, `Unistyles` at `native/Unistyles.cpp:81`, `PlatformText.inc:224`). | **Key limitation**: `describe()` (`src/driver.js:1236-1276`) omits nodes where `seen.width <= 0 || seen.height <= 0` (`gone = true`), so off-screen or completely clipped controls are **absent from `observe()`**. `session-inspect.mjs` also cannot inspect non-control semantic nodes (`no-host-reference`, `src/session-inspect.mts:27`). Solution: add one ~55-line read-only `diagnoseTarget` command in `src/driver.js` (pure JS, no C++ host rebuild needed) that scans mounted `byTag` fibers on failure. |
+| `src/session-diagnostics.mts` (`createSessionDiagnostics`, `sanitizeDiagnosticText`, `sanitizeDiagnosticUrl`) | Reuses per-case bounded, redacted console log history (`LOG_LIMIT = 200`), redacted network history, and URL secret stripping. | Currently `run.mjs` only invokes `diagnostics.recordConsole` / `diagnostics.answer` when `--serve` is set. `verify-runner.mjs` wires `createSessionDiagnostics({secrets})` unconditionally for every case. |
 | `native/Host.cpp` (`Files`, `StateModule`) | Reuses automatic temporary per-process `Files` directory (`native/Host.cpp:39-49`) when `PETASOS_FILES_DIR` is unset, and `StateModule::getEnv` (`native/Host.cpp:96-102`) which reads `PETASOS_DEVICE` and `PETASOS_CLOCK`. | If the caller's shell has `PETASOS_FILES_DIR` set, cases would share persistent MMKV/permissions/storage state. `verify-runner.mjs` **must** `delete caseEnv.PETASOS_FILES_DIR` so every case starts clean. |
 
 ### Native `fontScale` Fidelity Check
@@ -82,7 +82,7 @@ petasos verify [link] [options]
 
 ### Selector Grammar (`--reachable` and `--scroll-container`)
 
-Reuses `src/session-flows.mjs:428-438` so agents use one consistent syntax:
+Reuses `src/session-flows.mts:428-438` so agents use one consistent syntax:
 
 - `id:<testId>` or `#<testId>` → `{ testId }`
 - `label:<label>` → `{ label }` (literal even if it starts with `--` or looks like `@e1`)
@@ -291,7 +291,7 @@ export interface VerifyDiagnostic {
 
 ### 4.3 Deterministic Text Output Format
 
-Matches Petasos's `ok  ` / `FAIL` style (`src/cli.mjs:75`, `src/run.mjs:231`):
+Matches Petasos's `ok  ` / `FAIL` style (`src/cli.mts:75`, `src/run.mts:231`):
 
 ```text
 petasos verify (headless host — not a physical device)
@@ -320,7 +320,7 @@ On failure, additionally print concise redacted lines if non-empty:
 
 A `--reachable` target passes **if and only if all 4 hold**:
 
-1. **Unique logical match**: Exactly 1 logical target matches in the semantic tree (matching `text` leaves inside a pressable/interactive ancestor collapse to that ancestor, mirroring `src/open-actions.mjs:153-184`; 2+ distinct matches fail as `ambiguous`).
+1. **Unique logical match**: Exactly 1 logical target matches in the semantic tree (matching `text` leaves inside a pressable/interactive ancestor collapse to that ancestor, mirroring `src/open-actions.mts:153-184`; 2+ distinct matches fail as `ambiguous`).
 2. **Interactive control**: Matched node has an interactive role (`INTERACTIVE_ROLES`), `pressable`, or `scrollable` (unless the user explicitly wrote a non-interactive role selector like `role:heading/Title`). Otherwise fail as `not-a-control`.
 3. **Hit-test actionable**: `explain` (`hitDiagnosis`) returns `actionable === true` (or `reason === 'disabled'` ONLY when config explicitly sets `allowDisabled: true`).
 4. **Unclipped geometry**: `visibleRect.width >= rect.width - 1` and `visibleRect.height >= rect.height - 1` (1pt tolerance for subpixel rounding such as Pixel 9's `411.43` / `2.625` scale).
@@ -377,7 +377,7 @@ If a case specifies multiple `--reachable` checks (e.g., a top filter control an
 |---|---|
 | Flow `${PETASOS_SECRET_*}` & `fill` values | Resolved only via `replaySecrets(flowPath)` in parent; stripped from `fantom_tester` env; added to `secrets` set passed to `createSessionDiagnostics`, `redactedErrorMessage`, and final `redactSessionJson`. |
 | `secureTextEntry` inputs | `launch({redactSecure: true})` masks secure fields in screenshots (`src/driver.js:146-151`) and omits values in `describe()` (`src/driver.js:1265`) and `inspectIdentity()` (`src/driver.js:603-610`). |
-| URL query strings, tokens, `data:` URIs | Stripped by `sanitizeDiagnosticUrl` and `sanitizeDiagnosticText` (`src/session-diagnostics.mjs:34-43`). |
+| URL query strings, tokens, `data:` URIs | Stripped by `sanitizeDiagnosticUrl` and `sanitizeDiagnosticText` (`src/session-diagnostics.mts:34-43`). |
 | Raw React props / state | `diagnoseTarget` uses `inspectIdentity` and `fiberAncestry` (names + source locations only; never raw props/state/input values). |
 | Unanswered network requests / console logs | Captured (sanitized, bounded to 200 entries) in `evidence` on failure; **not** an automatic P0 hard failure (prevents false positives on unmocked remote images/telemetry while surfacing root causes when a screen stalls on a spinner). |
 
@@ -385,16 +385,16 @@ If a case specifies multiple `--reachable` checks (e.g., a top filter control an
 
 ## 7. Implementation Boundaries
 
-Every file below has a single, clear responsibility and respects `tsconfig.json` (`checkJs: true`, `strict: true`, `src/*.mjs`):
+Every file below has a single, clear responsibility and respects `tsconfig.json` (`checkJs: true`, `strict: true`, `src/*.mts`):
 
 | File | Change Type | Exact Responsibility & Source References |
 |---|---|---|
 | `src/driver.js` | Edit (~60 lines) | Add read-only `diagnoseTarget({testId, label, role, any, limit = 5})` to `commands` (next to `inspect`/`explain` at `src/driver.js:2036-2048`). Reuses `byTag`, `find`, `rectOf`, `visibleRect`, `clips`, `parentView`, `isScroll`, `scrollInfo`, `hitDiagnosis`, `inspectIdentity`, `fiberAncestry`, `spoken`, `roleOf`, `isText`. Must omit secure text and never mutate state or advance time. |
-| `src/project.mjs` | Edit (~15 lines) | Export `prepareProjectHost(appDir, opts)` (wrapping `host()` at `src/project.mjs:89`) and `prepareProjectBundle(project, platform, hostInfo, opts)` (wrapping `bundle()` at `src/project.mjs:102`). Keep `init`/`build`/`open`/`serve` untouched. |
-| `src/verify-config.mjs` | New | `VerifyUsageError`, `parseVerifyArgs`, `loadVerifyConfig`, `parseSelector`, `resolveVerifyPlan`. Reuses `src/device.mjs` (`resolveDeviceOption`, `mergeDeviceEnvs`, `parseDeviceEnv`, `resolveClockOption`) and `src/session-flows.mjs` (`replaySecrets`). Validates bounds, rejects unknown config keys and `@eN` refs, emits Linux iOS warning. |
-| `src/verify-runner.mjs` | New | Direct host process transport (modeled on `src/run.mjs:22-135` + `adapters/e2e/host.ts` timeout/kill discipline), clean `caseEnv` (`delete PETASOS_FILES_DIR` & `PETASOS_SECRET_*`), `createSessionDiagnostics({secrets})`, `createFlows(...)`, multi-phase `checkReachability`, `diagnoseTarget` classification, atomic failure screenshots, signal cleanup reaper. |
-| `src/verify.mjs` | New | Orchestrates `resolveVerifyPlan` → `prepareProjectHost` → `prepareProjectBundle` (once per unique platform) → bounded-concurrency `runVerifyCase` → artifact pruning → `redactSessionJson` → deterministic text/JSON formatting → `process.exitCode` (`0`/`1`/`2`). |
-| `src/cli.mjs` | Edit (~15 lines) | Add `verify` to `usage` (`src/cli.mjs:9`) and `commands` (`src/cli.mjs:62`). Preserve exit code `2` for `VerifyUsageError` (and emit JSON error envelope when `--json` is passed). |
+| `src/project.mts` | Edit (~15 lines) | Export `prepareProjectHost(appDir, opts)` (wrapping `host()` at `src/project.mts:89`) and `prepareProjectBundle(project, platform, hostInfo, opts)` (wrapping `bundle()` at `src/project.mts:102`). Keep `init`/`build`/`open`/`serve` untouched. |
+| `src/verify-config.mts` | New | `VerifyUsageError`, `parseVerifyArgs`, `loadVerifyConfig`, `parseSelector`, `resolveVerifyPlan`. Reuses `src/device.mts` (`resolveDeviceOption`, `mergeDeviceEnvs`, `parseDeviceEnv`, `resolveClockOption`) and `src/session-flows.mts` (`replaySecrets`). Validates bounds, rejects unknown config keys and `@eN` refs, emits Linux iOS warning. |
+| `src/verify-runner.mts` | New | Direct host process transport (modeled on `src/run.mts:22-135` + `adapters/e2e/host.ts` timeout/kill discipline), clean `caseEnv` (`delete PETASOS_FILES_DIR` & `PETASOS_SECRET_*`), `createSessionDiagnostics({secrets})`, `createFlows(...)`, multi-phase `checkReachability`, `diagnoseTarget` classification, atomic failure screenshots, signal cleanup reaper. |
+| `src/verify.mts` | New | Orchestrates `resolveVerifyPlan` → `prepareProjectHost` → `prepareProjectBundle` (once per unique platform) → bounded-concurrency `runVerifyCase` → artifact pruning → `redactSessionJson` → deterministic text/JSON formatting → `process.exitCode` (`0`/`1`/`2`). |
+| `src/cli.mts` | Edit (~15 lines) | Add `verify` to `usage` (`src/cli.mts:9`) and `commands` (`src/cli.mts:62`). Preserve exit code `2` for `VerifyUsageError` (and emit JSON error envelope when `--json` is passed). |
 | `src/types.d.ts` | Edit (~80 lines) | Add TypeScript interfaces from Section 4.2 (`VerifyPlan`, `VerifyReport`, `VerifyCaseResult`, `VerifyCheckResult`, `TargetDiagnosis`, `VerifyEvidence`, `VerifyDiagnostic`) so `npm run typecheck` validates all new `.mjs` files. |
 | `skills/verify/SKILL.md` | New | Verification agent skill (Section 8). |
 | `skills/petasos/SKILL.md` | Edit (~6 lines) | Add short pointer to `petasos verify` and the `petasos-verify` skill for multi-device / `fontScale` / reachability checks. |
@@ -402,7 +402,7 @@ Every file below has a single, clear responsibility and respects `tsconfig.json`
 | `test/verify.mjs` | New | Host integration tests with failing and passing fixtures (Section 9). |
 | `scripts/check.sh` | Edit (~2 lines) | Run `node test/verify-config.mjs` and `node test/verify.mjs` in CI/local check suite. |
 
-**Explicit non-edits in P0**: Do **not** modify `src/run.mjs`, `src/session.mjs`, `src/session-lifecycle.mjs`, `src/session-mcp.mjs`, `native/*`, or `adapters/e2e/*`.
+**Explicit non-edits in P0**: Do **not** modify `src/run.mts`, `src/session.mts`, `src/session-lifecycle.mts`, `src/session-mcp.mts`, `native/*`, or `adapters/e2e/*`.
 
 ---
 
@@ -444,7 +444,7 @@ Key sections in `skills/verify/SKILL.md`:
 
 ### 9.2 Host Integration Tests (`test/verify.mjs` — requires `.rn` / `PETASOS_RN`)
 
-Reuse the self-contained Metro-bundle module injection pattern from `test/session-inspect.mjs:17-57` (zero external app or PR #71 dependency). Build two compact product-screen fixtures packed via `src/pack.mjs` in a temp `petasos/` project:
+Reuse the self-contained Metro-bundle module injection pattern from `test/session-inspect.mjs:17-57` (zero external app or PR #71 dependency). Build two compact product-screen fixtures packed via `src/pack.mts` in a temp `petasos/` project:
 
 1. **Failing fixture (non-scrollable parent at `fontScale: 2`)**:
    - Renders a product title, multi-paragraph description (normal `allowFontScaling` default), and `<Pressable testID="add-to-bag"><Text>Add to bag</Text></Pressable>` inside a plain `<View style={{flex: 1, padding: 20}}>`.

@@ -5,12 +5,12 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {discoverAppFonts} from '../src/app-fonts.mjs';
+import {discoverAppFonts} from '../src/app-fonts.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = resolve(process.env.PETASOS_RN ?? join(root, '.rn'));
 const tester = join(rn, 'private/react-native-fantom/build/tester-opt/fantom_tester');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 const sampleFont = join(rn, 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'app-fonts-')));
 
@@ -249,7 +249,7 @@ try {
   for (const platform of ['ios', 'android']) {
     const hbc = join(dir, `pack-${platform}.hbc`);
     execFileSync(process.execPath, [
-      join(root, 'src/pack.mjs'), platform, probeJs, hbc,
+      join(root, 'src/pack.mts'), platform, probeJs, hbc,
       '--app=' + app1, '--modules=expo', '--allow-mismatch',
     ], {cwd: root, env: {...process.env, PETASOS_RN: rn, PETASOS_MODULES: ''}});
     const {config, probe} = runFantom(hbc, {launch: true});

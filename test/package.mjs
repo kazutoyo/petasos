@@ -76,7 +76,7 @@ try {
   assert.match(other.stdout, /react-native-worklets: the app has 0\.0\.1, the host has/);
   // Another patch release only passes when it was tested with the host.
   const version = text => write('node_modules/react-native-worklets/package.json', JSON.stringify({version: text}));
-  assert.equal(pinned.sets[usual].packages['react-native-worklets'], '0.13.3', 'choose tested versions for the new host, here and in src/host.mjs');
+  assert.equal(pinned.sets[usual].packages['react-native-worklets'], '0.13.3', 'choose tested versions for the new host, here and in src/host.mts');
   for (const text of ['0.13.2', '0.13.4']) {
     version(text);
     const near = petasos(['doctor']);

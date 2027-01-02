@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {spawnHost} from '../adapters/e2e/host.ts'
-import {streams} from '../src/network.mjs'
+import {streams} from '../src/network.mts'
 
 {
   const delivered = [], failures = []
@@ -76,7 +76,7 @@ try {
   const input = join(dir, 'app.js'), bundle = input + '.hbc'
   writeFileSync(input, '(' + app + ')();')
   for (const platform of ['ios', 'android']) {
-    execFileSync(process.execPath, ['src/pack.mjs', platform, input, bundle])
+    execFileSync(process.execPath, ['src/pack.mts', platform, input, bundle])
     const sources = new Map(), canceled = []
     const network = request => {
       const path = new URL(request.url).pathname.slice(1)

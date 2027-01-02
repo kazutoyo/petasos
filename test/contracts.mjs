@@ -4,10 +4,10 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compareContracts, createRecorder, evaluateCoverageContracts, instrumentModule, parseContracts, shapeOf} from '../src/contract.mjs';
+import {compareContracts, createRecorder, evaluateCoverageContracts, instrumentModule, parseContracts, shapeOf} from '../src/contract.mts';
 
 const root = join(import.meta.dirname, '..');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 
 // 1. Privacy-safe by default: strips raw values unless listed in allowValues
 {

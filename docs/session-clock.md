@@ -48,7 +48,7 @@ Every successful clock command returns the current status:
 
 ## Session integration
 
-`src/session-clock.mjs` exports:
+`src/session-clock.mts` exports:
 
 ```js
 import {clockSession, activity} from './session-clock.mjs';

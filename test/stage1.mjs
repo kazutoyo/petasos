@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import vm from 'node:vm';
 import {petasos} from '../adapters/e2e/index.ts';
-import {assertCompatible, pinned, requireHost, resolveHost} from '../src/host.mjs';
+import {assertCompatible, pinned, requireHost, resolveHost} from '../src/host.mts';
 
 const root = resolve(import.meta.dirname, '..');
 const rn = resolve(process.env.PETASOS_RN ?? join(root, '.rn'));
@@ -278,7 +278,7 @@ mkdir -p "$3/drawable-mdpi"
 cp icon.xml "$3/drawable-mdpi/ic_test.xml"
 `);
     write('cache-app/petasos/mocks.js', '');
-    const cli = join(root, 'src/cli.mjs');
+    const cli = join(root, 'src/cli.mts');
     const runCli = (args, extraEnv = {}) => spawnSync(process.execPath, [cli, ...args], {
       cwd: appDir, encoding: 'utf8', env: {...process.env, PETASOS_RN: rn, ...extraEnv},
     });

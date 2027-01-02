@@ -14,7 +14,7 @@ try {
   for (const platform of ['ios', 'android']) {
     const bundle = join(dir, platform + '.hbc');
     const example = join(rn, 'bundles', 'index-' + platform + '.js');
-    const pack = input => execFileSync(process.execPath, ['src/pack.mjs', platform, input, bundle, '--modules=core']);
+    const pack = input => execFileSync(process.execPath, ['src/pack.mts', platform, input, bundle, '--modules=core']);
     pack(example);
     for (const [videoFrameIntervalMs, interval] of [[undefined, 32], [96, 96], [96, 32]]) {
       if (videoFrameIntervalMs === 96 && interval === 32) {

@@ -17,7 +17,7 @@ if [ -e "$rn/prebuilt.json" ]; then
       if (theirs !== ours) { differs = 1; console.error(`${id}: the app has ${theirs}, the downloaded host has ${ours}`); }
     }
     if (differs) console.error("Build a host for this app: scripts/setup.sh --build, then this script again."); else console.log("The downloaded host fits this app.");
-    process.exit(differs)' "$root/src/host.mjs" "$rn/prebuilt.json" "$app"
+    process.exit(differs)' "$root/src/host.mts" "$rn/prebuilt.json" "$app"
   exit
 fi
 tester=$rn/private/react-native-fantom/tester
@@ -29,7 +29,7 @@ package() {
     const {installed} = await import(pathToFileURL(process.argv[1]).href);
     const found = installed(process.argv[2], process.argv[3]);
     if (found) console.log(found.dir);
-  ' "$root/src/host.mjs" "$1" "$app"
+  ' "$root/src/host.mts" "$1" "$app"
 }
 nitro=$(package react-native-nitro-modules)
 mmkv=$(package react-native-mmkv)

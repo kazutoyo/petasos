@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {PassThrough} from 'node:stream';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
-import {mcp} from '../../../src/session-mcp.mjs';
+import {mcp} from '../../../src/session-mcp.mts';
 import {fixtureSend} from './fixture-send.mjs';
 
 function lineMessages(readable, onClose) {
@@ -59,7 +59,7 @@ export async function withMemoryMcp(run) {
   }
 }
 
-const moduleUrl = pathToFileURL(resolve(import.meta.dirname, '../../../src/session-mcp.mjs')).href;
+const moduleUrl = pathToFileURL(resolve(import.meta.dirname, '../../../src/session-mcp.mts')).href;
 const fixtureUrl = pathToFileURL(resolve(import.meta.dirname, './fixture-send.mjs')).href;
 const stdioProgram = `
 import {mcp} from ${JSON.stringify(moduleUrl)};

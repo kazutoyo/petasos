@@ -67,7 +67,7 @@ module.exports = {...base, transform(args) {
     const bundle = join(dir, platform + '.js'), hbc = bundle + '.hbc';
     execFileSync(process.execPath, [join(dir, 'bundle.js'), basename(dir) + '/app.js', bundle, platform],
       {stdio: 'inherit', env: {...process.env, GESTURES_APP: app, WORKLETS_APP: app, BABEL_ENV: 'production', BABEL_DISABLE_CACHE: '1'}});
-    execFileSync(process.execPath, ['src/pack.mjs', platform, bundle, hbc], {stdio: 'inherit'});
+    execFileSync(process.execPath, ['src/pack.mts', platform, bundle, hbc], {stdio: 'inherit'});
     await exercise(hbc);
     console.log(platform + ' gestures passed');
   }

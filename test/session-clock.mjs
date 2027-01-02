@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {activity, clockSession, parseClockTime, parseDuration} from '../src/session-clock.mjs';
+import {activity, clockSession, parseClockTime, parseDuration} from '../src/session-clock.mts';
 
 assert.equal(parseDuration('7d'), 604_800_000);
 assert.equal(parseDuration('1.5h'), 5_400_000);
@@ -80,7 +80,7 @@ try {
   const script = join(dir, 'app.js'), packed = join(dir, 'app.hbc');
   writeFileSync(script, '(' + app + ')();');
   for (const platform of ['ios', 'android']) {
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, script, packed]);
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, script, packed]);
     const steps = [
       ['clock', {action: 'status'}],
       ['activity'],
@@ -207,7 +207,7 @@ try {
   const queueScript = join(dir, 'queue.js'), queuePacked = join(dir, 'queue.hbc');
   writeFileSync(queueScript, '(' + queueApp + ')();');
   for (const platform of ['ios', 'android']) {
-    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), platform, queueScript, queuePacked]);
+    execFileSync(process.execPath, [join(root, 'src/pack.mts'), platform, queueScript, queuePacked]);
     const steps = [
       ['activity'],
       ['advance', {ms: 16}],
@@ -284,7 +284,7 @@ try {
   }
   const idleScript = join(dir, 'idle.js'), idlePacked = join(dir, 'idle.hbc');
   writeFileSync(idleScript, '(' + idleApp + ')();');
-  execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', idleScript, idlePacked]);
+  execFileSync(process.execPath, [join(root, 'src/pack.mts'), 'ios', idleScript, idlePacked]);
   const idleOut = execFileSync(tester, ['--bundlePath', idlePacked, '--interactive', '--minLogLevel', 'error'], {
     input: Buffer.byteLength('$$petasos("activity")') + '\n$$petasos("activity")',
     encoding: 'utf8',

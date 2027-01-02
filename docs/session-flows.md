@@ -1,6 +1,6 @@
 # Session automation flows
 
-`src/session-flows.mjs` contains the shared implementation for higher-level interactive-session commands:
+`src/session-flows.mts` contains the shared implementation for higher-level interactive-session commands:
 
 - `batch` — run a JSON list of session commands in order
 - `forms` — report likely input groups and submit controls

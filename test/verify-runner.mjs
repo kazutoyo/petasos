@@ -1,4 +1,4 @@
-// Tests for src/verify-host.mjs and src/verify-runner.mjs:
+// Tests for src/verify-host.mts and src/verify-runner.mts:
 // - isolated env hygiene, verifyDevice validation, timeout/abort reaping, host failures,
 // - network mocks & console/URL/secret redaction, flow execution & screenshot containment,
 // - and end-to-end real headless host runs against test/verify-fixture.mjs when PETASOS_RN/.rn is available.
@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {prepareProjectBundle, prepareProjectHost} from '../src/project.mjs';
-import {buildCaseEnv} from '../src/verify-host.mjs';
-import {runVerifyCase} from '../src/verify-runner.mjs';
+import {prepareProjectBundle, prepareProjectHost} from '../src/project.mts';
+import {buildCaseEnv} from '../src/verify-host.mts';
+import {runVerifyCase} from '../src/verify-runner.mts';
 import {availableFixturePlatforms, createVerifyFixture, defaultRnDir} from './verify-fixture.mjs';
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

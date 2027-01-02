@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {act, parseSession} from '../src/session-actions.mjs';
-import {semanticTree} from '../src/semantic.mjs';
-import {createFlows, replaySecrets} from '../src/session-flows.mjs';
+import {act, parseSession} from '../src/session-actions.mts';
+import {semanticTree} from '../src/semantic.mts';
+import {createFlows, replaySecrets} from '../src/session-flows.mts';
 
 const temporary = mkdtempSync(join(tmpdir(), 'petasos-flows-'));
 

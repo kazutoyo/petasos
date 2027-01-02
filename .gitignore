@@ -2,3 +2,6 @@
 prebuilt/*/node_modules
 /node_modules
 /.mutator/
+/.package-build/
+/src/*.mjs
+/adapters/e2e/*.js

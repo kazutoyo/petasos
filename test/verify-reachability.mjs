@@ -1,13 +1,13 @@
-// Unit and headless-host integration tests for `src/verify-reachability.mjs`,
+// Unit and headless-host integration tests for `src/verify-reachability.mts`,
 // `diagnoseTarget`, and `verifyDevice` in `src/driver.js`.
-// Run: PETASOS_RN=$(node src/cli.mjs fetch) node test/verify-reachability.mjs
+// Run: PETASOS_RN=$(node src/cli.mts fetch) node test/verify-reachability.mjs
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {checkReachability} from '../src/verify-reachability.mjs';
+import {checkReachability} from '../src/verify-reachability.mts';
 import {availableFixturePlatforms, createVerifyFixture, defaultRnDir} from './verify-fixture.mjs';
 
 const repoRoot = resolve(import.meta.dirname, '..');
@@ -420,7 +420,7 @@ function openHost(rn, platform, bundlePath, deviceEnv) {
 }
 
 function packBundle(rn, platform, appJs, outHbc) {
-  execFileSync(process.execPath, [join(repoRoot, 'src/pack.mjs'), platform, appJs, outHbc], {
+  execFileSync(process.execPath, [join(repoRoot, 'src/pack.mts'), platform, appJs, outHbc], {
     cwd: repoRoot,
     stdio: 'pipe',
     env: {...process.env, PETASOS_RN: rn},

@@ -49,7 +49,7 @@ try {
     } else {
       run('scripts/bundle.sh', ['adapters/e2e/regression/index.js', platform, js]);
     }
-    execFileSync(process.execPath, ['src/pack.mjs', platform, js, join(dir, platform + '.hbc'),
+    execFileSync(process.execPath, ['src/pack.mts', platform, js, join(dir, platform + '.hbc'),
       ...(libraries ? ['--app=' + native, '--assets=' + assets] : ['--modules=core'])],
       {cwd: root, stdio: 'inherit'});
   }

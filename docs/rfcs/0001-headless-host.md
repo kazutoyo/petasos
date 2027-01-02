@@ -29,9 +29,9 @@ No pull requests go to React Native for now, because this project is still an ex
 
 - `src/driver.js` runs in the same Hermes runtime as the app. A tap finds the element's center, passes that point through Fabric's hit test, and sends the touch to whatever was hit. A covered element cannot be tapped.
 - The clock is virtual and advances in 16 ms frames. Timers, animations, `Date.now()` and `performance.now()` share it.
-- `src/pack.mjs` puts the driver and the mocks in front of an app bundle for one platform and compiles it. `adapters/` has a directory for each test framework that can drive the result, so far only e2e. `src/run.mjs` sends a list of steps, for work on petasos itself.
+- `src/pack.mts` puts the driver and the mocks in front of an app bundle for one platform and compiles it. `adapters/` has a directory for each test framework that can drive the result, so far only e2e. `src/run.mts` sends a list of steps, for work on petasos itself.
 - `src/modules` holds the native halves of libraries, written in JavaScript: screens and headers, pager, gestures, networking, Expo modules, Firebase and others.
-- `src/host.mjs` finds the host: `PETASOS_RN`, then `.rn/` in a checkout, then the cache. `petasos fetch` downloads the one that `host.json` names into the cache. `scripts/setup.sh` copies it into `.rn/`, or builds one there from a pinned React Native commit, see [Compiled hosts](#compiled-hosts).
+- `src/host.mts` finds the host: `PETASOS_RN`, then `.rn/` in a checkout, then the cache. `petasos fetch` downloads the one that `host.json` names into the cache. `scripts/setup.sh` copies it into `.rn/`, or builds one there from a pinned React Native commit, see [Compiled hosts](#compiled-hosts).
 
 - `src/expo/prelude.js` stands in for ExpoModulesCore. It runs before the app bundle and installs `globalThis.expo`. A module without an entry is reported as absent, and calling a function without an entry throws an error that names it. An unlisted property reads as a function, so code that checks whether a property exists can be misled.
 
@@ -54,8 +54,8 @@ No pull requests go to React Native for now, because this project is still an ex
 These tools check the host:
 
 - `scripts/check.sh` runs all checks that need no app, and those of Nitro Modules, MMKV and Unistyles when `scripts/build-native.sh` has linked them. `test/worklets.mjs`, `test/screens.mjs` and `test/gestures.mjs` take the directory of an app that has the libraries installed.
-- The `report` step of `src/run.mjs` lists the native modules and functions an app asked for and did not get. `src/open.mjs`, the steps behind `petasos open`, opens an app with `explore`, which goes on where a test would fail, and prints that list.
-- `src/probe.mjs` renders each of React Native's official example screens in its own process and lists what fails.
+- The `report` step of `src/run.mts` lists the native modules and functions an app asked for and did not get. `src/open.mts`, the steps behind `petasos open`, opens an app with `explore`, which goes on where a test would fail, and prints that list.
+- `src/probe.mts` renders each of React Native's official example screens in its own process and lists what fails.
 - `oracle/native.py` performs the same steps on Android and records results and positions. It is throwaway code with a fixed device model and device ID.
 
 ### Compiled hosts
@@ -65,7 +65,7 @@ These tools check the host:
 - `scripts/host-name.sh` hashes everything that goes into the host. The hash is the name of the release, so a checkout always finds the host that belongs to it, and there is no version to maintain. A push to main compiles and publishes only when the hash is new.
 - `host.json` pins the host that users get, with its SHA-256 for each system. `scripts/pin-host.sh` writes it after a release. CI runs `test/package.mjs` with that host, so a change to the driver that needs a newer host cannot go unnoticed. Nothing builds a host unless `scripts/setup.sh --build` asks for it.
 - `scripts/package.sh` keeps the layout of `.rn/`, with the tester, the Hermes compiler, the fonts and the finished bundles of the apps that the checks run. Metro and React Native's sources are left out, so nothing else can be bundled with it. An app brings its own Metro.
-- Each directory in `prebuilt/` is a set of package versions, and each set has its own host. `scripts/package-all.sh` compiles the packages in, one set after the other, and `src/host.mjs` chooses the host with the fewest differences from the app. To add a set, add a directory with a `package.json` and a lockfile. The C++ and the JavaScript of a package have to come from the same version, so `petasos doctor` refuses a host that differs from the app. An app without these packages can use the host as well.
+- Each directory in `prebuilt/` is a set of package versions, and each set has its own host. `scripts/package-all.sh` compiles the packages in, one set after the other, and `src/host.mts` chooses the host with the fewest differences from the app. To add a set, add a directory with a `package.json` and a lockfile. The C++ and the JavaScript of a package have to come from the same version, so `petasos doctor` refuses a host that differs from the app. An app without these packages can use the host as well.
 - On Linux the archive contains every library but glibc. On macOS it is built for macOS 14, but has only run on the versions listed under Measurements.
 - The macOS programs are signed ad hoc and not notarized. macOS does not block them, because `curl` does not mark its downloads as quarantined.
 

@@ -1,7 +1,7 @@
 import {defineConfig} from '@mizchi/mutator';
 
 export default defineConfig({
-  include: ['src/session-clock.mjs', 'src/semantic.mjs'],
+  include: ['src/session-clock.mts', 'src/semantic.mts'],
   runner: 'vitest',
   vitestConfig: 'vitest.config.mjs',
   reporters: ['text', 'json'],

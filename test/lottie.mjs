@@ -142,7 +142,7 @@ function bundle(platform) {
   const js = join(root, `lottie-${platform}.js`);
   const hbc = js + '.hbc';
   writeFileSync(js, source);
-  execFileSync(process.execPath, ['src/pack.mjs', platform, js, hbc, '--modules=lottie'], {stdio: 'pipe'});
+  execFileSync(process.execPath, ['src/pack.mts', platform, js, hbc, '--modules=lottie'], {stdio: 'pipe'});
   return hbc;
 }
 

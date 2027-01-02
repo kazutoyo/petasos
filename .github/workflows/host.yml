@@ -84,7 +84,7 @@ jobs:
           if-no-files-found: error
       # Until host.json names a new host, users have these sources with the one before.
       - name: Check the host that users get
-        run: PETASOS_RN=$(node src/cli.mjs fetch) node test/package.mjs
+        run: PETASOS_RN=$(node src/cli.mts fetch) node test/package.mjs
       - if: ${{ !steps.host.outputs.ready }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

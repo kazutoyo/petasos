@@ -64,7 +64,7 @@
       });
   }
 
-  // An app adds mocks for its own modules with this, see the files that src/pack.mjs accepts.
+  // An app adds mocks for its own modules with this, see the files that src/pack.mts accepts.
   petasos.expoModule = register;
   // Register the module name immediately, build the palette and prototypes on first use.
   petasos.lazyExpoModule = (name, create) => {

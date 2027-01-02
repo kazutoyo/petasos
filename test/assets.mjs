@@ -41,7 +41,7 @@ try {
     execFileSync('scripts/bundle.sh', ['test/assets-app.js', platform, js], {stdio: 'pipe'});
     const run = (...flags) => {
       const hbc = js.replace('.js', '.hbc');
-      execFileSync('node', ['src/pack.mjs', platform, js, hbc, ...flags], {stdio: 'pipe'});
+      execFileSync('node', ['src/pack.mts', platform, js, hbc, ...flags], {stdio: 'pipe'});
       const shot = join(dir, 'shot.png');
       const input = [['launch'], ['observe'], ['screenshot', shot]].map(([name, arg]) => `$$petasos("${name}", ${JSON.stringify(arg)})`).map(c => c.length + '\n' + c).join('');
       const {stdout, stderr} = spawnSync(join(fantom, 'build/tester-opt/fantom_tester'), ['--bundlePath', hbc, '--interactive', '--minLogLevel', 'error'], {encoding: 'utf8', input, maxBuffer: 1 << 26});

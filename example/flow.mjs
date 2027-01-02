@@ -1,4 +1,4 @@
-// Steps run in order. src/run.mjs explains each one.
+// Steps run in order. src/run.mts explains each one.
 export default [
   ['launch', {}], ['assertVisible', {text: 'Sign in'}],
   ['touch', {id: 'login'}], ['assertVisible', {text: 'Log in'}],              // disabled button must do nothing

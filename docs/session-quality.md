@@ -34,8 +34,8 @@ runs only `test/quality/oracles.test.mjs`. That file and `docs/session-oracles.m
 
 The focused mutation scope is real production code:
 
-- `src/session-clock.mjs`
-- `src/semantic.mjs`
+- `src/session-clock.mts`
+- `src/semantic.mts`
 
 Run every mutant in that scope with:
 

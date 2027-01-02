@@ -10,7 +10,7 @@ import {createInterface} from 'node:readline';
 import {availableFixturePlatforms, createVerifyFixture, defaultRnDir} from './verify-fixture.mjs';
 
 const root = resolve(import.meta.dirname, '..');
-const cli = join(root, 'src/cli.mjs');
+const cli = join(root, 'src/cli.mts');
 const rn = defaultRnDir();
 
 const requested = process.argv.slice(2).filter(arg => !arg.startsWith('--'));

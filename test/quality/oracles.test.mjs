@@ -3,9 +3,9 @@ import {configureOracles, differs, oracleProperty, pass, violation} from '@tanst
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {diffSnapshot, semanticTree} from '../../src/semantic.mjs';
-import {parseSession} from '../../src/session-actions.mjs';
-import {createFlows} from '../../src/session-flows.mjs';
+import {diffSnapshot, semanticTree} from '../../src/semantic.mts';
+import {parseSession} from '../../src/session-actions.mts';
+import {createFlows} from '../../src/session-flows.mts';
 import {withMemoryMcp, withStdioMcp, callFill} from './oracles/mcp-harness.mjs';
 import {expectedFillResults, mcpReach} from './oracles/mcp-model.mjs';
 import {
@@ -128,7 +128,7 @@ oracleProperty({
     }
     return pass;
   },
-  owns: ['src/session-mcp.mjs#mcp'],
+  owns: ['src/session-mcp.mts#mcp'],
   timeout: 30000,
 });
 
@@ -154,7 +154,7 @@ oracleProperty({
   id: SEMANTIC_ID,
   law: {
     statement: 'Semantic snapshots give stable host IDs stable refs while visible, never reuse a removed ref, omit hidden controls, propagate visible disabled state, and diffs keep one longest in-order sequence of unchanged lines.',
-    authority: 'README.md session selector/ref and diff documentation; src/semantic.mjs ref-stability contract',
+    authority: 'README.md session selector/ref and diff documentation; src/semantic.mts ref-stability contract',
     limits: 'The generated host is a flat tree of button/textbox controls with stable host IDs plus unreferenced duplicate text rows for diff laws. It does not cover duplicate host IDs, interactive-only filtering, inherited disabling containers, or host-tree hierarchy.',
   },
   histories: {
@@ -257,7 +257,7 @@ oracleProperty({
     }
     return pass;
   },
-  owns: ['src/semantic.mjs#semanticTree', 'src/semantic.mjs#diffSnapshot'],
+  owns: ['src/semantic.mts#semanticTree', 'src/semantic.mts#diffSnapshot'],
   timeout: 30000,
 });
 
@@ -355,6 +355,6 @@ oracleProperty({
     const owed = Object.fromEntries(representations.map(name => [name, expected]));
     return differs('batch', 'batch representation equivalence', entry.value, owed, 'one batch representation parsed to different press/wait requests') ?? pass;
   },
-  owns: ['src/session-flows.mjs#createFlows', 'src/session-actions.mjs#parseSession'],
+  owns: ['src/session-flows.mts#createFlows', 'src/session-actions.mts#parseSession'],
   timeout: 30000,
 });
