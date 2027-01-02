@@ -6,6 +6,37 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {spawnHost} from '../adapters/e2e/host.ts'
+import {streams} from '../src/network.mjs'
+
+{
+  const delivered = [], failures = []
+  const streaming = streams(async event => { delivered.push(event) }, error => failures.push(error))
+  async function eventually(predicate) {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return
+      await sleep(1)
+    }
+    assert.fail('timed out waiting for stream event')
+  }
+  let controller
+  const body = new ReadableStream({start(c) { controller = c }})
+  streaming.register(901, body, false)
+  assert.equal(streaming.busy(), true, 'an unfinished response body is network work')
+  streaming.ready(901)
+  controller.enqueue(Uint8Array.of(7))
+  await eventually(() => delivered.some(event => event.stream === 'data'))
+  assert.equal(streaming.busy(), true, 'an open reader stays busy after its first chunk')
+  controller.close()
+  await eventually(() => delivered.some(event => event.stream === 'end'))
+  await eventually(() => !streaming.busy())
+  streaming.register(902, new ReadableStream({start() {}}), false)
+  streaming.ready(902)
+  assert.equal(streaming.busy(), true)
+  streaming.cancel(902)
+  assert.equal(streaming.busy(), false, 'cancellation releases the busy reader')
+  assert.deepEqual(failures, [])
+  console.log('PASS stream busy lifecycle')
+}
 
 function app() {
   const events = __petasos.expo = []

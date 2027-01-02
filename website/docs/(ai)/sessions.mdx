@@ -1,0 +1,26 @@
+---
+title: "Interactive Sessions"
+description: "Keep one app running across commands."
+---
+
+# Interactive Sessions
+
+Keep one app running across commands.
+
+Start `npx petasos serve --session shop --output diff` in the app directory. Leave that terminal running. In another terminal in the same directory, use the controls from your snapshot. This example assumes a search field with testID `search`.
+
+```bash
+npx petasos snapshot -i --session shop
+npx petasos fill --id search apple --session shop
+npx petasos key Enter --session shop
+npx petasos wait "Apple" --timeout 5000 --session shop
+npx petasos diff snapshot --session shop
+npx petasos screenshot shots/results.png --session shop
+npx petasos close --session shop
+```
+
+Omit `--session shop` on all commands to use the default session. Each session has its own app and refs. After editing code, run `reload` and wait for the new snapshot. Startup taps and fills run only once. Choose `--output full`, `diff`, `interactive` or `none` for action responses. Use `--json` for scripts.
+
+Use the current ref (`@e1`), an exact label, `--id search` or `--role textbox --name Search`. Use `--label @e1` for a literal label and `fill --role textbox --value --name` to enter the literal value `--name`. Replace the example identifiers with your own.
+
+For the other examples in this guide, run `npx petasos serve` without a name in a separate terminal.

@@ -1,0 +1,20 @@
+---
+title: "Virtual Clock"
+description: "Test date expiry separately from timer callbacks."
+---
+
+# Virtual Clock
+
+Test date expiry separately from timer callbacks.
+
+
+
+```bash
+npx petasos clock freeze
+npx petasos clock skip 7d
+npx petasos clock status
+npx petasos clock resume
+npx petasos advance 1000
+```
+
+Skipping a week changes the date seen by the app. It does not fire a week of timers. The last command advances timers and animations by one second.

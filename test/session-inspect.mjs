@@ -51,6 +51,9 @@ function App(){
   return h(RN.View,{style:{flex:1,paddingTop:40,backgroundColor:'white'}},
     h(Counter),
     h(RN.TextInput,{testID:'secret',style:{height:44,margin:8,borderWidth:1},value:secret,secureTextEntry:true,onChangeText:setSecret}),
+    h(RN.ScrollView,{testID:'keyboard-scroll',pointerEvents:'box-none',style:{position:'absolute',left:230,width:150,top:450,height:350}},
+      h(RN.TextInput,{testID:'keyboard-input',placeholder:'Keyboard field',style:{height:40,marginTop:10,borderWidth:1}}),
+      h(RN.Pressable,{testID:'keyboard-covered',style:{height:80,marginTop:100},onPress:function(){}},h(RN.Text,null,'Covered keyboard action'))),
     cover&&h(RN.View,{testID:'cover',style:{position:'absolute',left:0,right:0,top:42,height:78,backgroundColor:'#fde68a',padding:8}},h(RN.Text,null,'Overlay')));
 }
 e.default=App;
@@ -138,6 +141,19 @@ try {
   await command('fill', {id: secret.id, text: 'hunter2'});
   await snapshot(32);
 
+  // The host models keyboard occlusion only on iOS.
+  if (platform === 'ios') {
+    assert.equal(screen.keyboardVisible, true);
+    assert.ok(select(screen, {testId: 'keyboard-input'}).ref, 'a visible input inside a keyboard-covered scroll container remains selectable');
+    assert.equal(JSON.stringify(screen).includes('keyboard-scroll'), false, 'the keyboard-covered scroll container itself is not selectable');
+    assert.equal(JSON.stringify(screen).includes('keyboard-covered'), false, 'a descendant covered by the keyboard stays hidden');
+    assert.equal(JSON.stringify(screen).includes('Covered keyboard action'), false, 'text inside a keyboard-covered descendant stays hidden');
+  }
+
+  const populatedSecret = await inspectSession({name: 'inspect', target: {testId: 'secret'}}, session());
+  assert.equal(populatedSecret.states.secure, true);
+  assert.ok(!JSON.stringify(populatedSecret).includes('hunter2'));
+
   const stopped = await inspectSession({name: 'profile', action: 'stop'}, session());
   assert.equal(stopped.profiling, false);
   assert.ok(stopped.totals.commits >= 1);
@@ -151,7 +167,6 @@ try {
   assert.ok(stopped.elapsed.deviceVirtualMs >= 0);
   assert.ok(stopped.elapsed.hostWallMs >= 0);
   assert.ok(!JSON.stringify(stopped).includes('hunter2'));
-  assert.ok(!JSON.stringify(inspection).includes('hunter2'));
 
   const restarted = await inspectSession({name: 'profile', action: 'start'}, session());
   assert.equal(restarted.profiling, true);

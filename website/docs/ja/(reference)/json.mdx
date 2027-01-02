@@ -1,0 +1,26 @@
+---
+title: "JSON 出力"
+description: "スクリプトでは構造化されたフィールドを参照します。"
+---
+
+# JSON 出力
+
+スクリプトでは構造化されたフィールドを参照します。
+
+`doctor` と `open` は `--json` オプションに対応しているため、エージェントがテキスト出力を自前で解析せずに診断結果を取得できます。`open` では `--fill <target> <value>` と `--tap <target>` を順に繰り返し指定できます（`placeholder` の一致は `--fill` のみ対象）。ランナーのステップ引数と捕捉したステップエラーでは入力値を秘匿しますが、アプリが出力するログや警告、スクリーンショット、シェル履歴には入力値が含まれうるため、テストデータを使用してください。
+
+```bash
+npx petasos doctor --json
+npx petasos open --json --device iphone-17 --color-scheme dark
+npx petasos open --fill 'タスク' '牛乳' --tap '追加' --json
+```
+
+`open` はモックと `petasos/network.mts` を用いた検証であり、モックの再現精度や実機挙動そのものの保証ではないため、実機検証ではなく petasos での確認である旨を明記してください。
+
+```bash
+npx petasos open --semantic --json
+npx petasos snapshot --json
+npx petasos diff snapshot --json
+```
+
+単発実行は `semanticTree.nodes`、セッションは `nodes`、差分は `changes` を読みます。後者 2 つには起動中のセッションが必要です。

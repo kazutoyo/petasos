@@ -26,6 +26,7 @@ npx petasos doctor --json
 
 | オプション | 説明 |
 |---|---|
+| `--semantic`, `-i` / `--interactive` | 簡潔なツリー、または操作要素のみを表示します。`--json` では `semanticTree.nodes` に入ります。単発実行では参照 ID は付きません。 |
 | `--fill <target> <value>` | `--tap` と組み合わせて指定順に何度でも指定可能。画面に表示されている編集可能な入力欄（`textbox`/`searchbox`、無効・編集不可は除外）を `testID`・アクセシビリティラベル・テキスト・`placeholder`（`placeholder` の一致は `--fill` のみ対象）の完全一致で特定して入力します。見つからない場合・編集不可の場合・複数候補がある場合はエラーになります。ランナーのステップ引数と捕捉したステップエラーでは入力値を秘匿し、権限 `0600` の一時ファイルを介して受け渡した後に自動削除します。ただし、アプリが出力するログや警告、スクリーンショット、シェル履歴には入力値が含まれうるため、テストデータを使用してください。 |
 | `--tap <target>` | `--fill` と組み合わせて指定順に何度でも指定可能。画面に表示されている要素を正確なテキスト・ラベル・`testID` で特定してタップします（`placeholder` には一致しません。入れ子の `Pressable`/`Text` は 1 つに解決し、別個の複数要素がある場合は曖昧エラーにします）。 |
 | `--platform ios\|android` | 対象プラットフォーム（既定: macOS は `ios`、それ以外は `android`）。 |
@@ -54,6 +55,27 @@ npx petasos open myapp://profile --json
 ```
 
 > **注意:** `petasos open` はネイティブモックと `petasos/network.mts` を用いたヘッドレスホスト上で動作します。モックの再現精度や OS 標準 UI・実機特有の挙動までは保証しないため、重要な確認はシミュレータ・エミュレータ・実機と併用してください。
+
+
+## アプリを起動したまま操作する
+
+[インタラクティブセッション](/ja/sessions) · [Semantic Tree](/ja/semantic-tree) · [セレクター](/ja/selectors) · [スナップショットと差分](/ja/diff)
+
+| `npx petasos` に続くコマンド | 動作 |
+|---|---|
+| `snapshot [-i]` | 画面全体または操作要素だけを取得します。 |
+| `diff snapshot` | 起動時または前回の明示的な snapshot・diff と比較します。操作に付ける `--diff` はその操作の前後だけを比較します。 |
+| `find, press, tap, fill` | 一意に一致した要素を検索、タップ、または入力します。 |
+| `wait <selector>` | 表示、`--enabled`、`--hidden` を待ちます。`--idle` では一部のタイマーを観測できないため、期待する要素を指定すると確実です。 |
+| `scroll down, scroll until "Apple", swipe 200 600 200 200` | スクロール、下方向への探索、論理座標間のスワイプを行います。 |
+| `back, keyboard dismiss, key Enter, key Backspace` | 戻る操作やキーボード操作を行います。 |
+| `screenshot [path.png]` | パスワードなどの secure 入力欄をマスクします。通常の表示内容は写るためテストデータを使ってください。 |
+| `inspect, explain, profile start, profile stop` | 要素の詳細、タップできない理由、React のコミットを調べます。ホスト上の時間から実機性能は判断できません。 |
+| `logs, native calls, native missing, native coverage` | 警告、ネイティブ呼び出し、未対応のモック、検証状況を確認します。 |
+| `network list, network offline, network delay 500, network fail 503, network reset` | 通信履歴を調べ、障害を再現し、セッションの設定を解除します。 |
+| `advance 800, clock status, clock freeze, clock set 2026-01-01T00:00:00Z, clock skip 7d, clock resume` | タイマーは `advance` で進めます。`clock` で日時を動かしてもタイマーは発火しません。 |
+| `forms, fill-form fields.json, batch steps.json` | フォーム候補を探し、指定値を入力するか、コマンドを順番に実行します。 |
+| `record start flow.json, record stop, replay flow.json, export flow.json --format e2e` | 操作を記録・再生します。必要な PETASOS_SECRET_* は再生側のターミナルで設定します。E2E 出力には変換可能な要素指定が必要です。 |
 
 ## `petasos build [options]`
 

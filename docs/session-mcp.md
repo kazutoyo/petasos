@@ -48,7 +48,7 @@ Selectors are typed objects. Use exactly one of these forms:
 {"role": "button", "label": "Log in"}
 ```
 
-`role` can also be used without `label` when the role is unique. Refs come from `snapshot` or `find` and can become stale after the screen changes.
+`role` can also be used without `label` when the role is unique. Refs come from `snapshot` or `find` and can become stale after the screen changes. A typed `label` is always literal, even when its text looks like an `@eN` ref or starts with `--`.
 
 Most action tools accept:
 
@@ -95,7 +95,7 @@ Replace the text of an editable input.
 {"selector": {"testId": "password"}, "value": "correct horse battery staple"}
 ```
 
-Fill values are redacted from bridge responses and errors. Avoid using real credentials in tests.
+Fill values may be arbitrary strings, including text that starts with `--`; the bridge preserves them as values rather than selector or output options. Fill values are redacted from bridge responses and errors. Redaction does not rename fixed response schema keys such as `nodes`, `ref`, or `label`, even if the submitted value has the same text. Avoid using real credentials in tests.
 
 ### `wait`
 

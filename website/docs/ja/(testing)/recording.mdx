@@ -1,0 +1,18 @@
+---
+title: "記録と再生"
+description: "起動中のセッションで成功した操作を記録します。"
+---
+
+# 記録と再生
+
+起動中のセッションで成功した操作を記録します。
+
+
+
+```bash
+npx petasos record start flow.json
+npx petasos tap --id expand
+npx petasos record stop
+```
+
+初期画面に戻してから `npx petasos replay flow.json` を実行します。必要な `PETASOS_SECRET_*` は再生側で設定します。変換可能な操作と安定した要素指定なら `npx petasos export flow.json --format e2e` で出力できます。

@@ -1,0 +1,26 @@
+---
+title: "インタラクティブセッション"
+description: "同じアプリを起動したまま複数の操作を行います。"
+---
+
+# インタラクティブセッション
+
+同じアプリを起動したまま複数の操作を行います。
+
+アプリのディレクトリで `npx petasos serve --session shop --output diff` を実行し、そのまま起動しておきます。別のターミナルで同じディレクトリを開き、画面に表示された要素を使って操作します。以下は検索欄の testID が `search` の例です。
+
+```bash
+npx petasos snapshot -i --session shop
+npx petasos fill --id search apple --session shop
+npx petasos key Enter --session shop
+npx petasos wait "Apple" --timeout 5000 --session shop
+npx petasos diff snapshot --session shop
+npx petasos screenshot shots/results.png --session shop
+npx petasos close --session shop
+```
+
+すべてのコマンドで `--session shop` を省略すると既定のセッションを使います。アプリの状態と参照 ID はセッションごとに独立しています。コード変更後は `reload` を実行し、新しい画面の表示を待ちます。起動時の入力・タップは初回だけ実行されます。操作後の表示は `--output full`、`diff`、`interactive`、`none` から選べます。スクリプトでは `--json` を使えます。
+
+要素は最新の参照 ID（`@e1`）、ラベルの完全一致、`--id search`、`--role textbox --name Search` で指定します。ラベル自体が `@e1` なら `--label @e1`、入力値自体が `--name` なら `fill --role textbox --value --name` と書きます。
+
+他のガイドの例は、別のターミナルで名前を付けずに `npx petasos serve` を起動してから実行してください。

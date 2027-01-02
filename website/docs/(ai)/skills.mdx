@@ -1,0 +1,52 @@
+---
+title: "Agent Skills"
+description: "Teach a coding agent how to check an app after an edit."
+---
+
+# Agent Skills
+
+Teach a coding agent how to check an app after an edit.
+
+## Installing the Agent Skills
+
+### Claude Code
+
+```text
+/plugin marketplace add kazutoyo/petasos
+/plugin install petasos@petasos
+```
+
+Then run `/petasos:setup` inside your React Native app.
+
+### Codex & Other Agents
+
+```bash
+npx skills add kazutoyo/petasos -y
+```
+
+## Recommended `AGENTS.md` / `CLAUDE.md` Snippet
+
+Add this to your repository so agents automatically verify UI changes:
+
+```markdown
+## Check the app with petasos
+
+After changing a screen or flow, run `npx petasos open` (or `npx petasos open myapp://path` for a specific screen). Read the semantic tree and inspect the screenshot in `petasos/build/` before reporting done. Always note that this was verified in petasos, not on a physical device.
+```
+
+## Cloud / Offline Agent Environments
+
+Pre-warm the host cache during container setup while network access is available:
+
+```bash
+npm ci && npx petasos fetch
+```
+
+After `fetch`, `petasos open` and `e2e run --target petasos` run completely offline.
+
+## AI-Ready Documentation
+
+This documentation site is built with Blume and automatically exposes:
+
+- `/petasos/llms.txt` and `/petasos/llms-full.txt` for LLM ingestion
+- Raw `.md` versions of every page under `/petasos/`

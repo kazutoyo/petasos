@@ -91,6 +91,7 @@ export function streams(deliver, failed) {
       void pump(id, entry.reader, entry.text).catch(failed)
     },
     cancel,
+    busy() { return readers.size > 0 },
     stop() { for (const id of readers.keys()) cancel(id) },
   }
 }

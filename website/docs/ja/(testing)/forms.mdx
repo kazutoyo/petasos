@@ -1,0 +1,28 @@
+---
+title: "フォームと一括操作"
+description: "`npx petasos forms` で入力欄の候補を確認します。結果は推定なので入力前に確認してください。"
+---
+
+# フォームと一括操作
+
+`npx petasos forms` で入力欄の候補を確認します。結果は推定なので入力前に確認してください。
+
+```json fields.json
+{"fields":[{"testId":"email","value":"me@example.com"}]}
+```
+
+```bash
+npx petasos fill-form fields.json
+```
+
+複数の操作を実行するには次の配列を `steps.json` に保存します。
+
+```json
+[["press","--id","submit"],["wait","Welcome"]]
+```
+
+```bash
+npx petasos batch steps.json
+```
+
+最大 100 ステップで、最初のエラーで停止します。ファイルにはテスト用データを使ってください。

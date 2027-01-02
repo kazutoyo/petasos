@@ -40,6 +40,14 @@ For every served launch, `project.mjs` passes these flags to `run.mjs`:
 
 For `--output diff` it also passes the legacy `--diff` flag, so older runner/session code that only understands `--diff` keeps working while newer code reads `--output`.
 
+## Session ownership and shutdown
+
+The launcher reserves the canonical project and session name before bundling. A second `serve` for the same pair fails before it can overwrite the bundle or perform startup actions. The reservation stays in place across reloads. Use another session name to run an independent app.
+
+After an unexpected launcher exit, a subsequent launch checks the previous owner and the session socket. If the old runner is still accepting connections, wait for it to exit before retrying. There is no need to delete the socket manually.
+
+Closing or reloading can interrupt an outstanding action. The runner cancels pending network work and allows a short grace period before terminating a stuck host. Unexpected host failures are reported to the caller.
+
 ## Build isolation
 
 The default session continues to use the historical artifact:

@@ -1,0 +1,18 @@
+---
+title: "待機と同期"
+description: "仮想時間を進めて画面の変化を待ちます。既定のタイムアウトは 5000 ミリ秒です。"
+---
+
+# 待機と同期
+
+仮想時間を進めて画面の変化を待ちます。既定のタイムアウトは 5000 ミリ秒です。
+
+
+
+```bash
+npx petasos wait "Loading" --hidden
+npx petasos wait --id submit --enabled
+npx petasos wait "Welcome" --timeout 8000
+```
+
+各行は独立した確認例です。`wait --idle` は追跡対象の処理がなく画面が 256 ミリ秒安定するまで待ちます。一部のタイマーは検知できないため、なるべく期待する表示を指定してください。

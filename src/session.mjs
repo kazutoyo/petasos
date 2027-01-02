@@ -10,6 +10,7 @@ const DIAGNOSTIC_COMMANDS = new Set(['logs', 'network', 'native']);
 const INSPECT_COMMANDS = new Set(['inspect', 'explain', 'profile']);
 const FLOW_COMMANDS = new Set(['record', 'replay', 'export', 'forms', 'fill-form', 'batch']);
 const RECORDED_COMMANDS = new Set(['press', 'tap', 'fill', 'wait', 'scroll', 'swipe', 'back', 'keyboard', 'key', 'advance']);
+const SHUTDOWN_GRACE_MS = 100;
 
 // A killed runner can leave its Unix socket behind. Never unlink a listening session.
 async function listen(server, path) {
@@ -196,7 +197,7 @@ async function optionalModule(path) {
   }
 }
 
-export async function serve(project, call, child, flags, unanswered, diagnostics, networkBusy = () => false) {
+export async function serve(project, call, child, flags, unanswered, diagnostics, networkBusy = () => false, shutdown = () => {}) {
   const tree = semanticTree();
   let baseline;
   const read = async (advance = 0) => tree.snapshot(await call('observe', {advance, semantic: true}));
@@ -207,11 +208,6 @@ export async function serve(project, call, child, flags, unanswered, diagnostics
 
   async function execute(request) {
     const {name} = request;
-    if (name === 'close' || name === 'reload') {
-      if (name === 'reload') process.exitCode = RELOAD_EXIT_CODE;
-      server.close();
-      return {closed: true, ...(name === 'reload' && {reloading: true})};
-    }
     if (name === 'screenshot') return captureScreenshot(call, request.value ?? sessionScreenshotPath(project, session));
 
     if (DIAGNOSTIC_COMMANDS.has(name)) {
@@ -257,7 +253,13 @@ export async function serve(project, call, child, flags, unanswered, diagnostics
 
   // The native REPL has a single response stream. Serialize entire actions, including observation.
   let queue = Promise.resolve();
+  let closing = false;
+  let unexpectedExit;
+  let closeGuard;
+  const sockets = new Set();
   const server = createServer({allowHalfOpen: true}, socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => socket.destroy());
     socket.setTimeout(30000, () => socket.destroy());
     let body = '';
@@ -268,26 +270,84 @@ export async function serve(project, call, child, flags, unanswered, diagnostics
     socket.on('end', () => {
       socket.setTimeout(0);
       if (!body) { socket.end(); return; }
+      let request;
+      try { request = JSON.parse(body); }
+      catch (error) {
+        writeResult(socket, {error: error instanceof Error ? error.message : String(error)});
+        return;
+      }
+      if (typeof request?.name !== 'string') {
+        writeResult(socket, {error: 'Expected a session command name'});
+        return;
+      }
+      if (request.name === 'close' || request.name === 'reload') {
+        if (request.name === 'reload') process.exitCode = RELOAD_EXIT_CODE;
+        writeResult(socket, {closed: true, ...(request.name === 'reload' && {reloading: true})}, true);
+        closeServer(socket);
+        return;
+      }
+      if (closing) {
+        writeResult(socket, {error: 'The session is closing'}, true);
+        return;
+      }
       queue = queue.then(async () => {
-        try { socket.end(JSON.stringify(await execute(JSON.parse(body)))); }
-        catch (error) { socket.end(JSON.stringify({error: error instanceof Error ? error.message : String(error)})); }
+        if (closing) { socket.destroy(); return; }
+        try { writeResult(socket, await execute(request)); }
+        catch (error) { writeResult(socket, {error: error instanceof Error ? error.message : String(error)}); }
       });
     });
   });
+
+  function writeResult(socket, result, destroyAfterWrite = false) {
+    if (socket.destroyed) return;
+    const body = JSON.stringify(result);
+    if (destroyAfterWrite) socket.end(body, () => socket.destroy());
+    else socket.end(body);
+  }
+
+  function closeServer(except) {
+    if (!closing) {
+      closing = true;
+      server.close();
+      closeGuard = setTimeout(() => {
+        for (const socket of sockets) socket.destroy();
+      }, SHUTDOWN_GRACE_MS);
+      try { shutdown(); } catch {}
+    }
+    for (const socket of sockets) if (socket !== except) socket.destroy();
+  }
+
   const first = await execute({name: 'snapshot', interactive: defaultInteractive});
   await listen(server, endpoint(project, session));
-  const stop = () => server.close();
+  const closed = once(server, 'close');
+  const stop = () => closeServer();
+  const hostExit = (code, signal) => {
+    if (!closing) unexpectedExit = {code, signal};
+    closeServer();
+  };
   if (process.send) process.once('disconnect', stop);
-  child.once('exit', stop);
+  child.once('exit', hostExit);
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
-  const closed = once(server, 'close');
-  if (child.exitCode != null || child.signalCode || (process.send && !process.connected)) stop();
+  if (child.exitCode != null || child.signalCode) {
+    unexpectedExit ??= {code: child.exitCode, signal: child.signalCode};
+    stop();
+  } else if (process.send && !process.connected) stop();
   else display(first, flags.includes('--json'));
   await closed;
+  if (closeGuard) clearTimeout(closeGuard);
   process.removeListener('disconnect', stop);
-  child.removeListener('exit', stop);
+  child.removeListener('exit', hostExit);
   process.removeListener('SIGINT', stop);
   process.removeListener('SIGTERM', stop);
-  await queue;
+  let queueTimer;
+  await Promise.race([
+    queue,
+    new Promise(resolve => { queueTimer = setTimeout(resolve, SHUTDOWN_GRACE_MS); }),
+  ]);
+  if (queueTimer) clearTimeout(queueTimer);
+  if (unexpectedExit) {
+    const termination = unexpectedExit.signal ? 'signal ' + unexpectedExit.signal : 'exit code ' + unexpectedExit.code;
+    throw new Error('Petasos host exited unexpectedly with ' + termination);
+  }
 }

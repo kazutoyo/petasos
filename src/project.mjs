@@ -10,7 +10,7 @@ import {discoverAppFonts} from './app-fonts.mjs';
 import {mergeDeviceEnvs, parseDeviceEnv, resolveClockOption, resolveDeviceOption} from './device.mjs';
 import {createOpenActionsFile, parseOpenArgs, selectFinalScreenshot} from './open-actions.mjs';
 import {resolveModules} from './resolve-modules.mjs';
-import {outputMode, RELOAD_EXIT_CODE, sessionBuildPath, sessionName, sessionRunFlags} from './session-lifecycle.mjs';
+import {acquireSessionOwnership, outputMode, RELOAD_EXIT_CODE, SESSION_ALREADY_RUNNING, sessionBuildPath, sessionName, sessionRunFlags, sessionSocketActive} from './session-lifecycle.mjs';
 
 const src = import.meta.dirname;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -273,21 +273,31 @@ async function launch(serve, args) {
   const platform = platformOf({platform: found.platform ?? explicitDevice?.platform ?? defaultPlatform});
   const deviceEnv = explicitDevice ? mergeDeviceEnvs(inheritedDevice, explicitDevice, {platform}) : undefined;
   const normalizedClock = resolveClockOption(clock);
-  const hostInfo = await host(dirname(project), {allowMismatch});
-  const bundlePath = serve ? sessionBuildPath(project, platform, session) : undefined;
-  let reloaded = false;
-  /** @type {any} */
-  let result;
-  for (;;) {
-    await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules, outPath: bundlePath});
-    const launchActions = reloaded ? [] : actions;
-    result = await explore(project, platform, hostInfo.tester, link, {
-      deviceEnv, clock: normalizedClock, initialProps, actions: launchActions, serve, session, output: mode, semantic, interactive, json, bundlePath,
-    });
-    if (!serve || result.code !== RELOAD_EXIT_CODE) break;
-    reloaded = true;
+  // Reserve the logical session before any bundling or child launch. In particular, a duplicate serve must never reach
+  // the runner's initial --fill/--tap actions merely because the Unix socket is only bound after app startup.
+  const ownership = serve ? acquireSessionOwnership(project, session) : null;
+  try {
+    // A parent killed before its runner finished closing can leave a live socket briefly after ownership recovery.
+    // Never bundle or run initial actions for that replacement while the old server is still accepting connections.
+    if (serve && await sessionSocketActive(project, session)) throw new Error(SESSION_ALREADY_RUNNING);
+    const hostInfo = await host(dirname(project), {allowMismatch});
+    const bundlePath = serve ? sessionBuildPath(project, platform, session) : undefined;
+    let reloaded = false;
+    /** @type {any} */
+    let result;
+    for (;;) {
+      await bundle(project, platform, hostInfo, {allowMismatch, quiet: !!json, modules, outPath: bundlePath});
+      const launchActions = reloaded ? [] : actions;
+      result = await explore(project, platform, hostInfo.tester, link, {
+        deviceEnv, clock: normalizedClock, initialProps, actions: launchActions, serve, session, output: mode, semantic, interactive, json, bundlePath,
+      });
+      if (!serve || result.code !== RELOAD_EXIT_CODE) break;
+      reloaded = true;
+    }
+    if (serve ? result.failed : !tell(project, platform, result, {json: !!json, hasActions: actions.length > 0})) process.exitCode = 1;
+  } finally {
+    ownership?.release();
   }
-  if (serve ? result.failed : !tell(project, platform, result, {json: !!json, hasActions: actions.length > 0})) process.exitCode = 1;
 }
 
 const templates = {

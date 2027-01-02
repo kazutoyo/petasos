@@ -339,6 +339,40 @@ describe('semantic refs', () => {
     expect(all[1].states.disabled).toBe(true);
   });
 
+  it('accepts controls without states and omits their repeated text', () => {
+    const button = {id: 'save', role: 'button', name: 'Save', children: [text('caption', 'Save')]};
+    const {nodes} = semanticTree().snapshot(host([button]));
+    expect(nodes).toMatchObject([{label: 'Save', children: []}]);
+  });
+
+  it('keeps independently visible children of a hidden scroll container without leaking hidden descendants', () => {
+    const tree = semanticTree();
+    const container = {
+      id: 'scroll',
+      role: 'generic',
+      scrollable: true,
+      name: 'Visible copy',
+      states: {hidden: true, disabled: true},
+      children: [
+        control('visible-input', 'Visible input', {testId: 'visible-input'}),
+        text('visible-copy', 'Visible copy'),
+        control('covered-action', 'Covered action', {
+          states: {hidden: true},
+          children: [text('covered-copy', 'Covered copy', {states: {hidden: true}})],
+        }),
+      ],
+    };
+
+    const snapshot = tree.snapshot(host([container]));
+    const all = flatten(snapshot.nodes);
+
+    expect(all.map(node => node.label)).toEqual(['Visible input', 'Visible copy']);
+    expect(snapshot.nodes[0]).toMatchObject({ref: '@e1', testId: 'visible-input'});
+    expect(snapshot.nodes[0].states.disabled).toBe(true);
+    expect(tree.targets.get('@e1').states).toMatchObject({disabled: true});
+    expect(tree.targets.get('@e1').states).not.toHaveProperty('hidden');
+  });
+
   it('normalizes pressable generics and scrollables to control roles', () => {
     const pressable = {id: 'press', role: 'generic', pressable: true, name: 'Press', states: {}, children: []};
     const scrollable = {id: 'scroll', role: 'generic', scrollable: true, states: {}, children: []};

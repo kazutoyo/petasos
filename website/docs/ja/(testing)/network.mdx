@@ -1,0 +1,28 @@
+---
+title: "ネットワークのモック"
+description: "アプリ側で再現可能な応答を定義します。"
+---
+
+# ネットワークのモック
+
+アプリ側で再現可能な応答を定義します。
+
+既定ではアプリから外部サーバーへ接続しません。返すレスポンスを `petasos/network.mts` に定義します。
+
+```ts
+export function network(request: Request) {
+  const { pathname } = new URL(request.url)
+  if (pathname === '/v1/profile') return Response.json({ name: 'Alex' })
+}
+```
+
+応答が定義されていないリクエストは失敗扱いとなり、`petasos open` の結果に一覧表示されます。
+
+```bash
+npx petasos network fail 503
+npx petasos tap --id retry
+npx petasos network list
+npx petasos network reset
+```
+
+復旧を試す前に障害設定を解除します。プロジェクトの応答定義は残ります。

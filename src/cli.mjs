@@ -12,7 +12,7 @@ const usage = `usage: petasos <command>
   diff snapshot [-i] [--json] [--session name]
                            show changes since serve, snapshot or the last diff
   snapshot [-i] [--json]   inspect the running app (-i for controls only)
-  find <selector>          match @eN, label, --id <testID> or --role <role> [--name <label>]
+  find <selector>          match @eN, label, --label <label>, --id <testID> or --role <role> [--name <label>]
   wait <selector> [--hidden|--enabled] [--timeout ms] | wait --idle
   scroll [container] up|down|left|right|until <selector>
   swipe <x1> <y1> <x2> <y2> [--duration ms]
@@ -24,8 +24,8 @@ const usage = `usage: petasos <command>
                            save a screenshot (default petasos/build/session.png)
   press <selector>         use --diff on actions or serve --output diff for changes only
   tap <selector>           tap a control and print the new snapshot
-  fill <selector> <value> [--session name]
-                           replace input text and print the new snapshot
+  fill <selector> <value> | fill <selector> --value <value> [--session name]
+                           replace input text and print the new snapshot; --value keeps flag-like text literal
   advance <ms>             advance virtual time and print the new snapshot
   reload                   restart this session with freshly bundled code
   close                    stop the session for this app

@@ -1,0 +1,28 @@
+---
+title: "Forms & Batch Actions"
+description: "Run `npx petasos forms` to identify likely fields. Check the suggestions before filling."
+---
+
+# Forms & Batch Actions
+
+Run `npx petasos forms` to identify likely fields. Check the suggestions before filling.
+
+```json fields.json
+{"fields":[{"testId":"email","value":"me@example.com"}]}
+```
+
+```bash
+npx petasos fill-form fields.json
+```
+
+To run multiple commands, save this array as `steps.json`.
+
+```json
+[["press","--id","submit"],["wait","Welcome"]]
+```
+
+```bash
+npx petasos batch steps.json
+```
+
+Batches stop at the first error and accept up to 100 steps. Use test data in these files.

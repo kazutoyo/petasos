@@ -1,0 +1,26 @@
+---
+title: "JSON Output"
+description: "Use structured fields when scripting checks."
+---
+
+# JSON Output
+
+Use structured fields when scripting checks.
+
+Both `doctor` and `open` support `--json` so agents can parse diagnostics without scraping human-formatted output. `open` also accepts repeatable `--fill <target> <value>` and `--tap <target>` flags in order (placeholder matching applies to `--fill` only; runner step arguments and caught step errors redact fill values, while app-generated logs/warnings, screenshots, and shell history can still expose input — use test data):
+
+```bash
+npx petasos doctor --json
+npx petasos open --json --device iphone-17 --color-scheme dark
+npx petasos open --fill 'タスク' '牛乳' --tap '追加' --json
+```
+
+Remember that `open` exercises your app against mocks and `petasos/network.mts`; report results as verified in petasos rather than on a physical device.
+
+```bash
+npx petasos open --semantic --json
+npx petasos snapshot --json
+npx petasos diff snapshot --json
+```
+
+Read `semanticTree.nodes` for open, `nodes` for a running session and `changes` for a diff. The last two commands require a running session.

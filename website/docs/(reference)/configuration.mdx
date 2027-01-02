@@ -1,0 +1,20 @@
+---
+title: "Configuration"
+description: "Inspect the project before choosing host and session options."
+---
+
+# Configuration
+
+Inspect the project before choosing host and session options.
+
+
+
+```bash
+npx petasos doctor --json
+npx petasos open --platform android --color-scheme dark
+npx petasos serve --session shop --output diff
+```
+
+Run these from the app root. Platform and color scheme apply to the open invocation. Use `--session shop` on subsequent session commands. Define repeatable HTTP responses in `petasos/network.mts`.
+
+[Interactive Sessions](/sessions) · [Network Mocking](/network)

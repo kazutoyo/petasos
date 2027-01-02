@@ -42,6 +42,7 @@ export function parseSession(name, args) {
   function selector() {
     const key = take();
     if (key === '--id') return {testId: take()};
+    if (key === '--label') return {label: take()};
     if (key === '--role') {
       const role = take();
       if (rest[0] !== '--name') return {role};
@@ -101,7 +102,11 @@ export function parseSession(name, args) {
     if (!['start', 'stop'].includes(action)) throw new Error('Expected profile start|stop');
   } else if (['press', 'tap', 'fill', 'wait', 'find', 'inspect', 'explain'].includes(name)) {
     target = selector();
-    if (name === 'fill') value = take();
+    if (name === 'fill') {
+      // A legacy recording can supply the literal --value after secret substitution.
+      if (rest.length > 1 && rest[0] === '--value') take();
+      value = take();
+    }
   }
 
   while (rest.length) {
@@ -221,8 +226,11 @@ export async function act(request, screen, tree, read, call, networkBusy = () =>
   if (node.states.disabled) throw new Error('Control is disabled');
   if (name === 'fill') {
     if (!isInputNode(node) || typeof value !== 'string') throw new Error('Expected an editable input and a string');
-    try { await call('fill', {id: node.id, text: value}); }
-    catch (error) { throw sanitizeFillError(error, value); }
-  } else await call('perform', {id: node.id, kind: 'tap'});
+    try {
+      await call('fill', {id: node.id, text: value});
+      return await read(32);
+    } catch (error) { throw sanitizeFillError(error, value); }
+  }
+  await call('perform', {id: node.id, kind: 'tap'});
   return read(32);
 }

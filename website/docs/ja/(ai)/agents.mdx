@@ -1,0 +1,24 @@
+---
+title: コーディングエージェント連携
+description: Claude Code・Codex・Cursor・クラウドエージェントに React Native アプリの画面を自動確認させる方法。
+---
+
+# コーディングエージェントとの連携
+
+クラウド環境や Linux 上で動作するコーディングエージェントは、通常 Xcode やシミュレータを使えないため、自分で変更した画面を確認できません。petasos を導入すると、変更直後に数秒で画面ツリーとスクリーンショットを確認し、E2E テストまで実行できるようになります。
+
+[インタラクティブセッション](/ja/sessions) · [Semantic Tree](/ja/semantic-tree) · [MCP 接続](/ja/mcp) · [エージェントスキル](/ja/skills)
+
+## 操作の流れ
+
+別のターミナルで `npx petasos serve` を起動します。検索欄の testID が `search` の例です。
+
+```bash
+npx petasos snapshot -i
+npx petasos fill --id search apple --diff
+npx petasos key Enter
+npx petasos wait "Apple"
+npx petasos close
+```
+
+[セレクター](/ja/selectors) · [操作と画面遷移](/ja/actions) · [待機と同期](/ja/wait) · [スナップショットと差分](/ja/diff)

@@ -1,0 +1,29 @@
+---
+title: "インストール"
+description: "React Native アプリのディレクトリでインストールします。"
+---
+
+# インストール
+
+React Native アプリのディレクトリでインストールします。
+
+## 動作要件
+
+- **アプリ:** `node_modules` がインストール済みの Expo または React Native アプリ（React Native 0.88〜0.89、Expo SDK 58〜59 で動作確認済み）。
+- **Node.js:** `22.23` 以上、または `24.8` 以上。
+- **OS:** Apple Silicon 搭載の macOS 14 以上、または Linux（glibc 2.39 以上、例: Ubuntu 24.04）。Linux では Android のレイアウトとフォントが正確に再現されます（iOS フォントは macOS が必要です）。
+
+まず、お使いの環境や依存ライブラリが対応しているかを確認します（この段階ではホストをダウンロードしません）。
+
+```bash
+npm install -D petasos
+npx petasos doctor
+```
+
+問題がなければ、ホストをダウンロードして初期化します。
+
+```bash
+npx petasos init
+```
+
+[クイックスタート](/ja/quickstart)

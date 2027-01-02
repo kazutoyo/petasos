@@ -1,0 +1,18 @@
+---
+title: "Wait & Synchronization"
+description: "Wait for a visible outcome in virtual time. The default timeout is 5000 ms."
+---
+
+# Wait & Synchronization
+
+Wait for a visible outcome in virtual time. The default timeout is 5000 ms.
+
+
+
+```bash
+npx petasos wait "Loading" --hidden
+npx petasos wait --id submit --enabled
+npx petasos wait "Welcome" --timeout 8000
+```
+
+Use these as separate assertions. `wait --idle` requires 256 ms of stable snapshots without tracked activity. Some timers are invisible to this check, so wait for the expected result when possible.

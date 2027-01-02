@@ -9,7 +9,6 @@ export function semanticTree() {
     const current = new Map();
     targets.clear();
     function visit(node, disabled, parentLabel) {
-      if (node.states?.hidden) return [];
       const {testId, id} = node;
       const role = node.scrollable ? 'scrollview' : node.role === 'generic' && node.pressable ? 'pressable' : node.role;
       const label = node.name || node.text || node.placeholder;
@@ -18,7 +17,8 @@ export function semanticTree() {
       const states = {...node.states};
       delete states.hidden;
       if (disabled) states.disabled = true;
-      const descendants = () => (node.children ?? []).flatMap(child => visit(child, states.disabled, control ? label : parentLabel));
+      const descendants = () => (node.children ?? []).flatMap(child => visit(child, states.disabled, control && !node.states?.hidden ? label : parentLabel));
+      if (node.states?.hidden) return descendants();
       if (!control && (interactive || (role === 'generic' && !label && !testId) ||
           (role === 'text' && label && label === parentLabel && !testId))) return descendants();
       let ref;

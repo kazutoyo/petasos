@@ -1,0 +1,17 @@
+---
+title: "Logs & Network"
+description: "Correlate warnings with requests in the current session."
+---
+
+# Logs & Network
+
+Correlate warnings with requests in the current session.
+
+
+
+```bash
+npx petasos logs --json
+npx petasos network list --json
+```
+
+Reproduce the issue before closing the session. Check unanswered routes against `petasos/network.mts`. URLs omit query strings, so distinguish cases inside the handler.

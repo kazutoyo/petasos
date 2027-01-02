@@ -1,0 +1,21 @@
+---
+title: "Actions & Navigation"
+description: "Enter a query, dismiss the keyboard and scroll to the result."
+---
+
+# Actions & Navigation
+
+Enter a query, dismiss the keyboard and scroll to the result.
+
+
+
+```bash
+npx petasos fill --id search apple
+npx petasos key Enter
+npx petasos keyboard dismiss
+npx petasos scroll until "Apple"
+npx petasos tap "Apple"
+npx petasos back
+```
+
+Replace the selectors with those in your app. For a gesture use `swipe 200 600 200 200` in logical screen coordinates. Use `fill --role textbox --value --name` to type the literal string `--name`.

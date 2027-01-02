@@ -1,0 +1,17 @@
+---
+title: "ログと通信"
+description: "現在のセッションの警告と通信を照合します。"
+---
+
+# ログと通信
+
+現在のセッションの警告と通信を照合します。
+
+
+
+```bash
+npx petasos logs --json
+npx petasos network list --json
+```
+
+セッションを閉じる前に再現します。未応答の経路を `petasos/network.mts` と照合します。URL のクエリは省略されるため、必要ならハンドラー内で判別します。

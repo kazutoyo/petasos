@@ -1,0 +1,19 @@
+---
+title: "Selectors"
+description: "Find one visible element using a testID, role and name, literal label or current reference."
+---
+
+# Selectors
+
+Find one visible element using a testID, role and name, literal label or current reference.
+
+
+
+```bash
+npx petasos find --id search
+npx petasos find --role textbox --name Search
+npx petasos find --label @e1
+npx petasos find @e1
+```
+
+The third command looks for the text “@e1”. The fourth uses a session reference. Prefer a stable testID for replay. If several controls match, narrow the query before acting.

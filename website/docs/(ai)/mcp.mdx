@@ -1,0 +1,16 @@
+---
+title: "MCP"
+description: "Start `npx petasos serve --session review` in the app directory. Configure your MCP client to run `npx petasos mcp --session review` over stdio in that same directory. The bridge attaches to the running app. Use `snapshot` to get current refs, then `find`, `fill`, `press`, `wait`, `scroll`, `advance` or `diff`. Close the app with `npx petasos close --session review` when finished."
+---
+
+# MCP
+
+Start `npx petasos serve --session review` in the app directory. Configure your MCP client to run `npx petasos mcp --session review` over stdio in that same directory. The bridge attaches to the running app. Use `snapshot` to get current refs, then `find`, `fill`, `press`, `wait`, `scroll`, `advance` or `diff`. Close the app with `npx petasos close --session review` when finished.
+
+Example client configuration when the working directory is the app root.
+
+```json
+{"mcpServers":{"petasos":{"command":"npx","args":["petasos","mcp","--session","review"]}}}
+```
+
+[MCP Tools](/mcp-tools)

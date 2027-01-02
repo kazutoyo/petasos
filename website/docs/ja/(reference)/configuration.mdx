@@ -1,0 +1,20 @@
+---
+title: "設定"
+description: "プロジェクトを確認してからホストとセッションの設定を選びます。"
+---
+
+# 設定
+
+プロジェクトを確認してからホストとセッションの設定を選びます。
+
+
+
+```bash
+npx petasos doctor --json
+npx petasos open --platform android --color-scheme dark
+npx petasos serve --session shop --output diff
+```
+
+アプリのルートで実行します。プラットフォームと配色はこの open に適用されます。起動後の操作には `--session shop` を付けます。HTTP 応答は `petasos/network.mts` で定義します。
+
+[インタラクティブセッション](/ja/sessions) · [ネットワークのモック](/ja/network)

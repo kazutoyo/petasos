@@ -1,0 +1,18 @@
+---
+title: "スナップショットと差分"
+description: "操作前後の Semantic Tree を比較します。"
+---
+
+# スナップショットと差分
+
+操作前後の Semantic Tree を比較します。
+
+
+
+```bash
+npx petasos snapshot
+npx petasos tap --id expand --diff
+npx petasos diff snapshot
+```
+
+タップの出力はその操作による変化だけです。最後のコマンドは最初の snapshot と比較し、比較基準を更新します。初回の基準は起動画面です。JSON の変更種別は `added` と `removed` です。
