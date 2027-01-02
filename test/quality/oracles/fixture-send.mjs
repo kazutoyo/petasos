@@ -3,10 +3,11 @@
 // diagnostic lists, diff lines, and a free-text failure.
 
 export function fillArguments(args) {
-  if (args[0] !== '--id' || typeof args[1] !== 'string' || typeof args[2] !== 'string') {
-    throw new Error('fixture only supports fill --id <testId> <value>');
+  const valueIndex = args[2] === '--value' ? 3 : 2;
+  if (args[0] !== '--id' || typeof args[1] !== 'string' || typeof args[valueIndex] !== 'string') {
+    throw new Error('fixture only supports fill --id <testId> [--value] <value>');
   }
-  return {target: args[1], text: args[2], diff: args.includes('--diff')};
+  return {target: args[1], text: args[valueIndex], diff: args.includes('--diff')};
 }
 
 export function fixtureSuccess(args) {

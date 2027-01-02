@@ -54,7 +54,7 @@ function hostTree(state) {
     nodes: {email, password, login, enable, sameA, sameB, newsletter, subscribe},
     show() {
       login.states.disabled = !(state.values.email && state.values.password);
-      this.root.children = state.signedIn ? signedIn : signedOut;
+      this.root.children = state.signedIn ? signedIn : [...signedOut, ...(state.extraNodes ?? [])];
     },
   };
 }
@@ -143,6 +143,64 @@ try {
     assert.ok(!JSON.stringify(result.results).includes('hunter2'));
   }
 
+  // fill-form executes the complete validated selector object, including combined constraints and literal labels.
+  {
+    const harness = createHarness(temporary);
+    const sharedInput = {id: 'shared-input-node', role: 'textbox', name: 'Shared input', testId: 'shared', states: {}, children: []};
+    const sharedButton = {id: 'shared-button-node', role: 'button', name: 'Shared button', testId: 'shared', states: {}, children: []};
+    const refLikeLabel = {id: 'ref-like-label-node', role: 'textbox', name: '@e1', states: {}, children: []};
+    const flagLikeLabel = {id: 'flag-like-label-node', role: 'textbox', name: '--foo', states: {}, children: []};
+    harness.state.extraNodes = [sharedInput, sharedButton, refLikeLabel, flagLikeLabel];
+    Object.assign(harness.host.nodes, {sharedInput, refLikeLabel, flagLikeLabel});
+    writeFileSync(join(temporary, 'constrained.form.json'), JSON.stringify({
+      fields: [
+        {target: {testId: 'shared', role: 'textbox'}, value: '--name'},
+        {target: {label: '@e1'}, value: 'ref-like-value'},
+        {target: {label: '--foo'}, value: 'flag-like-value'},
+      ],
+    }));
+    const result = await harness.flows.handle({name: 'fill-form', args: ['constrained.form.json']});
+    assert.equal(result.filled, 3);
+    assert.deepEqual(result.fields.map(field => field.selector), [
+      {testId: 'shared', role: 'textbox'},
+      {label: '@e1'},
+      {label: '--foo'},
+    ]);
+    assert.deepEqual(
+      harness.state.calls.filter(call => call.command === 'fill').map(call => [call.arg.id, call.arg.text]),
+      [
+        ['shared-input-node', '--name'],
+        ['ref-like-label-node', 'ref-like-value'],
+        ['flag-like-label-node', 'flag-like-value'],
+      ],
+    );
+  }
+
+  // Explicit fill values and post-fill observations use unambiguous boundaries and stay inside redaction.
+  {
+    const input = {id: 'only-input-node', role: 'textbox', name: 'Only input', states: {}, children: []};
+    const tree = semanticTree();
+    const screen = tree.snapshot({root: {id: 'root', children: [input]}, viewport: {width: 390, height: 844}, keyboardVisible: false});
+    const filled = [];
+    const call = async (command, arg) => {
+      if (command === 'fill') filled.push(arg.text);
+      return {};
+    };
+    const read = async () => screen;
+    await act(parseSession('fill', ['--role', 'textbox', '--value', '--name']), screen, tree, read, call);
+    assert.deepEqual(filled, ['--name']);
+
+    const secret = 'post-fill-secret';
+    const rejectedRead = async () => { throw new Error(`observation echoed ${secret}`); };
+    const error = await rejects(
+      act(parseSession('fill', ['--role', 'textbox', '--value', secret]), screen, tree, rejectedRead, call),
+      /\[redacted\]/,
+      [secret],
+    );
+    assert.equal(error.message.includes(secret), false);
+    assert.deepEqual(filled, ['--name', secret]);
+  }
+
   // Recording rewrites refs and labels to stable selectors and writes placeholders instead of fill values.
   const recording = join(temporary, 'login.flow.json');
   {
@@ -165,8 +223,8 @@ try {
     assert.deepEqual(saved.steps.map(step => step.command), ['press', 'fill', 'fill', 'press']);
     assert.deepEqual(saved.steps[0].args, ['--role', 'button', '--name', 'Enable']);
     assert.deepEqual(saved.steps[0].selectors.target, {role: 'button', label: 'Enable', labelSource: 'name'});
-    assert.deepEqual(saved.steps[1].args, ['--id', 'email', '${PETASOS_SECRET_EMAIL}']);
-    assert.deepEqual(saved.steps[2].args, ['--id', 'password', '${PETASOS_SECRET_PASSWORD}']);
+    assert.deepEqual(saved.steps[1].args, ['--id', 'email', '--value', '${PETASOS_SECRET_EMAIL}']);
+    assert.deepEqual(saved.steps[2].args, ['--id', 'password', '--value', '${PETASOS_SECRET_PASSWORD}']);
     assert.deepEqual(saved.steps[3].args, ['--id', 'login']);
   }
 
@@ -179,6 +237,20 @@ try {
     assert.equal(result.replayed, 4);
     assert.equal(harness.state.signedIn, true);
     assert.deepEqual(harness.state.values, {email: 'replay@example.com', password: 'replay-secret'});
+  }
+
+  // Replay keeps flag-like secret values inside the explicit --value boundary after substitution.
+  {
+    writeFileSync(join(temporary, 'flag-secret.flow.json'), JSON.stringify({version: 1, steps: [
+      {command: 'fill', args: ['--id', 'email', '--value', '${PETASOS_SECRET_EMAIL}']},
+    ]}));
+    const harness = createHarness(temporary);
+    await harness.flows.handle({
+      name: 'replay',
+      args: ['flag-secret.flow.json'],
+      secrets: {PETASOS_SECRET_EMAIL: '--name'},
+    });
+    assert.equal(harness.state.values.email, '--name');
   }
 
   // Replay never falls back to the server process environment, even when it happens to contain the names.
@@ -265,7 +337,7 @@ try {
     harness.host.nodes.placeholderInput = placeholderInput;
     harness.host.nodes.textLink = textLink;
     harness.host.nodes.namedLink = namedLink;
-    harness.host.root.children.push(placeholderInput, textLink, namedLink);
+    harness.state.extraNodes = [placeholderInput, textLink, namedLink];
     await harness.flows.handle({name: 'record', args: ['start', 'provenance.flow.json']});
     await harness.execute(parseSession('fill', ['--role', 'textbox', '--name', 'Work email', 'typed@example.com']));
     await harness.execute(parseSession('press', ['--role', 'link', '--name', 'Read more']));
@@ -311,6 +383,20 @@ try {
     const replayed = createHarness(temporary);
     await replayed.flows.handle({name: 'replay', args: ['hidden-provenance.flow.json'], secrets: {}});
     await rejects(harness.flows.handle({name: 'export', args: ['hidden-provenance.flow.json', '--format', 'e2e']}), /without recorded label provenance/);
+  }
+
+  // Flow serialization preserves labels that look like refs or options instead of reinterpreting them.
+  {
+    const harness = createHarness(temporary);
+    await harness.flows.handle({name: 'record', args: ['start', 'literal-labels.flow.json']});
+    await harness.execute(parseSession('wait', ['--label', '@e1', '--hidden']));
+    await harness.execute(parseSession('wait', ['--label', '--foo', '--hidden']));
+    await harness.flows.handle({name: 'record', args: ['stop']});
+    const saved = JSON.parse(readFileSync(join(temporary, 'literal-labels.flow.json'), 'utf8'));
+    assert.deepEqual(saved.steps.map(step => step.args), [
+      ['--label', '@e1', '--hidden'],
+      ['--label', '--foo', '--hidden'],
+    ]);
   }
 
   // Batch files are argv arrays, run in order through execute, and refuse recursion/lifecycle/unknown commands.
@@ -488,6 +574,16 @@ try {
     assert.deepEqual(result.changes, [{type: 'added', line: '@e1 textbox "[redacted]" #"stable-e1" focused'}]);
     assert.deepEqual(result.unanswered, ['payload [redacted] at @e1']);
     assert.deepEqual(result.diagnostics, {message: 'fill [redacted] at @e1', error: 'bad [redacted]'});
+  }
+
+  // A failed initial recording write does not activate the recorder, so a corrected path can be retried.
+  {
+    const harness = createHarness(temporary);
+    writeFileSync(join(temporary, 'blocked-parent'), 'not a directory');
+    await rejects(harness.flows.handle({name: 'record', args: ['start', 'blocked-parent/recording.flow.json']}), /.+/);
+    const retry = await harness.flows.handle({name: 'record', args: ['start', 'retry.flow.json']});
+    assert.equal(retry.recording, true);
+    await harness.flows.handle({name: 'record', args: ['stop']});
   }
 
   // Recorder state is per createFlows/session instance.

@@ -77,22 +77,24 @@ function submitLike(node) {
 /** @param {SelectorQuery | undefined} query */
 function stableQuery(query) {
   if (!query) return undefined;
-  if (query.testId !== undefined) return {testId: query.testId};
-  if (query.role !== undefined && query.label !== undefined) return {role: query.role, label: query.label};
-  if (query.ref !== undefined) return {ref: query.ref};
-  if (query.label !== undefined) return {label: query.label};
-  if (query.role !== undefined) return {role: query.role};
-  return undefined;
+  /** @type {SelectorQuery} */
+  const stable = {};
+  for (const key of ['ref', 'testId', 'role', 'label']) {
+    if (query[key] !== undefined) stable[key] = query[key];
+  }
+  return Object.keys(stable).length ? stable : undefined;
 }
 
 /** @param {SelectorQuery} query */
 function selectorArgs(query) {
-  if (query.testId !== undefined) return ['--id', query.testId];
-  if (query.role !== undefined && query.label !== undefined) return ['--role', query.role, '--name', query.label];
-  if (query.ref !== undefined) return [query.ref];
-  if (query.role !== undefined) return ['--role', query.role];
-  if (query.label !== undefined) return [query.label];
-  throw new Error('Expected a selector');
+  const keys = Object.keys(query).filter(key => key !== 'labelSource' && query[key] !== undefined);
+  const exactly = (...expected) => keys.length === expected.length && expected.every(key => keys.includes(key));
+  if (exactly('testId')) return ['--id', /** @type {string} */ (query.testId)];
+  if (exactly('role', 'label')) return ['--role', /** @type {string} */ (query.role), '--name', /** @type {string} */ (query.label)];
+  if (exactly('ref')) return [/** @type {string} */ (query.ref)];
+  if (exactly('role')) return ['--role', /** @type {string} */ (query.role)];
+  if (exactly('label')) return ['--label', /** @type {string} */ (query.label)];
+  throw new Error('Cannot serialize a selector without weakening its constraints');
 }
 
 /** @param {string | undefined} value */
@@ -354,7 +356,7 @@ export function createFlows({project, tree, read, execute, parseSession, require
       const args = selectorArgs(selector);
       if (name === 'fill') {
         if (!recorder) throw new Error('Recording is not active');
-        args.push(placeholderFor(target, request.value ?? '', recorder));
+        args.push('--value', placeholderFor(target, request.value ?? '', recorder));
       }
       return withProvenance({command: name, args}, {target: selector});
     }
@@ -796,7 +798,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
         if (node.states?.disabled) throw new Error(`fill-form field ${number} is disabled`);
         values.push(field.value);
         try {
-          const result = await execute(parseSession('fill', [...selectorArgs(field.query), field.value]));
+          const result = await execute({name: 'fill', target: {...field.query}, value: field.value});
           results.push({step: number, command: 'fill', result});
         } catch (error) {
           throw new Error(`fill-form field ${number} failed: ${redactedErrorMessage(error, values)}`);
@@ -806,7 +808,7 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
       let submitted = false;
       if (mapping.submit) {
         try {
-          const result = await execute(parseSession('press', selectorArgs(mapping.submit)));
+          const result = await execute({name: 'press', target: {...mapping.submit}});
           results.push({step: results.length + 1, command: 'press', result});
           submitted = true;
         } catch (error) {
@@ -827,8 +829,9 @@ ${lines.map(line => '  ' + line).join('\n') || '  // The recording contains no s
         if (!path || extra !== undefined) throw new Error('usage: record start <path>');
         if (recorder) throw new Error('Recording is already active');
         const file = sessionPath(path, 'record start');
-        recorder = {path: file, steps: [], secretNames: new Map(), usedSecretNames: new Set()};
+        const next = {path: file, steps: [], secretNames: new Map(), usedSecretNames: new Set()};
         writeJsonAtomic(file, {version: 1, steps: []});
+        recorder = next;
         return {recording: true, path: file, steps: 0};
       }
       if (action === 'stop') {

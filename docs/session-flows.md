@@ -53,6 +53,8 @@ An optional leading `petasos` in an argv is ignored. A top-level object with a `
 
 Batch steps may use only session commands supported by the interactive session parser: `press`, `tap`, `fill`, `wait`, `find`, `scroll`, `swipe`, `back`, `keyboard`, `key`, `advance`, `screenshot`, `snapshot`, `diff`, `inspect`, `explain`, `profile`, `logs`, `network`, `native` and `clock`. Flow commands cannot be nested, `close` and other lifecycle operations are rejected, and unknown/arbitrary commands are rejected. A batch is limited to 100 steps. Execution stops at the first failure and the error is annotated with the one-based step number. Fill values from the batch are redacted if an underlying error message or serialized step result echoes them.
 
+Positional labels and fill values remain valid for compatibility. Use `--label <label>` for a label-only selector whose text looks like an `@eN` ref or starts with `--`; it is always literal. Use `fill <selector> --value <value>` when the fill value itself looks like an option (for example `--name`). New recordings write `--value` before fill placeholders, while replay and batch continue to accept positional values.
+
 A relative path in a nested `screenshot` step is resolved from the invoking client's current working directory, which the client transport sends as `cwd`. Already-absolute paths are unchanged.
 
 The result is:
@@ -133,7 +135,7 @@ The canonical mapping is explicit about both selectors and values:
 }
 ```
 
-A field selector can use `testId`, `label`, `role` plus `label`, or a current-session `ref` such as `@e4`. The same keys can be top-level field properties or nested under `target`/`selector` (the shape returned by `forms`).
+A field selector can use `testId`, `label`, `role` plus `label`, or a current-session `ref` such as `@e4`. The same keys can be top-level field properties or nested under `target`/`selector` (the shape returned by `forms`). Object selectors may combine constraints, such as `testId` and `role`; `fill-form` validates and executes the complete selector object rather than weakening it to only one constraint. Object-form labels are literal even when they look like `@eN` refs or start with `--`.
 
 Two shorthand object forms are accepted:
 
@@ -190,7 +192,7 @@ record start <path>
 record stop
 ```
 
-`record start` begins a recording for that session and immediately creates a versioned JSON file. Steps are also written after every successful action, so the file survives an unclean session end. `record stop` finalizes the file. Starting a second recording while one is active is an error.
+`record start` begins a recording for that session and immediately creates a versioned JSON file. Steps are also written after every successful action, so the file survives an unclean session end. `record stop` finalizes the file. Starting a second recording while one is active is an error. If the initial file cannot be written, the start fails without activating the recorder, so a corrected path can be used in a new `record start`.
 
 A recording looks like:
 
@@ -200,7 +202,7 @@ A recording looks like:
   "steps": [
     {
       "command": "fill",
-      "args": ["--id", "email", "${PETASOS_SECRET_EMAIL}"]
+      "args": ["--id", "email", "--value", "${PETASOS_SECRET_EMAIL}"]
     },
     {
       "command": "press",
@@ -220,7 +222,7 @@ When an action used an ephemeral semantic ref, the recorder resolves it against 
 1. `--id <testId>` when the node has a test ID
 2. otherwise `--role <role> --name <label>` when that role+label pair is unique on the screen
 
-If neither is available, recording that action fails loudly rather than saving an unstable selector. Add a test ID or a unique accessible label in the app.
+If neither is available, recording that action fails loudly rather than saving an unstable selector. Add a test ID or a unique accessible label in the app. When a flow must serialize a label-only selector, it writes `--label <label>` so labels resembling `@eN` refs or options remain literal.
 
 For a role+label selector the recorder also stores `selectors.target.labelSource` (and, for scroll, `selectors.container.labelSource` when needed). It records whether the semantic label came from the node's accessible `name`, visible `text`, or input `placeholder`. This metadata is what lets export choose the corresponding e2e locator later; it is not secret data.
 

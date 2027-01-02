@@ -75,9 +75,7 @@ function selectorArgs(value, path = 'selector') {
       ? ['--role', /** @type {string} */ (value.role)]
       : ['--role', /** @type {string} */ (value.role), '--name', /** @type {string} */ (value.label)];
   }
-  const label = /** @type {string} */ (value.label);
-  if (label.startsWith('--')) invalid(`${path}.label`, 'a label that does not start with --');
-  return [label];
+  return ['--label', /** @type {string} */ (value.label)];
 }
 
 /** @param {JsonObject} input @param {string[]} allowed @param {{diff?: boolean}} options */
@@ -128,7 +126,7 @@ function fillPlan(input) {
   const text = value.value;
   if (typeof text !== 'string') invalid('arguments.value', 'a string');
   const selected = selector(value.selector);
-  return {command: 'fill', args: [...selectorArgs(selected), text, ...flags], secrets: text ? [text] : []};
+  return {command: 'fill', args: [...selectorArgs(selected), '--value', text, ...flags], secrets: text ? [text] : []};
 }
 
 /** @param {unknown} value @param {string} path @returns {number} */
@@ -167,7 +165,6 @@ function scrollPlan(input) {
   const args = [];
   if (value.container !== undefined) {
     const container = selector(value.container, 'container');
-    if (container.label !== undefined && container.role === undefined && ['up', 'down', 'left', 'right', 'until'].includes(container.label)) invalid('container.label', 'a container label that is not a scroll keyword');
     args.push(...selectorArgs(container, 'container'));
   }
   if (hasUntil) args.push('until', ...selectorArgs(selector(value.until, 'until'), 'until'));
@@ -188,7 +185,7 @@ const selectorSchema = {
   additionalProperties: false,
   properties: {
     ref: {type: 'string', pattern: '^@e\\d+$', description: 'A current element reference returned by snapshot or find.'},
-    label: {type: 'string', minLength: 1, description: 'Visible accessibility label or text. With role, it is the required name.'},
+    label: {type: 'string', minLength: 1, description: 'Literal visible accessibility label or text, even if it looks like @eN or starts with --. With role, it is the required name.'},
     testId: {type: 'string', minLength: 1, description: 'The testID of exactly one visible element.'},
     role: {type: 'string', minLength: 1, description: 'A semantic role such as button, textbox, pressable, or scrollview.'},
   },
@@ -233,7 +230,7 @@ const definitions = [
     description: 'Replace the text of an editable input. Values are redacted from tool responses and errors.',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['selector', 'value'],
-      properties: {selector: selectorSchema, value: {type: 'string', description: 'Text to enter.'}, interactive: interactiveSchema, diff: diffFlagSchema},
+      properties: {selector: selectorSchema, value: {type: 'string', description: 'Literal text to enter, including text that starts with --.'}, interactive: interactiveSchema, diff: diffFlagSchema},
     },
     annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
     plan: fillPlan,
