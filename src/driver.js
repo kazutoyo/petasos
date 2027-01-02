@@ -278,14 +278,19 @@
     } else {
       otherAnimations = {status: 'unknown', count: null, nextInMs: null};
     }
+    const IDLE_TIMER_WINDOW_MS = 256;
     let nativeQueue;
     if (timersInstrumented) {
       let nextTimer = null;
+      let imminentCount = 0;
+      let intervalCount = 0;
       for (const timer of pendingTimers.values()) {
         const inMs = Math.max(0, timer.at - now);
         if (nextTimer == null || inMs < nextTimer) nextTimer = inMs;
+        if (timer.interval != null) intervalCount++;
+        else if (inMs <= IDLE_TIMER_WINDOW_MS) imminentCount++;
       }
-      nativeQueue = {status: 'observed', count: pendingTimers.size, nextInMs: nextTimer};
+      nativeQueue = {status: 'observed', count: pendingTimers.size, nextInMs: nextTimer, imminentCount, intervalCount};
     } else {
       nativeQueue = {status: 'unknown', count: null, nextInMs: null};
     }
@@ -399,6 +404,7 @@
   modules.ExceptionsManager = {reportException: exception, dismissRedbox() {}};
   // Surface unhandled promise rejections as warnings without making release-mode apps crash.
   const unhandledRejections = new Map();
+  let contractRejectionId = 0;
   const formatRejection = error => {
     try {
       if (error instanceof Error) {
@@ -414,17 +420,28 @@
       try { return Object.prototype.toString.call(error); } catch { return '[unprintable rejection]'; }
     }
   };
+  const recordUnhandledRejection = (id, error) => {
+    try {
+      const detail = formatRejection(error);
+      unhandledRejections.set(id, detail);
+      if (typeof globalThis.nativeLoggingHook === 'function') {
+        globalThis.nativeLoggingHook(`Possible Unhandled Promise Rejection (id: ${id}): ${detail}`, 2);
+      }
+    } catch {}
+  };
+  petasos.reportUnhandledRejection = error => {
+    const id = `contract-${++contractRejectionId}`;
+    recordUnhandledRejection(id, error);
+    return id;
+  };
+  petasos.clearUnhandledRejection = id => {
+    unhandledRejections.delete(id);
+  };
   if (typeof globalThis.HermesInternal?.enablePromiseRejectionTracker === 'function') {
     globalThis.HermesInternal.enablePromiseRejectionTracker({
       allRejections: true,
       onUnhandled(id, error) {
-        try {
-          const detail = formatRejection(error);
-          unhandledRejections.set(id, detail);
-          if (typeof globalThis.nativeLoggingHook === 'function') {
-            globalThis.nativeLoggingHook(`Possible Unhandled Promise Rejection (id: ${id}): ${detail}`, 2);
-          }
-        } catch {}
+        recordUnhandledRejection(id, error);
       },
       onHandled(id) {
         unhandledRejections.delete(id);

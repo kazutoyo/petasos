@@ -83,6 +83,7 @@ export interface ContractShape {
   variants?: ContractShape[];
   name?: string;
   code?: string;
+  truncated?: boolean;
 }
 
 export interface ContractEntry {

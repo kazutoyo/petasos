@@ -2,6 +2,7 @@
 // usage: node src/pack.mjs <ios|android> <bundle.js> <out.hbc> [--app=<dir>] [--assets=<the bundler's assets directory>] [--modules=<spec>] [--optimize] [--allow-mismatch] [mocks.js ...]
 // Hermes takes 6 s to optimize a bundle of 10 MB and 1 s without that, and the app then does the same, a little slower.
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, dirname, resolve} from 'node:path';
@@ -84,7 +85,9 @@ if (platform === 'android') {
   if (vectors.length) prelude.push('function petasosVector(uri) { switch (uri) {',
     ...vectors.map(([uri, path]) => 'case ' + JSON.stringify(uri) + ': return ' + JSON.stringify(readFileSync(path, 'utf8')) + ';'), '} }');
 }
-const bundleSource = readFileSync(bundle, 'utf8');
+const bundleBytes = readFileSync(bundle);
+const bundleSource = bundleBytes.toString('utf8');
+const bundleSha256 = createHash('sha256').update(bundleBytes).digest('hex');
 function looksMinified(source) {
   if (source.length < 4096) return false;
   const lines = source.split('\n');
@@ -116,12 +119,16 @@ try {
   const absBundle = resolve(bundle);
   const adjacentMap = `${absBundle}.map`;
   const extracted = !existsSync(adjacentMap) ? extractInlineSourceMap(bundleSource) : null;
+  const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
   if (existsSync(adjacentMap)) {
-    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, mapPath: adjacentMap}));
+    const mapSha256 = sha256(readFileSync(adjacentMap));
+    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, mapPath: adjacentMap, bundleSha256, mapSha256}));
   } else if (extracted?.type === 'inline') {
-    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, inlineMap: extracted.data}));
+    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, inlineMap: extracted.data, bundleSha256}));
   } else if (extracted?.type === 'file' && existsSync(resolve(dirname(absBundle), extracted.url))) {
-    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, mapPath: resolve(dirname(absBundle), extracted.url)}));
+    const refMap = resolve(dirname(absBundle), extracted.url);
+    const mapSha256 = sha256(readFileSync(refMap));
+    writeFileSync(sidecar, JSON.stringify({preludeLines, bundlePath: absBundle, mapPath: refMap, bundleSha256, mapSha256}));
   } else {
     rmSync(sidecar, {force: true});
   }

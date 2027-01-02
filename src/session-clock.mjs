@@ -59,6 +59,11 @@ export async function activity(call) {
   const moving = count(state?.animations?.moving?.count);
   const otherAnimations = count(state?.animations?.other?.count);
   const delayedJobs = count(state?.timers?.delayedJobs?.count);
-  const nativeTimers = count(state?.timers?.nativeQueue?.count);
+  const nativeQueue = state?.timers?.nativeQueue;
+  // Distant one-shot timers and background intervals stay in diagnostic counts, while only imminent
+  // non-interval timers block `wait --idle` when the host provides `imminentCount`.
+  const nativeTimers = nativeQueue && Object.hasOwn(nativeQueue, 'imminentCount')
+    ? count(nativeQueue.imminentCount)
+    : count(nativeQueue?.count);
   return {...state, busy: moving + otherAnimations + delayedJobs + nativeTimers > 0};
 }

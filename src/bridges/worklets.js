@@ -9,10 +9,12 @@
   const write = (module, method, count = 1) => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-call', module, method, count}));
   const writeOverflow = count => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-call', overflow: count}));
   const writeContract = (module, method, shape) => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-contract', module, method, shape}));
+  const writeContractOverflow = count => host.reportTestSuiteResultsJSON(JSON.stringify({type: 'native-contract', overflow: count}));
   const pendingCounts = new Map();
   const pendingShapes = new Map();
   const sentShapes = new Map();
-  let enabled = false, contractsEnabled = false, pendingOverflow = 0;
+  const observedPromises = new WeakSet();
+  let enabled = false, contractsEnabled = false, pendingOverflow = 0, contractOverflow = 0;
   let allowedValues = new Set();
 
   function mergeShapes(shapes) {
@@ -44,19 +46,25 @@
     try {
       if (Array.isArray(value)) {
         if (!value.length) return {kind: 'array', items: {kind: 'unknown'}};
-        const limit = Math.min(value.length, 32);
+        const truncated = value.length > 32;
+        const limit = truncated ? 32 : value.length;
         const items = [];
         for (let i = 0; i < limit; i++) items.push(shapeOf(value[i], allowValues, maxDepth - 1, seen));
-        return {kind: 'array', items: mergeShapes(items)};
+        const out = {kind: 'array', items: mergeShapes(items)};
+        if (truncated) out.truncated = true;
+        return out;
       }
       const keys = {};
       const names = Object.keys(value).sort();
-      const limit = Math.min(names.length, 64);
+      const truncated = names.length > 64;
+      const limit = truncated ? 64 : names.length;
       for (let i = 0; i < limit; i++) {
         const k = names[i];
         keys[k] = shapeOf(value[k], allowValues, maxDepth - 1, seen);
       }
-      return {kind: 'object', keys};
+      const out = {kind: 'object', keys};
+      if (truncated) out.truncated = true;
+      return out;
     } catch {
       return {kind: 'unknown'};
     } finally {
@@ -83,9 +91,45 @@
       : shapeOf(result, keepValue, 6, new Set());
     const serialized = JSON.stringify(shape);
     if (sentShapes.get(key) === serialized) return;
-    if (!sentShapes.has(key) && sentShapes.size >= 512) return;
+    if (!sentShapes.has(key) && sentShapes.size >= 512) {
+      contractOverflow++;
+      writeContractOverflow(contractOverflow);
+      return;
+    }
     sentShapes.set(key, serialized);
     writeContract(module, method, shape);
+  }
+  function observePromise(result, module, method) {
+    if (observedPromises.has(result)) return;
+    observedPromises.add(result);
+    const origThen = result.then;
+    let callerChained = false;
+    let obsId = null;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(result, 'then');
+      if (!desc || desc.configurable !== false) {
+        Object.defineProperty(result, 'then', {
+          configurable: true,
+          value(onFulfilled, onRejected) {
+            callerChained = true;
+            if (obsId != null) {
+              try { p.clearUnhandledRejection?.(obsId); } catch {}
+              obsId = null;
+            }
+            return Reflect.apply(origThen, this, arguments);
+          },
+        });
+      }
+    } catch {}
+    Reflect.apply(origThen, result, [
+      resolved => { try { noteContract(module, method, resolved, false); } catch {} },
+      error => {
+        try { noteContract(module, method, undefined, true, error); } catch {}
+        if (!callerChained && typeof p.reportUnhandledRejection === 'function') {
+          try { obsId = p.reportUnhandledRejection(error); } catch {}
+        }
+      },
+    ]);
   }
   function note(module, method) {
     module = module.slice(0, 200);
@@ -113,10 +157,16 @@
     const list = Array.isArray(config?.allowValues) ? config.allowValues : [];
     allowedValues = new Set(list.filter(v => typeof v === 'string'));
     for (const [key, shape] of pendingShapes) {
-      if (sentShapes.size >= 512) break;
+      if (sentShapes.size >= 512) {
+        contractOverflow++;
+        writeContractOverflow(contractOverflow);
+        break;
+      }
       const separator = key.indexOf('\0');
       const module = key.slice(0, separator);
       const method = key.slice(separator + 1);
+      // Pre-launch shapes were stripped of values; skip allowValues entries so they wait for a post-launch observation.
+      if (allowedValues.has(`${module}.${method}`)) continue;
       sentShapes.set(key, JSON.stringify(shape));
       writeContract(module, method, shape);
     }
@@ -192,10 +242,7 @@
               throw error;
             }
             if (result && (typeof result === 'object' || typeof result === 'function') && typeof result.then === 'function') {
-              result.then(
-                resolved => { try { noteContract(name, key, resolved, false); } catch {} },
-                error => { try { noteContract(name, key, undefined, true, error); } catch {} },
-              );
+              if (contractsEnabled) observePromise(result, name, key);
             } else {
               try { noteContract(name, key, result, false); } catch {}
             }

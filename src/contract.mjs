@@ -24,6 +24,9 @@ export function validateContractShape(shape, path = '$') {
   if (typeof s.kind !== 'string' || !VALID_KINDS.has(s.kind)) {
     throw new Error(`Invalid contract shape kind at ${path}: ${String(s.kind)}`);
   }
+  if (s.truncated !== undefined && typeof s.truncated !== 'boolean') {
+    throw new Error(`Invalid contract shape truncated flag at ${path}: expected a boolean`);
+  }
   if (s.kind === 'array' && s.items !== undefined) {
     validateContractShape(s.items, `${path}[]`);
   }
@@ -233,16 +236,40 @@ export function createRecorder({allowValues = [], source = 'device'} = {}) {
  * @param {string} module
  * @param {string} method
  * @param {string} path
- * @param {ContractMismatch[]} out */
-function diffShape(expected, actual, module, method, path, out) {
-  if (expected.kind === 'unknown' || actual.kind === 'unknown') return;
+ * @param {ContractMismatch[]} out
+ * @param {{incomplete: boolean}} [state] */
+function diffShape(expected, actual, module, method, path, out, state = {incomplete: false}) {
+  if (expected.kind === 'unknown' || actual.kind === 'unknown') {
+    state.incomplete = true;
+    return;
+  }
+  if (actual.kind === 'union' && Array.isArray(actual.variants)) {
+    if (actual.variants.length === 0) {
+      state.incomplete = true;
+      return;
+    }
+    for (const variant of actual.variants) {
+      diffShape(expected, variant, module, method, path, out, state);
+    }
+    return;
+  }
   if (expected.kind === 'union' && Array.isArray(expected.variants)) {
-    const matched = expected.variants.some(variant => {
+    let matchedComplete = false;
+    let matchedIncomplete = false;
+    for (const variant of expected.variants) {
       /** @type {ContractMismatch[]} */ const probe = [];
-      diffShape(variant, actual, module, method, path, probe);
-      return probe.length === 0;
-    });
-    if (!matched) out.push({module, method, path, kind: 'type-mismatch', expected: JSON.stringify(expected), actual: JSON.stringify(actual)});
+      const probeState = {incomplete: false};
+      diffShape(variant, actual, module, method, path, probe, probeState);
+      if (probe.length === 0) {
+        if (probeState.incomplete) matchedIncomplete = true;
+        else matchedComplete = true;
+      }
+    }
+    if (!matchedComplete && !matchedIncomplete) {
+      out.push({module, method, path, kind: 'type-mismatch', expected: JSON.stringify(expected), actual: JSON.stringify(actual)});
+    } else if (!matchedComplete && matchedIncomplete) {
+      state.incomplete = true;
+    }
     return;
   }
   if (expected.kind !== actual.kind) {
@@ -262,16 +289,23 @@ function diffShape(expected, actual, module, method, path, out) {
     }
     return;
   }
+  if (expected.truncated || actual.truncated) {
+    state.incomplete = true;
+  }
   if (expected.kind === 'array' && expected.items && actual.items) {
-    diffShape(expected.items, actual.items, module, method, `${path}[]`, out);
+    diffShape(expected.items, actual.items, module, method, `${path}[]`, out, state);
     return;
   }
   if (expected.kind === 'object' && expected.keys && actual.keys) {
     for (const [key, expChild] of Object.entries(expected.keys)) {
       if (!Object.hasOwn(actual.keys, key)) {
-        out.push({module, method, path: `${path}.${key}`, kind: 'missing-key', expected: expChild.kind, actual: 'missing'});
+        if (actual.truncated) {
+          state.incomplete = true;
+        } else {
+          out.push({module, method, path: `${path}.${key}`, kind: 'missing-key', expected: expChild.kind, actual: 'missing'});
+        }
       } else {
-        diffShape(expChild, actual.keys[key], module, method, `${path}.${key}`, out);
+        diffShape(expChild, actual.keys[key], module, method, `${path}.${key}`, out, state);
       }
     }
   }
@@ -305,15 +339,26 @@ export function compareContracts(expected, actual) {
  * @param {ContractEntry[]} expectedEntries
  * @param {ContractEntry[]} actualEntries
  * @param {Iterable<string>} calledMethods
- * @param {{file?: string}} [opts]
+ * @param {{file?: string, uncountedCalls?: number, overflow?: boolean}} [opts]
  * @returns {NativeCoverageVerification} */
-export function evaluateCoverageContracts(expectedEntries, actualEntries, calledMethods, {file} = {}) {
+export function evaluateCoverageContracts(expectedEntries, actualEntries, calledMethods, {file, uncountedCalls = 0, overflow = false} = {}) {
   /** @type {Map<string, ContractEntry>} */
   const expectedById = new Map(expectedEntries.map(e => [`${e.module}.${e.method}`, e]));
-  /** @type {Map<string, ContractEntry>} */
-  const actualById = new Map(actualEntries.map(e => [`${e.module}.${e.method}`, e]));
+  /** @type {Map<string, ContractEntry[]>} */
+  const actualById = new Map();
+  for (const entry of actualEntries) {
+    const id = `${entry.module}.${entry.method}`;
+    let list = actualById.get(id);
+    if (!list) {
+      list = [];
+      actualById.set(id, list);
+    }
+    list.push(entry);
+  }
   const observedIds = new Set([...calledMethods, ...actualById.keys()]);
   const deviceExpectedCount = expectedEntries.filter(e => e.source === 'device').length;
+  const uncounted = Number.isFinite(uncountedCalls) && uncountedCalls > 0 ? uncountedCalls : 0;
+  const discarded = uncounted > 0 || Boolean(overflow);
 
   /** @type {ContractMismatch[]} */
   const mismatches = [];
@@ -326,12 +371,12 @@ export function evaluateCoverageContracts(expectedEntries, actualEntries, called
 
   for (const id of [...observedIds].sort()) {
     const exp = expectedById.get(id);
-    const act = actualById.get(id);
+    const actualList = actualById.get(id);
     if (!exp) {
       unverifiedCalls.push(id);
       continue;
     }
-    if (!act) {
+    if (!actualList || actualList.length === 0) {
       // Called in session, but no response shape was observed (e.g. pending async or unrecorded).
       unverifiedCalls.push(id);
       continue;
@@ -339,11 +384,18 @@ export function evaluateCoverageContracts(expectedEntries, actualEntries, called
     checked++;
     sources[exp.source]++;
     const before = mismatches.length;
-    diffShape(exp.shape, act.shape, exp.module, exp.method, '$', mismatches);
+    const state = {incomplete: false};
+    for (const act of actualList) {
+      diffShape(exp.shape, act.shape, exp.module, exp.method, '$', mismatches, state);
+    }
     if (mismatches.length === before) {
-      matched++;
-      if (exp.source === 'device') deviceMatched++;
-      else unverifiedCalls.push(id);
+      if (state.incomplete) {
+        unverifiedCalls.push(id);
+      } else {
+        matched++;
+        if (exp.source === 'device') deviceMatched++;
+        else unverifiedCalls.push(id);
+      }
     }
   }
 
@@ -364,15 +416,23 @@ export function evaluateCoverageContracts(expectedEntries, actualEntries, called
   } else if (deviceMatched === 0) {
     status = 'unknown';
     evidence = 'device-contract';
-    reason = 'No observed session native calls matched a device-recorded contract entry.';
-  } else if (unverifiedCalls.length === 0) {
+    reason = discarded
+      ? 'No observed session native calls matched a device-recorded contract entry, and additional calls or observations were discarded.'
+      : 'No observed session native calls matched a device-recorded contract entry.';
+  } else if (unverifiedCalls.length === 0 && !discarded) {
     status = 'verified';
     evidence = 'device-contract';
     reason = `All ${deviceMatched} observed session native call(s) matched device-recorded contracts.`;
+  } else if (unverifiedCalls.length === 0 && discarded) {
+    status = 'partial';
+    evidence = 'device-contract';
+    reason = `${deviceMatched} observed session native call(s) matched device-recorded contracts, but additional calls or contract observations were discarded (uncountedCalls: ${uncounted}).`;
   } else {
     status = 'partial';
     evidence = 'device-contract';
-    reason = `${deviceMatched} of ${deviceMatched + unverifiedCalls.length} observed session native call(s) matched device-recorded contracts.`;
+    reason = discarded
+      ? `${deviceMatched} of ${deviceMatched + unverifiedCalls.length} observed session native call(s) matched device-recorded contracts, and additional calls or contract observations were discarded (uncountedCalls: ${uncounted}).`
+      : `${deviceMatched} of ${deviceMatched + unverifiedCalls.length} observed session native call(s) matched device-recorded contracts.`;
   }
 
   return {

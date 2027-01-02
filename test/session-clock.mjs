@@ -51,7 +51,12 @@ assert.throws(() => parseClockTime('not a date'), /ISO-8601/);
   busyState.animations.moving.count = 0;
   busyState.timers.nativeQueue = {status: 'observed', count: 1, nextInMs: 64};
   assert.equal((await activity(async () => busyState)).busy, true);
-  busyState.timers.nativeQueue = {status: 'observed', count: 0, nextInMs: null};
+  // Distant timers and background intervals stay observable without blocking wait --idle.
+  busyState.timers.nativeQueue = {status: 'observed', count: 2, nextInMs: 60_000, imminentCount: 0, intervalCount: 1};
+  assert.equal((await activity(async () => busyState)).busy, false);
+  busyState.timers.nativeQueue = {status: 'observed', count: 2, nextInMs: 64, imminentCount: 1, intervalCount: 1};
+  assert.equal((await activity(async () => busyState)).busy, true);
+  busyState.timers.nativeQueue = {status: 'observed', count: 0, nextInMs: null, imminentCount: 0, intervalCount: 0};
   busyState.animations.other = {status: 'observed', count: 1, nextInMs: 16};
   assert.equal((await activity(async () => busyState)).busy, true);
 }
@@ -120,6 +125,8 @@ try {
     assert.equal(firstActivity.timers.nativeQueue.status, 'observed');
     assert.equal(firstActivity.timers.nativeQueue.count, 2);
     assert.equal(firstActivity.timers.nativeQueue.nextInMs, 64);
+    assert.equal(firstActivity.timers.nativeQueue.imminentCount, 1);
+    assert.equal(firstActivity.timers.nativeQueue.intervalCount, 0);
     assert.equal(firstActivity.animations.other.status, 'observed');
     assert.equal(firstActivity.animations.other.count, 0);
     assert.equal(firstActivity.animations.other.nextInMs, null);
@@ -174,18 +181,28 @@ try {
     const rafCancelled = requestAnimationFrame(() => events.push('rafCancelled'));
     cancelAnimationFrame(rafCancelled);
     requestAnimationFrame(() => events.push('rafFired'));
-    const animated = globalThis.__turboModuleProxy('NativeAnimatedTurboModule') ?? globalThis.__turboModuleProxy('NativeAnimatedModule');
-    if (animated?.startAnimatingNode) {
-      animated.startAnimatingNode(101, 1, {type: 'timing', toValue: 1, duration: 100}, () => events.push('animDone'));
-      animated.startAnimatingNode(102, 1, {type: 'timing', toValue: 1, duration: 100}, () => events.push('animStopped'));
-      p.stopAnim = () => animated.stopAnimation(102);
-      p.hasNativeAnimated = true;
+    const animated = globalThis.__turboModuleProxy(globalThis.__petasosConfig?.platform === 'ios' ? 'NativeAnimatedTurboModule' : 'NativeAnimatedModule');
+    if (animated?.startAnimatingNode && animated?.createAnimatedNode) {
+      animated.startOperationBatch?.();
+      animated.createAnimatedNode(1, {type: 'value', value: 0, offset: 0});
+      animated.createAnimatedNode(2, {type: 'value', value: 0, offset: 0});
+      const frames = [0, 0.14, 0.28, 0.42, 0.56, 0.7, 0.84, 1];
+      animated.startAnimatingNode(101, 1, {type: 'frames', frames, toValue: 1, iterations: 1}, () => events.push('animDone'));
+      animated.startAnimatingNode(102, 2, {type: 'frames', frames, toValue: 1, iterations: 1}, () => events.push('animStopped'));
+      animated.finishOperationBatch?.();
+      p.after(64, () => {
+        events.push('stopping102');
+        animated.startOperationBatch?.();
+        animated.stopAnimation(102);
+        animated.finishOperationBatch?.();
+      });
+      events.push('hasNativeAnimated:true');
     } else {
-      p.hasNativeAnimated = false;
+      events.push('hasNativeAnimated:false');
     }
     let extraCount = 2;
     (p.animationSources ??= []).push(() => ({count: extraCount, nextInMs: extraCount ? 16 : null}));
-    p.clearExtra = () => { extraCount = 0; };
+    p.after(192, () => { extraCount = 0; });
   }
   const queueScript = join(dir, 'queue.js'), queuePacked = join(dir, 'queue.hbc');
   writeFileSync(queueScript, '(' + queueApp + ')();');
@@ -196,6 +213,10 @@ try {
       ['advance', {ms: 16}],
       ['activity'],
       ['advance', {ms: 16}],
+      ['activity'],
+      ['advance', {ms: 32}],
+      ['activity'],
+      ['advance', {ms: 112}],
       ['activity'],
       ['advance', {ms: 32}],
       ['activity'],
@@ -213,29 +234,70 @@ try {
     const replies = out.trim().split('\n').map(line => JSON.parse(line)).filter(m => m.type === 'lc');
     assert.equal(replies.length, steps.length, out);
     assert.ok(replies.every(r => r.ok), out);
+    const events = replies[11].value.expo;
+    const hasNativeAnimated = events.includes('hasNativeAnimated:true');
+    const animContrib = hasNativeAnimated ? 2 : 0;
+
     const a0 = replies[0].value;
     assert.equal(a0.timers.nativeQueue.status, 'observed');
     assert.equal(a0.timers.nativeQueue.count, 2); // interval + oneshot timeout (cancelled excluded)
     assert.equal(a0.timers.nativeQueue.nextInMs, 32);
+    assert.equal(a0.timers.nativeQueue.imminentCount, 1);
+    assert.equal(a0.timers.nativeQueue.intervalCount, 1);
     assert.equal(a0.animations.other.status, 'observed');
-    assert.ok(a0.animations.other.count >= 3, JSON.stringify(a0)); // rAF + animationSources(2) (+ optional NativeAnimated)
+    assert.equal(a0.animations.other.count, 1 + 2 + animContrib, JSON.stringify(a0)); // rAF + animationSources(2) + exact NativeAnimated
     const a1 = replies[2].value;
     assert.equal(a1.timers.nativeQueue.count, 2);
     assert.equal(a1.timers.nativeQueue.nextInMs, 16);
-    assert.equal(a1.animations.other.count, a0.animations.other.count - 1); // rAF fired and cleared
+    assert.equal(a1.animations.other.count, 2 + animContrib); // rAF fired and cleared
     const a2 = replies[4].value;
     assert.equal(a2.timers.nativeQueue.count, 1); // one-shot timeout was removed
     assert.equal(a2.timers.nativeQueue.nextInMs, 32);
+    assert.equal(a2.timers.nativeQueue.imminentCount, 0);
+    assert.equal(a2.timers.nativeQueue.intervalCount, 1);
     const a3 = replies[6].value;
     assert.equal(a3.timers.nativeQueue.count, 1); // interval rescheduled after firing
     assert.equal(a3.timers.nativeQueue.nextInMs, 64);
-    assert.ok(replies[7].value.expo.includes('oneshot'));
-    assert.ok(replies[7].value.expo.includes('tick'));
-    assert.ok(replies[7].value.expo.includes('rafFired'));
-    assert.ok(!replies[7].value.expo.includes('rafCancelled'));
-    assert.ok(!replies[7].value.expo.includes('shouldNotFire'));
+    if (hasNativeAnimated) {
+      assert.equal(a3.animations.other.count, 2 + 1, 'stopAnimation(102) must remove exactly one native animation');
+      assert.ok(events.includes('animStopped'));
+    } else {
+      assert.equal(a3.animations.other.count, 2);
+    }
+    const a4 = replies[8].value;
+    assert.equal(a4.animations.other.count, 2, 'natural completion past 100ms must remove remaining native animation');
+    if (hasNativeAnimated) assert.ok(events.includes('animDone'));
+    const a5 = replies[10].value;
+    assert.equal(a5.animations.other.count, 0, 'clearing animationSources drops count to 0');
+    assert.ok(events.includes('oneshot'));
+    assert.ok(events.includes('tick'));
+    assert.ok(events.includes('rafFired'));
+    assert.ok(!events.includes('rafCancelled'));
+    assert.ok(!events.includes('shouldNotFire'));
     console.log('PASS', platform, 'timer and animation queue observation');
   }
+
+  // Dedicated host check that distant one-shot timer (60s) and background interval stay observed without blocking activity().busy
+  function idleApp() {
+    setTimeout(() => {}, 60_000);
+    setInterval(() => {}, 1000);
+  }
+  const idleScript = join(dir, 'idle.js'), idlePacked = join(dir, 'idle.hbc');
+  writeFileSync(idleScript, '(' + idleApp + ')();');
+  execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', idleScript, idlePacked]);
+  const idleOut = execFileSync(tester, ['--bundlePath', idlePacked, '--interactive', '--minLogLevel', 'error'], {
+    input: Buffer.byteLength('$$petasos("activity")') + '\n$$petasos("activity")',
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  const idleReply = idleOut.trim().split('\n').map(l => JSON.parse(l)).find(m => m.type === 'lc');
+  assert.ok(idleReply?.ok, idleOut);
+  assert.equal(idleReply.value.timers.nativeQueue.count, 2);
+  assert.equal(idleReply.value.timers.nativeQueue.nextInMs, 1000);
+  assert.equal(idleReply.value.timers.nativeQueue.imminentCount, 0);
+  assert.equal(idleReply.value.timers.nativeQueue.intervalCount, 1);
+  assert.equal((await activity(async () => idleReply.value)).busy, false);
+  console.log('PASS ios distant timer and background interval do not block idle');
   console.log('ok  session-clock');
 } finally {
   rmSync(dir, {recursive: true, force: true});

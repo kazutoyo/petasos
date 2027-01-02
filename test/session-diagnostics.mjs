@@ -407,4 +407,114 @@ globalThis.RN$AppRegistry = {
   }
 }
 
+// Mismatch history is preserved across successive shapes for the same module.method (#6),
+// and discarded calls / contract overflow prevent verified status (#7).
+{
+  const report = {turboModules: [], unsupported: [], ignored: [], empty: [], omissions: [], minified: false};
+  const call = async () => report;
+
+  const diag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      entries: [{module: 'Mod', method: 'num', source: 'device', shape: {kind: 'number'}}],
+    },
+  });
+  diag.recordNativeCall({module: 'Mod', method: 'num', count: 2});
+  diag.recordNativeContract({module: 'Mod', method: 'num', shape: {kind: 'string'}}); // earlier mismatch
+  diag.recordNativeContract({module: 'Mod', method: 'num', shape: {kind: 'number'}}); // later matching shape
+  const latestContracts = await diag.handle({name: 'native', args: ['contracts']}, noop);
+  assert.equal(latestContracts.entries[0].shape.kind, 'number', 'native contracts keeps latest shape');
+  const cov = await diag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(cov.verification.status, 'mismatch', 'earlier mismatch must not be overwritten');
+  assert.equal(cov.verification.mismatches.length, 1);
+
+  const overflowDiag = createSessionDiagnostics({
+    contracts: {
+      file: '/tmp/device.json',
+      entries: [{module: 'Mod', method: 'ok', source: 'device', shape: {kind: 'boolean'}}],
+    },
+  });
+  overflowDiag.recordNativeCall({module: 'Mod', method: 'ok'});
+  overflowDiag.recordNativeContract({module: 'Mod', method: 'ok', shape: {kind: 'boolean'}});
+  overflowDiag.recordNativeCall({overflow: 5});
+  const overflowCov = await overflowDiag.handle({name: 'native', args: ['coverage']}, call);
+  assert.equal(overflowCov.verification.status, 'partial');
+  assert.equal(overflowCov.coverage.uncountedCalls, 5);
+}
+
+// Runtime regressions (#1, #2, #3): truncated collections are marked truncated,
+// pre-launch value-stripped shapes are skipped for allowValues methods,
+// and unhandled native promise rejections are preserved in both ordinary and contract-enabled runs.
+{
+  const root = resolve(import.meta.dirname, '..');
+  const tester = join(process.env.PETASOS_RN ?? join(root, '.rn'), 'private/react-native-fantom/build/tester-opt/fantom_tester');
+  const dir = mkdtempSync(join(root, '.session-contracts-reg-'));
+  try {
+    const script = join(dir, 'app.js'), packed = join(dir, 'app.hbc');
+    writeFileSync(script, `const mod = __petasos.wrapModule('RegMod', {
+  earlyLiteral: () => 'iOS',
+  bigArray: () => Array.from({length: 40}, (_, i) => i),
+  bigObject: () => Object.fromEntries(Array.from({length: 70}, (_, i) => ['k' + String(i).padStart(2, '0'), i])),
+  unhandledFail: () => Promise.reject(new Error('native-unhandled-boom')),
+  handledFail: () => Promise.reject(new Error('native-handled-ok')),
+  chainedUnhandled: () => Promise.reject(new Error('native-chained-boom')),
+  chainedHandled: () => Promise.reject(new Error('native-chained-ok')),
+});
+mod.earlyLiteral();
+globalThis.RN$AppRegistry = {
+  getAppKeys: () => ['main'],
+  runApplication() {
+    mod.bigArray();
+    mod.bigObject();
+    mod.unhandledFail();
+    mod.handledFail().catch(() => {});
+    mod.chainedUnhandled().then(v => v);
+    mod.chainedHandled().then(v => v).catch(() => {});
+  },
+};
+`);
+    execFileSync(process.execPath, [join(root, 'src/pack.mjs'), 'ios', script, packed], {stdio: 'ignore'});
+    const frame = (name, arg) => {
+      const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
+      return Buffer.byteLength(source) + '\n' + source + '\n';
+    };
+    const run = initialProps => execFileSync(tester, ['--bundlePath', packed, '--interactive', '--minLogLevel', 'error'], {
+      input: frame('launch', {initialProps}) + frame('advance', {ms: 2500}) + frame('report', null),
+      encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'],
+    }).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+    // Ordinary E2E run (no diagnostics, no contracts)
+    const ordinary = run({app: 1});
+    assert.equal(ordinary.some(m => m.type === 'native-contract'), false);
+    const ordinaryReport = ordinary.filter(m => m.type === 'lc').at(-1).value;
+    const ordRej = ordinaryReport.unhandledRejections ?? [];
+    assert.ok(ordRej.some(r => /native-unhandled-boom/.test(r)), `ordinary run lost unhandled native rejection: ${JSON.stringify(ordRej)}`);
+    assert.ok(ordRej.some(r => /native-chained-boom/.test(r)), `ordinary run lost chained unhandled rejection: ${JSON.stringify(ordRej)}`);
+    assert.ok(!ordRej.some(r => /native-handled-ok/.test(r)), `ordinary run reported handled rejection: ${JSON.stringify(ordRej)}`);
+    assert.ok(!ordRej.some(r => /native-chained-ok/.test(r)), `ordinary run reported chained handled rejection: ${JSON.stringify(ordRej)}`);
+
+    // Contract-enabled session
+    const contractRun = run({
+      __petasosDiagnostics: true,
+      __petasosContracts: {allowValues: ['RegMod.earlyLiteral']},
+      app: 2,
+    });
+    const events = contractRun.filter(m => m.type === 'native-contract');
+    assert.equal(events.some(m => m.module === 'RegMod' && m.method === 'earlyLiteral'), false, 'pre-launch stripped shape for allowValues entry must not be flushed');
+    const bigArr = events.find(m => m.module === 'RegMod' && m.method === 'bigArray');
+    assert.equal(bigArr?.shape.truncated, true, 'arrays > 32 items must be marked truncated');
+    const bigObj = events.find(m => m.module === 'RegMod' && m.method === 'bigObject');
+    assert.equal(bigObj?.shape.truncated, true, 'objects > 64 keys must be marked truncated');
+
+    const contractReport = contractRun.filter(m => m.type === 'lc').at(-1).value;
+    const conRej = contractReport.unhandledRejections ?? [];
+    assert.ok(conRej.some(r => /native-unhandled-boom/.test(r)), `contract run lost unhandled native rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(conRej.some(r => /native-chained-boom/.test(r)), `contract run lost chained unhandled rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(!conRej.some(r => /native-handled-ok/.test(r)), `contract run falsely reported handled rejection: ${JSON.stringify(conRej)}`);
+    assert.ok(!conRej.some(r => /native-chained-ok/.test(r)), `contract run falsely reported chained handled rejection: ${JSON.stringify(conRej)}`);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
 console.log('ok  session diagnostics');

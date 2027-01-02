@@ -1,7 +1,13 @@
 // Zero-dependency Source Map v3 VLQ decoder and resolver.
 // Fails closed: invalid, missing, or ambiguous mappings always return null.
+import {createHash} from 'node:crypto';
 import {existsSync, readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
+
+/** @param {Buffer | string} content */
+function sha256(content) {
+  return createHash('sha256').update(content).digest('hex');
+}
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const BASE64_LOOKUP = new Int8Array(128).fill(-1);
@@ -137,6 +143,7 @@ export function parseSourceMap(input, options = {}) {
         const fields = decodeVlqSegment(part);
         if (!fields || (fields.length !== 1 && fields.length !== 4 && fields.length !== 5)) return null;
         generatedColumn += fields[0];
+        if (generatedColumn < 0) return null;
         if (generatedColumn < prevCol) sorted = false;
         prevCol = generatedColumn;
         if (fields.length === 1) {
@@ -200,6 +207,23 @@ export function resolveOriginalPosition(map, line, column = 0, options = {}) {
   }
   if (best === -1) return null;
 
+  const targetCol = segments[best][0];
+  let first = best;
+  while (first > 0 && segments[first - 1][0] === targetCol) first--;
+  let last = best;
+  while (last + 1 < segments.length && segments[last + 1][0] === targetCol) last++;
+  if (first !== last) {
+    const ref = segments[first];
+    for (let i = first + 1; i <= last; i++) {
+      const other = segments[i];
+      if (other.length !== ref.length ||
+          (other.length >= 4 && (other[1] !== ref[1] || other[2] !== ref[2] || other[3] !== ref[3])) ||
+          (other.length >= 5 && other[4] !== ref[4])) {
+        return null;
+      }
+    }
+  }
+
   const seg = segments[best];
   if (seg.length < 4) return null;
 
@@ -258,6 +282,132 @@ export function extractInlineSourceMap(bundleSource) {
 }
 
 /**
+ * Replace string literals, template text, and line/block comments with spaces while preserving
+ * exact string length and all newline characters (`\n`, `\r`) so offsets match the original source.
+ * @param {string} source
+ * @returns {string}
+ */
+function maskStringsAndComments(source) {
+  const len = source.length;
+  /** @type {string[]} */
+  const out = [];
+  let chunkStart = 0;
+  /** @type {number[]} */
+  const templateBraceStack = [];
+  let inTemplate = false;
+  const blank = ch => (ch === '\n' || ch === '\r' ? ch : ' ');
+  const flush = end => {
+    if (end > chunkStart) out.push(source.slice(chunkStart, end));
+  };
+  let i = 0;
+  while (i < len) {
+    if (inTemplate) {
+      const ch = source[i];
+      if (ch === '\\' && i + 1 < len) {
+        out.push(' ', blank(source[i + 1]));
+        i += 2;
+        chunkStart = i;
+        continue;
+      }
+      if (ch === '`') {
+        out.push(' ');
+        inTemplate = false;
+        i++;
+        chunkStart = i;
+        continue;
+      }
+      if (ch === '$' && source[i + 1] === '{') {
+        out.push('  ');
+        templateBraceStack.push(0);
+        inTemplate = false;
+        i += 2;
+        chunkStart = i;
+        continue;
+      }
+      out.push(blank(ch));
+      i++;
+      chunkStart = i;
+      continue;
+    }
+    const ch = source[i];
+    if (ch === '/' && source[i + 1] === '/') {
+      flush(i);
+      out.push('  ');
+      i += 2;
+      while (i < len && source[i] !== '\n' && source[i] !== '\r') {
+        out.push(' ');
+        i++;
+      }
+      chunkStart = i;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      flush(i);
+      out.push('  ');
+      i += 2;
+      while (i < len) {
+        if (source[i] === '*' && source[i + 1] === '/') {
+          out.push('  ');
+          i += 2;
+          break;
+        }
+        out.push(blank(source[i]));
+        i++;
+      }
+      chunkStart = i;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      flush(i);
+      out.push(' ');
+      i++;
+      while (i < len) {
+        const c = source[i];
+        if (c === '\\' && i + 1 < len) {
+          out.push(' ', blank(source[i + 1]));
+          i += 2;
+          continue;
+        }
+        out.push(blank(c));
+        i++;
+        if (c === quote) break;
+      }
+      chunkStart = i;
+      continue;
+    }
+    if (ch === '`') {
+      flush(i);
+      out.push(' ');
+      inTemplate = true;
+      i++;
+      chunkStart = i;
+      continue;
+    }
+    if (templateBraceStack.length > 0) {
+      if (ch === '{') {
+        templateBraceStack[templateBraceStack.length - 1]++;
+      } else if (ch === '}') {
+        const depth = templateBraceStack[templateBraceStack.length - 1];
+        if (depth === 0) {
+          templateBraceStack.pop();
+          flush(i);
+          out.push(' ');
+          inTemplate = true;
+          i++;
+          chunkStart = i;
+          continue;
+        }
+        templateBraceStack[templateBraceStack.length - 1] = depth - 1;
+      }
+    }
+    i++;
+  }
+  flush(len);
+  return out.join('');
+}
+
+/**
  * Locate an unambiguous component definition in unminified bundle source.
  * Returns null if there are zero or multiple matches (never guesses when ambiguous).
  * Returned coordinates are 1-based lineNumber and 0-based columnNumber in `bundleSource` (no prelude offset).
@@ -270,14 +420,16 @@ export function findComponentDefinition(bundleSource, componentName) {
   if (typeof componentName !== 'string' || !IDENTIFIER_RE.test(componentName)) return null;
   if (SKIP_COMPONENT_NAMES.has(componentName)) return null;
 
+  const escaped = componentName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const masked = maskStringsAndComments(bundleSource);
   const pattern = new RegExp(
-    `(?:\\bfunction\\s+${componentName}\\s*\\(|\\bclass\\s+${componentName}\\s*(?:\\{|extends\\b)|\\b(?:const|let|var)\\s+${componentName}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\\s*=>))`,
+    `(?:\\bfunction\\s+${escaped}\\s*\\(|\\bclass\\s+${escaped}\\s*(?:\\{|extends\\b)|\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\\s*=>))`,
     'g',
   );
-  const first = pattern.exec(bundleSource);
+  const first = pattern.exec(masked);
   if (!first) return null;
   // Fail closed if more than one matching definition exists in the bundle.
-  if (pattern.exec(bundleSource)) return null;
+  if (pattern.exec(masked)) return null;
 
   const index = first.index;
   let lineNumber = 1;
@@ -327,56 +479,39 @@ export function loadSourceMapForBundle(hbcPath) {
   const bundlePath = typeof meta.bundlePath === 'string' && meta.bundlePath ? meta.bundlePath : undefined;
   const mapPath = typeof meta.mapPath === 'string' && meta.mapPath ? meta.mapPath : undefined;
   const inlineMap = typeof meta.inlineMap === 'string' && meta.inlineMap ? meta.inlineMap : undefined;
+  const bundleSha256 = typeof meta.bundleSha256 === 'string' && meta.bundleSha256 ? meta.bundleSha256 : undefined;
+  const mapSha256 = typeof meta.mapSha256 === 'string' && meta.mapSha256 ? meta.mapSha256 : undefined;
 
-  let bundleSourceLoaded = false;
   /** @type {string | null} */
-  let cachedBundleSource = null;
-  const getBundleSource = () => {
-    if (bundleSourceLoaded) return cachedBundleSource;
-    bundleSourceLoaded = true;
-    if (!bundlePath || !existsSync(bundlePath)) return null;
+  let verifiedBundleSource = null;
+  if (bundlePath) {
+    if (!bundleSha256 || !existsSync(bundlePath)) return null;
     try {
-      cachedBundleSource = readFileSync(bundlePath, 'utf8');
-      return cachedBundleSource;
+      const bundleBytes = readFileSync(bundlePath);
+      if (sha256(bundleBytes) !== bundleSha256) return null;
+      verifiedBundleSource = bundleBytes.toString('utf8');
     } catch {
       return null;
     }
-  };
+  }
+
+  const getBundleSource = () => verifiedBundleSource;
 
   /** @type {ParsedSourceMap | null} */
   let map = null;
-  if (mapPath && existsSync(mapPath)) {
+  if (mapPath) {
+    if (!mapSha256 || !existsSync(mapPath)) return null;
     try {
-      map = parseSourceMap(readFileSync(mapPath, 'utf8'), {preludeLines});
+      const mapBytes = readFileSync(mapPath);
+      if (sha256(mapBytes) !== mapSha256) return null;
+      map = parseSourceMap(mapBytes.toString('utf8'), {preludeLines});
     } catch {
       map = null;
     }
   } else if (inlineMap) {
     map = parseSourceMap(inlineMap, {preludeLines});
-  } else if (bundlePath && existsSync(bundlePath)) {
-    const adjacentMap = `${bundlePath}.map`;
-    if (existsSync(adjacentMap)) {
-      try {
-        map = parseSourceMap(readFileSync(adjacentMap, 'utf8'), {preludeLines});
-      } catch {
-        map = null;
-      }
-    } else {
-      const src = getBundleSource();
-      const extracted = src ? extractInlineSourceMap(src) : null;
-      if (extracted?.type === 'inline') {
-        map = parseSourceMap(extracted.data, {preludeLines});
-      } else if (extracted?.type === 'file') {
-        const refPath = resolve(dirname(bundlePath), extracted.url);
-        if (existsSync(refPath)) {
-          try {
-            map = parseSourceMap(readFileSync(refPath, 'utf8'), {preludeLines});
-          } catch {
-            map = null;
-          }
-        }
-      }
-    }
+  } else {
+    return null;
   }
 
   if (!map) return null;

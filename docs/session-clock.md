@@ -78,12 +78,12 @@ The result is serializable and has this shape:
   },
   "timers": {
     "delayedJobs": {"count": 1, "nextInMs": 472, "movingFrames": 0, "unclassified": 1},
-    "nativeQueue": {"status": "observed", "count": 1, "nextInMs": 872}
+    "nativeQueue": {"status": "observed", "count": 1, "nextInMs": 872, "imminentCount": 0, "intervalCount": 0}
   }
 }
 ```
 
-`animations.moving` is petasos-owned movement state, currently programmatic and momentum scroll movement. `animations.other` aggregates observed non-scroll animation queues: pending `requestAnimationFrame` callbacks, active native-driven `NativeAnimatedModule` / `NativeAnimatedTurboModule` animations (`startAnimatingNode` until completion callback or `stopAnimation`), and any optional sources registered on `petasos.animationSources` (such as playing `LottieAnimationView` instances). `timers.delayedJobs` is petasos' explicit delayed-job queue. Its unclassified jobs can belong to keyboard transitions, gestures, network delays/timeouts or native-module mocks; the queue does not label them today. `timers.nativeQueue` tracks pending `setTimeout` and `setInterval` timers on `globalThis` (including reassignments), removing one-shot timers on fire or cancel and rescheduling intervals on fire.
+`animations.moving` is petasos-owned movement state, currently programmatic and momentum scroll movement. `animations.other` aggregates observed non-scroll animation queues: pending `requestAnimationFrame` callbacks, active native-driven `NativeAnimatedModule` / `NativeAnimatedTurboModule` animations (`startAnimatingNode` until completion callback or `stopAnimation`), and any optional sources registered on `petasos.animationSources` (such as playing `LottieAnimationView` instances). `timers.delayedJobs` is petasos' explicit delayed-job queue. Its unclassified jobs can belong to keyboard transitions, gestures, network delays/timeouts or native-module mocks; the queue does not label them today. `timers.nativeQueue` tracks pending `setTimeout` and `setInterval` timers on `globalThis` (including reassignments), removing one-shot timers on fire or cancel and rescheduling intervals on fire. In addition to the diagnostic `count` and `nextInMs`, it reports `imminentCount` (non-interval timers due within the 256 ms idle stability window) and `intervalCount` (pending `setInterval` timers).
 
 The exported helper adds the idle signal:
 
@@ -94,7 +94,7 @@ if (!state.busy && networkPending === 0) {
 }
 ```
 
-`busy` means there is **known** work: a moving animation, an observed non-scroll animation (`animations.other`), a delayed petasos job, or an observed native/JS timer (`timers.nativeQueue`). It does not read the adapter's network pending count; the session integration already tracks network separately and should combine the two signals with `networkPending === 0`. A network delay or timeout that has already entered petasos' delayed-job queue can still appear as an unclassified delayed job, so the two signals may overlap.
+`busy` means there is **known** work likely to change the screen soon: a moving animation, an observed non-scroll animation (`animations.other`), a delayed petasos job, or an imminent non-interval native/JS timer (`timers.nativeQueue.imminentCount`, falling back to `timers.nativeQueue.count` when `imminentCount` is not provided). Background `setInterval` timers and distant one-shot `setTimeout` timers (> 256 ms away) remain visible in `timers.nativeQueue.count` and `nextInMs` for diagnostics, without blocking `wait --idle` on a static screen. If a distant timer approaches the 256 ms window during `wait --idle`, it enters `imminentCount` and blocks until it fires and settles. `activity()` does not read the adapter's network pending count; the session integration already tracks network separately and should combine the two signals with `networkPending === 0`. A network delay or timeout that has already entered petasos' delayed-job queue can still appear as an unclassified delayed job, so the two signals may overlap.
 
 If timer globals or animation hooks are absent in a given runtime, `timers.nativeQueue` or `animations.other` still reports `status: "unknown"` with `count: null` and `nextInMs: null`. Do not treat those `null` counts as zero in callers; `activity()` maps non-finite / `null` counts to `0` so unknown fields never falsely trigger `busy`.
 

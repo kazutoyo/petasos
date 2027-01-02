@@ -266,6 +266,18 @@ describe('activity', () => {
     expect((await activity(async () => state({other: 1, nativeQueue: -2}))).busy).toBe(true);
   });
 
+  it('uses imminentCount over count when provided so distant timers and intervals do not block idle', async () => {
+    const withCounts = ({count, imminentCount, intervalCount = 0}) => ({
+      animations: {moving: {count: 0}, other: {status: 'observed', count: 0}},
+      timers: {delayedJobs: {count: 0}, nativeQueue: {status: 'observed', count, imminentCount, intervalCount}},
+    });
+    expect((await activity(async () => withCounts({count: 3, imminentCount: 0, intervalCount: 2}))).busy).toBe(false);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: 1, intervalCount: 2}))).busy).toBe(true);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: 0.25}))).busy).toBe(true);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: -1}))).busy).toBe(false);
+    expect((await activity(async () => withCounts({count: 3, imminentCount: Number.NaN}))).busy).toBe(false);
+  });
+
   it('preserves the host state and tolerates missing nested counters', async () => {
     const original = {timers: {delayedJobs: {count: 2}}, extra: true};
     const result = await activity(async () => original);

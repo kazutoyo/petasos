@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -118,6 +119,22 @@ assert.equal(parseSourceMap({version: 2, sources: [], mappings: ''}), null);
 assert.equal(parseSourceMap({version: 3, sources: 'bad', mappings: ''}), null);
 assert.equal(parseSourceMap({version: 3, sources: ['a.js'], mappings: 'AA'}), null); // 2-field segment is invalid
 assert.equal(parseSourceMap({version: 3, sources: ['a.js'], mappings: '!!!!'}), null);
+assert.equal(parseSourceMap({version: 3, sources: ['a.js'], mappings: 'DAAA'}), null); // negative generated column
+
+// Conflicting duplicate generated column returns null for that column only
+const conflictMap = parseSourceMap({
+  version: 3,
+  sources: ['a.js', 'b.js'],
+  names: [],
+  mappings: 'AAAA,ACAA,UAAE',
+});
+assert.ok(conflictMap);
+assert.equal(resolveOriginalPosition(conflictMap, 1, 0), null); // col 0 conflicts (a.js vs b.js)
+assert.deepEqual(resolveOriginalPosition(conflictMap, 1, 10), {
+  fileName: 'b.js',
+  lineNumber: 1,
+  columnNumber: 2,
+});
 
 // --- Inline & external sourceMappingURL extraction ---
 const inlineB64 = Buffer.from(JSON.stringify(rawMap)).toString('base64');
@@ -144,15 +161,38 @@ assert.equal(findComponentDefinition(sampleBundle, 'MissingComp'), null);
 assert.equal(findComponentDefinition(sampleBundle, 'host'), null);
 assert.equal(findComponentDefinition(sampleBundle, 'not-an-id'), null);
 
-// --- Sidecar loading (external & inline & invalid) ---
+// Dollar signs in component names and ignoring strings/comments (#12, #13)
+const trickyBundle = [
+  'const fake1 = "function Card() {}";',
+  "const fake2 = 'class Card {}';",
+  '/* function Card() {} */',
+  '// const Card = () => {};',
+  'const tpl = `function Card() {} ${(() => {})()}`;',
+  'function Card() { return null; }',
+  'function $Card() { return null; }',
+  'const Card$1 = () => null;',
+].join('\n');
+assert.deepEqual(findComponentDefinition(trickyBundle, 'Card'), {lineNumber: 6, columnNumber: 0});
+assert.deepEqual(findComponentDefinition(trickyBundle, '$Card'), {lineNumber: 7, columnNumber: 0});
+assert.deepEqual(findComponentDefinition(trickyBundle, 'Card$1'), {lineNumber: 8, columnNumber: 0});
+
+// --- Sidecar loading (external & inline & invalid & tamper detection) ---
+const sha256 = content => createHash('sha256').update(content).digest('hex');
 const dir = mkdtempSync(join(tmpdir(), 'petasos-sourcemap-'));
 try {
   const bundlePath = join(dir, 'bundle.js');
   const mapPath = join(dir, 'bundle.js.map');
   const hbcPath = join(dir, 'app.hbc');
+  const mapText = JSON.stringify(rawMap);
   writeFileSync(bundlePath, sampleBundle);
-  writeFileSync(mapPath, JSON.stringify(rawMap));
-  writeFileSync(sidecarPathFor(hbcPath), JSON.stringify({preludeLines: 25, bundlePath, mapPath}));
+  writeFileSync(mapPath, mapText);
+  writeFileSync(sidecarPathFor(hbcPath), JSON.stringify({
+    preludeLines: 25,
+    bundlePath,
+    mapPath,
+    bundleSha256: sha256(sampleBundle),
+    mapSha256: sha256(mapText),
+  }));
   const loaded = loadSourceMapForBundle(hbcPath);
   assert.ok(loaded);
   assert.equal(loaded.preludeLines, 25);
@@ -164,13 +204,40 @@ try {
   });
   assert.equal(loaded.getBundleSource(), sampleBundle);
 
-  // Inline sidecar
+  // Overwriting the external map file after packing fails closed
+  writeFileSync(mapPath, JSON.stringify({...rawMap, sources: ['tampered.tsx']}));
+  assert.equal(loadSourceMapForBundle(hbcPath), null);
+  writeFileSync(mapPath, mapText);
+  assert.ok(loadSourceMapForBundle(hbcPath));
+
+  // Overwriting the bundle file after packing fails closed
+  writeFileSync(bundlePath, sampleBundle + '\n// modified');
+  assert.equal(loadSourceMapForBundle(hbcPath), null);
+  writeFileSync(bundlePath, sampleBundle);
+
+  // Inline sidecar without bundlePath loads; with bundlePath + hash fails closed when modified
   const inlineHbc = join(dir, 'inline.hbc');
-  writeFileSync(sidecarPathFor(inlineHbc), JSON.stringify({preludeLines: 5, inlineMap: JSON.stringify(rawMap)}));
+  writeFileSync(sidecarPathFor(inlineHbc), JSON.stringify({preludeLines: 5, inlineMap: mapText}));
   const loadedInline = loadSourceMapForBundle(inlineHbc);
   assert.ok(loadedInline);
   assert.equal(loadedInline.preludeLines, 5);
   assert.equal(loadedInline.getBundleSource(), null);
+
+  const inlineBoundHbc = join(dir, 'inline-bound.hbc');
+  writeFileSync(sidecarPathFor(inlineBoundHbc), JSON.stringify({
+    preludeLines: 5,
+    bundlePath,
+    inlineMap: mapText,
+    bundleSha256: sha256(sampleBundle),
+  }));
+  assert.ok(loadSourceMapForBundle(inlineBoundHbc));
+  writeFileSync(bundlePath, sampleBundle + '\n// changed');
+  assert.equal(loadSourceMapForBundle(inlineBoundHbc), null);
+
+  // Missing hashes on external sidecar fail closed
+  const unhashedHbc = join(dir, 'unhashed.hbc');
+  writeFileSync(sidecarPathFor(unhashedHbc), JSON.stringify({preludeLines: 25, bundlePath, mapPath}));
+  assert.equal(loadSourceMapForBundle(unhashedHbc), null);
 
   // Missing & corrupt sidecar fail closed
   assert.equal(loadSourceMapForBundle(join(dir, 'missing.hbc')), null);

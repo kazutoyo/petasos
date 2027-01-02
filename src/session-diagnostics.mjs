@@ -8,6 +8,7 @@ import {redactFillValues} from './open-actions.mjs';
 const LOG_LIMIT = 200;
 const NETWORK_LIMIT = 200;
 const NATIVE_METHOD_LIMIT = 512;
+const CONTRACT_HISTORY_LIMIT = 32;
 const TEXT_LIMIT = 4000;
 const NAME_LIMIT = 200;
 const URL_IN_TEXT = /\b(?:[a-z][a-z0-9+.-]*:\/\/|data:)[^\s<>"'`]+/gi;
@@ -67,6 +68,10 @@ export function createSessionDiagnostics({secrets = [], contracts = null} = {}) 
   const nativeModules = new Set();
   /** @type {Map<string, import('./types.d.ts').ContractEntry>} */
   const observedContracts = new Map();
+  /** @type {Map<string, import('./types.d.ts').ContractEntry[]>} */
+  const observedContractHistory = new Map();
+  /** @type {Map<string, Set<string>>} */
+  const observedContractShapeKeys = new Map();
   const controlledErrors = new Set();
   /** @type {{offline: boolean, delayMs: number, failStatus: number | null}} */
   const overrides = {offline: false, delayMs: 0, failStatus: null};
@@ -75,6 +80,7 @@ export function createSessionDiagnostics({secrets = [], contracts = null} = {}) 
   let requestsTotal = 0;
   let nativeTotal = 0;
   let nativeDropped = 0;
+  let contractsDropped = false;
 
   function recordConsole(message) {
     const level = String(message.level ?? 'info').toLowerCase();
@@ -157,13 +163,40 @@ export function createSessionDiagnostics({secrets = [], contracts = null} = {}) 
   }
 
   function recordNativeContract(message) {
+    if (Number.isSafeInteger(message.overflow) && message.overflow > 0) {
+      contractsDropped = true;
+      return;
+    }
     if (typeof message.module !== 'string' || typeof message.method !== 'string') return;
     if (!message.shape || typeof message.shape !== 'object' || Array.isArray(message.shape)) return;
     const module = message.module.slice(0, NAME_LIMIT);
     const method = message.method.slice(0, NAME_LIMIT);
     const name = `${module}.${method}`;
-    if (!observedContracts.has(name) && observedContracts.size >= NATIVE_METHOD_LIMIT) return;
-    observedContracts.set(name, {module, method, source: 'simplified', shape: message.shape});
+    if (!observedContracts.has(name) && observedContracts.size >= NATIVE_METHOD_LIMIT) {
+      contractsDropped = true;
+      return;
+    }
+    /** @type {import('./types.d.ts').ContractEntry} */
+    const entry = {module, method, source: 'simplified', shape: message.shape};
+    observedContracts.set(name, entry);
+    let history = observedContractHistory.get(name);
+    let seen = observedContractShapeKeys.get(name);
+    if (!history || !seen) {
+      history = [];
+      seen = new Set();
+      observedContractHistory.set(name, history);
+      observedContractShapeKeys.set(name, seen);
+    }
+    let shapeKey;
+    try { shapeKey = JSON.stringify(message.shape); } catch { contractsDropped = true; return; }
+    if (!seen.has(shapeKey)) {
+      if (history.length >= CONTRACT_HISTORY_LIMIT) {
+        contractsDropped = true;
+      } else {
+        seen.add(shapeKey);
+        history.push(entry);
+      }
+    }
   }
 
   const copyOverrides = () => ({offline: overrides.offline, delayMs: overrides.delayMs, failStatus: overrides.failStatus});
@@ -249,8 +282,17 @@ export function createSessionDiagnostics({secrets = [], contracts = null} = {}) 
     const report = await nativeReport(call);
     if (action === 'missing') return report;
     const calls = nativeSnapshot();
+    /** @type {import('./types.d.ts').ContractEntry[]} */
+    const observedHistory = [];
+    for (const history of observedContractHistory.values()) {
+      for (const entry of history) observedHistory.push(entry);
+    }
     const verification = contracts
-      ? evaluateCoverageContracts(contracts.entries, [...observedContracts.values()], nativeCounts.keys(), {file: contracts.file})
+      ? evaluateCoverageContracts(contracts.entries, observedHistory, nativeCounts.keys(), {
+          file: contracts.file,
+          uncountedCalls: calls.dropped,
+          overflow: contractsDropped,
+        })
       : {
           status: 'unknown',
           evidence: 'none',

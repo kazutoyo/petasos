@@ -262,4 +262,103 @@ const cli = join(root, 'src/cli.mjs');
   assert.equal(nonDeviceMismatch.evidence, 'contract');
 }
 
+// 8. Truncated collections and unknown shapes are incomplete and never report verified (#1, #5)
+{
+  // Truncated flag validation
+  assert.throws(() => parseContracts([{module: 'M', method: 'm', source: 'device', shape: {kind: 'object', keys: {}, truncated: 'yes'}}]), /truncated/);
+
+  // Truncated array must not verify even if sampled item matches
+  const truncArrExpected = [{module: 'Mod', method: 'list', source: 'device', shape: {kind: 'array', items: {kind: 'string'}}}];
+  const truncArrActual = [{module: 'Mod', method: 'list', source: 'simplified', shape: {kind: 'array', items: {kind: 'string'}, truncated: true}}];
+  const truncArrRes = evaluateCoverageContracts(truncArrExpected, truncArrActual, ['Mod.list']);
+  assert.notEqual(truncArrRes.status, 'verified');
+  assert.equal(truncArrRes.deviceMatched, 0);
+  assert.deepEqual(truncArrRes.unverifiedCalls, ['Mod.list']);
+
+  // Truncated array still catches mismatches in sampled items
+  const truncArrBad = [{module: 'Mod', method: 'list', source: 'simplified', shape: {kind: 'array', items: {kind: 'number'}, truncated: true}}];
+  assert.equal(evaluateCoverageContracts(truncArrExpected, truncArrBad, ['Mod.list']).status, 'mismatch');
+
+  // Truncated object must NOT falsely report omitted keys as missing-key, and must NOT verify
+  const truncObjExpected = [{
+    module: 'Mod',
+    method: 'map',
+    source: 'device',
+    shape: {kind: 'object', keys: {a: {kind: 'string'}, z_omitted: {kind: 'number'}}},
+  }];
+  const truncObjActual = [{
+    module: 'Mod',
+    method: 'map',
+    source: 'simplified',
+    shape: {kind: 'object', keys: {a: {kind: 'string'}}, truncated: true},
+  }];
+  const truncObjRes = evaluateCoverageContracts(truncObjExpected, truncObjActual, ['Mod.map']);
+  assert.equal(truncObjRes.mismatches.length, 0);
+  assert.notEqual(truncObjRes.status, 'verified');
+  assert.equal(truncObjRes.deviceMatched, 0);
+  assert.deepEqual(truncObjRes.unverifiedCalls, ['Mod.map']);
+
+  // Truncated object still catches mismatches on present keys
+  const truncObjBad = [{
+    module: 'Mod',
+    method: 'map',
+    source: 'simplified',
+    shape: {kind: 'object', keys: {a: {kind: 'number'}}, truncated: true},
+  }];
+  assert.equal(evaluateCoverageContracts(truncObjExpected, truncObjBad, ['Mod.map']).status, 'mismatch');
+
+  // Throwing getter / unknown shape (top-level and nested) must NOT count as deviceMatched
+  const unknownTop = evaluateCoverageContracts(
+    [{module: 'Mod', method: 'u', source: 'device', shape: {kind: 'object', keys: {a: {kind: 'string'}}}}],
+    [{module: 'Mod', method: 'u', source: 'simplified', shape: {kind: 'unknown'}}],
+    ['Mod.u'],
+  );
+  assert.notEqual(unknownTop.status, 'verified');
+  assert.equal(unknownTop.deviceMatched, 0);
+  assert.deepEqual(unknownTop.unverifiedCalls, ['Mod.u']);
+
+  const unknownNested = evaluateCoverageContracts(
+    [{module: 'Mod', method: 'u', source: 'device', shape: {kind: 'object', keys: {a: {kind: 'string'}}}}],
+    [{module: 'Mod', method: 'u', source: 'simplified', shape: {kind: 'object', keys: {a: {kind: 'unknown'}}}}],
+    ['Mod.u'],
+  );
+  assert.notEqual(unknownNested.status, 'verified');
+  assert.equal(unknownNested.deviceMatched, 0);
+  assert.deepEqual(unknownNested.unverifiedCalls, ['Mod.u']);
+}
+
+// 9. Observed union shapes check every actual variant against expected (#4)
+{
+  const expUnion = [{module: 'Mod', method: 'mixed', source: 'device', shape: shapeOf([1, 'a'])}];
+  const actMatch = [{module: 'Mod', method: 'mixed', source: 'simplified', shape: shapeOf([1, 'a'])}];
+  const actExtra = [{module: 'Mod', method: 'mixed', source: 'simplified', shape: shapeOf([1, 'a', true])}];
+  const expNums = [{module: 'Mod', method: 'mixed', source: 'device', shape: shapeOf([1, 2])}];
+
+  const matchRes = evaluateCoverageContracts(expUnion, actMatch, ['Mod.mixed']);
+  assert.equal(matchRes.status, 'verified');
+  assert.equal(matchRes.mismatches.length, 0);
+
+  const extraRes = evaluateCoverageContracts(expUnion, actExtra, ['Mod.mixed']);
+  assert.equal(extraRes.status, 'mismatch');
+  assert.ok(extraRes.mismatches.length >= 1);
+
+  const wrongRes = evaluateCoverageContracts(expNums, actMatch, ['Mod.mixed']);
+  assert.equal(wrongRes.status, 'mismatch');
+  assert.equal(wrongRes.mismatches.length, 1);
+  assert.equal(wrongRes.mismatches[0].kind, 'type-mismatch');
+}
+
+// 10. Discarded calls / overflow prevent reporting verified (#7)
+{
+  const deviceA = {module: 'Mod', method: 'a', source: 'device', shape: {kind: 'number'}};
+  const actA = {module: 'Mod', method: 'a', source: 'simplified', shape: {kind: 'number'}};
+  const dropped = evaluateCoverageContracts([deviceA], [actA], ['Mod.a'], {uncountedCalls: 3});
+  assert.equal(dropped.status, 'partial');
+  assert.match(dropped.reason, /discarded|uncountedCalls/i);
+
+  const overflow = evaluateCoverageContracts([deviceA], [actA], ['Mod.a'], {overflow: true});
+  assert.equal(overflow.status, 'partial');
+  assert.match(overflow.reason, /discarded/i);
+}
+
 console.log('ok  contracts');
