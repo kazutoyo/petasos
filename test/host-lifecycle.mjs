@@ -290,13 +290,10 @@ try {
       operation: () => opCtx(1000),
     });
     env.FAKE_LAUNCH_CRASH = '1';
-    let caught;
-    try {
-      await device.openApp('com.test.app', {relaunch: true});
-    } catch (e) {
-      caught = e;
-    }
-    assert.ok(caught && /exit code 42/.test(caught.message));
+    await assert.rejects(
+      device.openApp('com.test.app', {relaunch: true}),
+      /exit code 42/,
+    );
     await assert.rejects(
       engine.settleAttempt(opCtx(1000)),
       err => err.code === 'ENGINE_FAILURE' && /exit code 42/.test(err.message),
