@@ -141,11 +141,14 @@ try {
   await command('fill', {id: secret.id, text: 'hunter2'});
   await snapshot(32);
 
-  assert.equal(screen.keyboardVisible, true);
-  assert.ok(select(screen, {testId: 'keyboard-input'}).ref, 'a visible input inside a keyboard-covered scroll container remains selectable');
-  assert.equal(JSON.stringify(screen).includes('keyboard-scroll'), false, 'the keyboard-covered scroll container itself is not selectable');
-  assert.equal(JSON.stringify(screen).includes('keyboard-covered'), false, 'a descendant covered by the keyboard stays hidden');
-  assert.equal(JSON.stringify(screen).includes('Covered keyboard action'), false, 'text inside a keyboard-covered descendant stays hidden');
+  // The host models keyboard occlusion only on iOS.
+  if (platform === 'ios') {
+    assert.equal(screen.keyboardVisible, true);
+    assert.ok(select(screen, {testId: 'keyboard-input'}).ref, 'a visible input inside a keyboard-covered scroll container remains selectable');
+    assert.equal(JSON.stringify(screen).includes('keyboard-scroll'), false, 'the keyboard-covered scroll container itself is not selectable');
+    assert.equal(JSON.stringify(screen).includes('keyboard-covered'), false, 'a descendant covered by the keyboard stays hidden');
+    assert.equal(JSON.stringify(screen).includes('Covered keyboard action'), false, 'text inside a keyboard-covered descendant stays hidden');
+  }
 
   const populatedSecret = await inspectSession({name: 'inspect', target: {testId: 'secret'}}, session());
   assert.equal(populatedSecret.states.secure, true);

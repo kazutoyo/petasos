@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {EventEmitter, once} from 'node:events';
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
 import {createConnection, createServer as createNetServer, Socket} from 'node:net';
+import {setTimeout as sleep} from 'node:timers/promises';
 import {diffSnapshot, semanticTree} from '../src/semantic.mjs';
 import {act, parseSession} from '../src/session-actions.mjs';
 import {client as sessionClient, serve as serveSession} from '../src/session.mjs';
@@ -206,7 +207,253 @@ assert.deepEqual(clockReads.splice(0), [32, 32, 32]);
   }
 }
 
+async function socketRequest(path, request) {
+  const socket = createConnection(path);
+  let data = '';
+  const response = new Promise((resolveResponse, rejectResponse) => {
+    socket.setEncoding('utf8').on('data', chunk => { data += chunk; });
+    socket.on('end', () => resolveResponse(data));
+    socket.on('close', () => resolveResponse(data));
+    socket.on('error', rejectResponse);
+  });
+  await once(socket, 'connect');
+  socket.end(JSON.stringify(request));
+  return JSON.parse(await response);
+}
+
+async function startIsolatedSession(project, call, child, networkBusy, shutdown) {
+  const originalLog = console.log;
+  let notifyListening;
+  const listening = new Promise(resolve => { notifyListening = resolve; });
+  console.log = () => notifyListening();
+  const serving = serveSession(project, call, child, ['--json'], [], undefined, networkBusy, shutdown);
+  await listening;
+  return {serving, restoreLog: () => { console.log = originalLog; }};
+}
+
+{
+  const project = mkdtempSync(join(tmpdir(), 'petasos-session-hang-'));
+  const path = endpoint(project);
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  const screen = {root: {children: []}, viewport: {width: 100, height: 100}, keyboardVisible: false};
+  let holdObservations = false;
+  let notifyObserveStarted;
+  const observationStarted = new Promise(resolve => { notifyObserveStarted = resolve; });
+  const never = new Promise(() => {});
+  const call = async name => {
+    if (name === 'observe') {
+      if (holdObservations) {
+        notifyObserveStarted();
+        await never;
+      }
+      return screen;
+    }
+    if (name === 'report') return {unsupported: [], omissions: []};
+    throw new Error('Unexpected host call ' + name);
+  };
+  let restoreLog = () => {};
+  let serving;
+  const actionSockets = [];
+  try {
+    let shutdowns = 0;
+    ({serving, restoreLog} = await startIsolatedSession(project, call, child, () => false, () => { shutdowns++; }));
+    assert.match((await socketRequest(path, null)).error, /command name/);
+    holdObservations = true;
+    const actionSocket = createConnection(path);
+    actionSockets.push(actionSocket);
+    actionSocket.on('error', () => {});
+    await once(actionSocket, 'connect');
+    actionSocket.end(JSON.stringify({name: 'advance', value: '32'}));
+    await observationStarted;
+    const result = await Promise.race([
+      socketRequest(path, {name: 'close'}),
+      sleep(1000).then(() => { throw new Error('close waited behind the blocked action'); }),
+    ]);
+    assert.deepEqual(result, {closed: true});
+    assert.equal(shutdowns, 1);
+    const outcome = await Promise.race([
+      serving.then(() => 'settled', error => 'failed: ' + error.message),
+      sleep(1000).then(() => 'timeout'),
+    ]);
+    assert.equal(outcome, 'settled');
+  } finally {
+    restoreLog();
+    for (const socket of actionSockets) socket.destroy();
+    child.emit('exit', 0, null);
+    if (serving) await serving.catch(() => {});
+    rmSync(path, {force: true});
+    rmSync(project, {recursive: true, force: true});
+  }
+}
+
+{
+  const project = mkdtempSync(join(tmpdir(), 'petasos-session-exit-'));
+  const path = endpoint(project);
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  const screen = {root: {children: []}, viewport: {width: 100, height: 100}, keyboardVisible: false};
+  const call = async name => {
+    if (name === 'observe') return screen;
+    if (name === 'report') return {unsupported: [], omissions: []};
+    throw new Error('Unexpected host call ' + name);
+  };
+  let restoreLog = () => {};
+  try {
+    const started = await startIsolatedSession(project, call, child);
+    restoreLog = started.restoreLog;
+    child.exitCode = 17;
+    child.emit('exit', 17, null);
+    await assert.rejects(started.serving, /exit code 17/);
+  } finally {
+    restoreLog();
+    rmSync(path, {force: true});
+    rmSync(project, {recursive: true, force: true});
+  }
+}
+
 const root = resolve(import.meta.dirname, '..');
+
+function writeFakeRunnerHost(dir) {
+  const file = join(dir, 'fake-host.mjs');
+  writeFileSync(file, String.raw`#!/usr/bin/env node
+import {appendFileSync} from 'node:fs';
+let buffer = Buffer.alloc(0);
+const screen = {
+  root: {id: 'root', role: 'generic', rect: {x: 0, y: 0, width: 100, height: 100}, states: {}, children: []},
+  viewport: {width: 100, height: 100},
+  keyboardVisible: false,
+};
+function reply(value) {
+  console.log(JSON.stringify({type: 'lc', ok: true, value, virtualMs: 0, inFlight: 0, pending: 0}));
+  console.log(JSON.stringify({type: 'repl-eval-complete'}));
+}
+process.stdin.on('data', chunk => {
+  buffer = Buffer.concat([buffer, chunk]);
+  for (;;) {
+    const newline = buffer.indexOf(10);
+    if (newline < 0) return;
+    const length = Number(buffer.subarray(0, newline).toString());
+    if (buffer.length < newline + 1 + length) return;
+    const source = buffer.subarray(newline + 1, newline + 1 + length).toString();
+    buffer = buffer.subarray(newline + 1 + length);
+    const prefix = '$$petasos("';
+    if (!source.startsWith(prefix)) continue;
+    const split = source.indexOf('", ', prefix.length);
+    if (split < 0) continue;
+    const command = source.slice(prefix.length, split);
+    const raw = source.slice(split + 3, -1);
+    const arg = raw === 'undefined' ? undefined : JSON.parse(raw);
+    if (command === 'observe') {
+      if (process.env.FAKE_HOST_MODE === 'hang' && arg?.advance) {
+        appendFileSync(process.env.FAKE_HOST_LOG, 'hanging observe\\n');
+        continue;
+      }
+      reply(screen);
+      continue;
+    }
+    if (command === 'report') {
+      reply({unsupported: [], omissions: []});
+      if (process.env.FAKE_HOST_MODE === 'crash') setTimeout(() => process.exit(17), 20);
+      continue;
+    }
+    reply({});
+  }
+});
+setInterval(() => {}, 1000);
+`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+function startFakeRunner(dir, mode) {
+  const project = join(dir, 'project');
+  mkdirSync(project);
+  const flow = join(dir, 'flow.mjs');
+  writeFileSync(flow, 'export default [["launch", {}]]\n');
+  const log = join(dir, 'host.log');
+  const runner = spawn(process.execPath, [
+    join(root, 'src/run.mjs'), writeFakeRunnerHost(dir), join(dir, 'dummy.hbc'), flow,
+    '--quiet', '--serve', '--json',
+  ], {
+    env: {...process.env, PETASOS_PROJECT: project, FAKE_HOST_MODE: mode, FAKE_HOST_LOG: log},
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '', stderr = '';
+  runner.stdout.on('data', chunk => { stdout += chunk; });
+  runner.stderr.on('data', chunk => { stderr += chunk; });
+  return {project, log, runner, exited: once(runner, 'exit'), output: () => stdout + stderr};
+}
+
+async function waitForSessionSocket(path) {
+  let lastError;
+  for (let i = 0; i < 500; i++) {
+    const socket = createConnection(path);
+    try {
+      await once(socket, 'connect');
+      socket.end();
+      return;
+    } catch (error) {
+      lastError = error;
+      socket.destroy();
+      await sleep(10);
+    }
+  }
+  throw lastError ?? new Error('session socket did not appear');
+}
+
+async function runnerExitWithin(exited, ms) {
+  return Promise.race([
+    exited,
+    sleep(ms).then(() => { throw new Error('runner did not terminate in bounded time'); }),
+  ]);
+}
+
+{
+  const dir = mkdtempSync(join(tmpdir(), 'petasos-runner-hang-'));
+  const {project, log, runner, exited, output} = startFakeRunner(dir, 'hang');
+  try {
+    const path = endpoint(project);
+    try { await waitForSessionSocket(path); }
+    catch (error) { throw new Error((error instanceof Error ? error.message : String(error)) + '\nrunner output:\n' + output()); }
+    const actionSocket = createConnection(path);
+    actionSocket.on('error', () => {});
+    await once(actionSocket, 'connect');
+    actionSocket.end(JSON.stringify({name: 'advance', value: '32'}));
+    for (let i = 0; i < 100 && !existsSync(log); i++) await sleep(10);
+    assert.equal(existsSync(log), true, 'the fake host received the hanging observation');
+    const result = await Promise.race([
+      socketRequest(path, {name: 'close'}),
+      sleep(1000).then(() => { throw new Error('close waited behind the hanging host action'); }),
+    ]);
+    assert.deepEqual(result, {closed: true});
+    const [code, signal] = await runnerExitWithin(exited, 2000);
+    assert.equal(code, 0, output());
+    assert.equal(signal, null);
+    actionSocket.destroy();
+  } finally {
+    if (runner.exitCode == null && runner.signalCode == null) runner.kill();
+    rmSync(endpoint(project), {force: true});
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+{
+  const dir = mkdtempSync(join(tmpdir(), 'petasos-runner-exit-'));
+  const {runner, exited, output} = startFakeRunner(dir, 'crash');
+  try {
+    const [code, signal] = await runnerExitWithin(exited, 2000);
+    assert.equal(code, 1, output());
+    assert.equal(signal, null);
+    assert.match(output(), /exit code 17/);
+  } finally {
+    if (runner.exitCode == null && runner.signalCode == null) runner.kill();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'session-')));
 const cli = join(root, 'src/cli.mjs');
 const env = {...process.env, PETASOS_RN: process.env.PETASOS_RN ?? join(root, '.rn')};

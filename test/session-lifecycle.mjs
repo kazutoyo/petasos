@@ -1,11 +1,13 @@
 // Lifecycle unit tests plus an isolated project.mjs integration test with a fake runner; no simulator or real host is used.
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
 import {chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseOpenArgs} from '../src/open-actions.mjs';
 import {
+  acquireSessionOwnership,
   endpoint,
   outputMode,
   OUTPUT_MODES,
@@ -14,6 +16,7 @@ import {
   sessionName,
   sessionRunFlags,
   sessionScreenshotPath,
+  sessionOwnershipPath,
 } from '../src/session-lifecycle.mjs';
 
 // 1. Session names: the omitted name stays compatible, useful Unicode names work, unsafe names do not.
@@ -84,7 +87,136 @@ assert.throws(() => sessionRunFlags('bad/name', 'full'), /Expected --session/);
   assert.deepEqual(parseOpenArgs(['--session=beta']).session, 'beta');
 }
 
-// 6. project.mjs reload integration in a copied source tree: fake run.mjs exits 75 once and records every launch.
+// 6. Ownership is exclusive per canonical project + session, independent across names, and released for reuse.
+const DUPLICATE_SESSION = 'A session is already running. Use petasos snapshot or petasos close.';
+const ownershipTiming = {heartbeatMs: 20, staleAfterMs: 80};
+{
+  const root = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-ownership-'));
+  try {
+    const project = join(root, 'project');
+    mkdirSync(project);
+    const aliased = join(root, 'project-link');
+    symlinkSync(project, aliased);
+    const alpha = acquireSessionOwnership(project, 'alpha', ownershipTiming);
+    const beta = acquireSessionOwnership(project, 'beta', ownershipTiming);
+    assert.equal(sessionOwnershipPath(project, 'alpha'), sessionOwnershipPath(aliased, 'alpha'));
+    assert.notEqual(sessionOwnershipPath(project, 'alpha'), sessionOwnershipPath(project, 'beta'));
+    try {
+      acquireSessionOwnership(aliased, 'alpha', ownershipTiming);
+      assert.fail('a same-name owner must reject a second acquisition');
+    } catch (error) {
+      assert.equal(error instanceof Error ? error.message : '', DUPLICATE_SESSION);
+    }
+    beta.release();
+    assert.throws(() => acquireSessionOwnership(project, 'alpha', ownershipTiming), new Error(DUPLICATE_SESSION));
+    alpha.release();
+    const again = acquireSessionOwnership(aliased, 'alpha', ownershipTiming);
+    again.release();
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+}
+
+// Simultaneous processes race for the same next generation. Exactly one wins; every loser gets the public duplicate error.
+{
+  const root = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-race-'));
+  const helper = join(root, 'ownership-helper.mjs');
+  const lifecycle = pathToFileURL(resolve(import.meta.dirname, '../src/session-lifecycle.mjs')).href;
+  writeFileSync(helper, `import {existsSync, writeFileSync} from 'node:fs';
+import {acquireSessionOwnership} from ${JSON.stringify(lifecycle)};
+const [mode, project, session, marker, result] = process.argv.slice(2);
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+if (mode === 'hold') {
+  try {
+    acquireSessionOwnership(project, session, {heartbeatMs: 20, staleAfterMs: 80});
+    writeFileSync(marker, 'ready');
+    setInterval(() => {}, 1000);
+  } catch (error) {
+    writeFileSync(result, error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+} else {
+  while (!existsSync(marker)) pause(2);
+  try {
+    const owner = acquireSessionOwnership(project, session, {heartbeatMs: 20, staleAfterMs: 80});
+    writeFileSync(result, 'acquired');
+    setTimeout(() => { owner.release(); process.exit(0); }, 250);
+  } catch (error) {
+    writeFileSync(result, error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+}
+`);
+  const exitOf = child => new Promise((resolveExit, rejectExit) => {
+    child.once('error', rejectExit);
+    child.once('exit', (code, signal) => resolveExit({code, signal}));
+  });
+  try {
+    const project = join(root, 'project');
+    mkdirSync(project);
+    const barrier = join(root, 'start');
+    const contenders = [];
+    for (let index = 0; index < 6; index++) {
+      const result = join(root, `race-${index}`);
+      const child = spawn(process.execPath, [helper, 'contend', project, 'race', barrier, result], {stdio: 'ignore'});
+      contenders.push({child, result, exit: exitOf(child)});
+    }
+    writeFileSync(barrier, 'go');
+    const states = await Promise.all(contenders.map(async contender => ({
+      ...(await contender.exit),
+      outcome: existsSync(contender.result) ? readFileSync(contender.result, 'utf8') : '(no result)',
+    })));
+    assert.equal(states.filter(state => state.code === 0 && state.outcome === 'acquired').length, 1, JSON.stringify(states));
+    assert.equal(states.filter(state => state.code === 2 && state.outcome === DUPLICATE_SESSION).length, 5, JSON.stringify(states));
+
+    // A killed owner cannot remove its lock. Once the pid is reaped, the next launch recovers without waiting for lease expiry.
+    const ready = join(root, 'killed-ready');
+    const killedResult = join(root, 'killed-result');
+    const killed = spawn(process.execPath, [helper, 'hold', project, 'killed', ready, killedResult], {stdio: 'ignore'});
+    const killedExit = exitOf(killed);
+    for (let elapsed = 0; !existsSync(ready) && elapsed < 2000; elapsed += 10) {
+      await new Promise(resolveWait => setTimeout(resolveWait, 10));
+    }
+    assert.equal(existsSync(ready), true, 'killed-owner helper did not acquire the session');
+    killed.kill('SIGKILL');
+    const killedState = await killedExit;
+    assert.equal(killedState.signal, 'SIGKILL');
+    const started = performance.now();
+    const recovered = acquireSessionOwnership(project, 'killed', ownershipTiming);
+    assert.ok(performance.now() - started < 1000, 'killed-owner recovery waited for lease expiry');
+    recovered.release();
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+}
+
+// Releasing an older ownership handle must never remove or unblock a newer owner of the same session.
+{
+  const root = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-newer-lock-'));
+  try {
+    const project = join(root, 'project');
+    mkdirSync(project);
+    const first = acquireSessionOwnership(project, 'newer', ownershipTiming);
+    const firstOwner = join(first.path, 'owner');
+    const metadata = JSON.parse(readFileSync(firstOwner, 'utf8'));
+    writeFileSync(firstOwner, JSON.stringify({...metadata, released: true}));
+    const second = acquireSessionOwnership(project, 'newer', ownershipTiming);
+    first.release();
+    try {
+      acquireSessionOwnership(project, 'newer', ownershipTiming);
+      assert.fail('older release removed or replaced the newer ownership generation');
+    } catch (error) {
+      assert.equal(error instanceof Error ? error.message : '', DUPLICATE_SESSION);
+    }
+    second.release();
+    const third = acquireSessionOwnership(project, 'newer', ownershipTiming);
+    third.release();
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+}
+
+// 7. project.mjs reload integration in a copied source tree: fake run.mjs exits 75 once and records every launch.
 // This verifies the lifecycle loop, runner flags, per-session build slot and secret-action filtering without a simulator.
 {
   const outer = mkdtempSync(join(tmpdir(), 'petasos-lifecycle-project-'));
@@ -102,12 +234,23 @@ assert.throws(() => sessionRunFlags('bad/name', 'full'), /Expected --session/);
     const logFile = join(outer, 'launches.jsonl');
     const countFile = join(outer, 'bundle-count');
     writeFileSync(join(fixtureSrc, 'run.mjs'), `import {appendFileSync, existsSync, readFileSync} from 'node:fs';
+import {acquireSessionOwnership} from './session-lifecycle.mjs';
 const file = process.env.PETASOS_OPEN_ACTIONS_FILE;
 const actions = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
-appendFileSync(process.env.PETASOS_LIFECYCLE_LOG, JSON.stringify({argv: process.argv.slice(2), actions}) + '\\n');
+const argv = process.argv.slice(2);
+const session = argv.find(flag => flag.startsWith('--session='))?.slice('--session='.length);
+let ownershipRejected = false;
+try {
+  acquireSessionOwnership(process.env.PETASOS_PROJECT, session)?.release();
+} catch (error) {
+  ownershipRejected = error instanceof Error && error.message === 'A session is already running. Use petasos snapshot or petasos close.';
+}
+appendFileSync(process.env.PETASOS_LIFECYCLE_LOG, JSON.stringify({argv, actions, ownershipRejected}) + '\\n');
 const first = !existsSync(process.env.PETASOS_LIFECYCLE_LOG + '.reloaded');
 if (first) appendFileSync(process.env.PETASOS_LIFECYCLE_LOG + '.reloaded', 'yes');
-process.exitCode = first ? ${RELOAD_EXIT_CODE} : 0;
+if (session === 'held') setTimeout(() => process.exit(0), 250);
+else if (session === 'failure') process.exitCode = 1;
+else process.exitCode = first ? ${RELOAD_EXIT_CODE} : 0;
 `);
 
     const app = join(outer, 'app');
@@ -171,9 +314,31 @@ done
       {kind: 'tap', target: 'Sign in'},
     ]);
     assert.deepEqual(launches[1].actions, [], 'reload does not replay inputs or taps');
+    assert.equal(launches.every(launch => launch.ownershipRejected), true, 'ownership stays held inside the initial and reloaded runners');
     assert.equal(readFileSync(countFile, 'utf8').trim().split('\n').length, 2, 'Metro/bundle.sh runs again for the reload');
     assert.equal(existsSync(expectedBundle), true);
     assert.equal(existsSync(join(project, 'build', 'android.hbc')), false, 'a named session must not overwrite the default artifact');
+
+    // Normal shutdown releases ownership. A failing runner also releases it, so the same session can be started again.
+    acquireSessionOwnership(project, 'alpha', ownershipTiming).release();
+    await startSession('--platform', 'android', '--session', 'failure', '--json');
+    assert.equal(process.exitCode, 1, 'the fake failing runner must propagate failure');
+    process.exitCode = 0;
+    acquireSessionOwnership(project, 'failure', ownershipTiming).release();
+
+    // A same-name duplicate is rejected before Metro/bundle.sh and before the runner can execute --tap.
+    const launchLinesBefore = readFileSync(logFile, 'utf8').trim().split('\n').length;
+    const bundleLinesBefore = readFileSync(countFile, 'utf8').trim().split('\n').length;
+    const held = startSession('--platform', 'android', '--session', 'held', '--tap', 'Submit', '--json');
+    await assert.rejects(
+      startSession('--platform', 'android', '--session', 'held', '--tap', 'Submit', '--json'),
+      error => error instanceof Error && error.message === DUPLICATE_SESSION,
+    );
+    await held;
+    const afterHeld = readFileSync(logFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(afterHeld.length, launchLinesBefore + 1, 'the duplicate serve must not launch a second runner');
+    assert.deepEqual(afterHeld.at(-1).actions, [{kind: 'tap', target: 'Submit'}]);
+    assert.equal(readFileSync(countFile, 'utf8').trim().split('\n').length, bundleLinesBefore + 1, 'the duplicate serve must not bundle');
     assert.equal(process.exitCode ?? 0, 0, 'a reload followed by a clean close is successful');
   } finally {
     process.chdir(previousCwd);

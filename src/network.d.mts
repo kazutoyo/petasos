@@ -21,5 +21,6 @@ export function streams(deliver: (event: object) => Promise<unknown>, failed: (e
   ready(id: number): void
   register(id: number, body: ReadableStream<Uint8Array>, text: boolean): void
   cancel(id: number): void
+  busy(): boolean
   stop(): void
 }

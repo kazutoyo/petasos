@@ -339,6 +339,12 @@ describe('semantic refs', () => {
     expect(all[1].states.disabled).toBe(true);
   });
 
+  it('accepts controls without states and omits their repeated text', () => {
+    const button = {id: 'save', role: 'button', name: 'Save', children: [text('caption', 'Save')]};
+    const {nodes} = semanticTree().snapshot(host([button]));
+    expect(nodes).toMatchObject([{label: 'Save', children: []}]);
+  });
+
   it('keeps independently visible children of a hidden scroll container without leaking hidden descendants', () => {
     const tree = semanticTree();
     const container = {

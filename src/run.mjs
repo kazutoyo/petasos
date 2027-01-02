@@ -20,6 +20,12 @@ const t0 = performance.now();
 const childEnv = {...process.env};
 delete childEnv.PETASOS_OPEN_ACTIONS_FILE;
 const child = spawn(tester, ['--bundlePath', bundle, '--interactive', '--minLogLevel', 'error', '--featureFlags', '{}'], {stdio: ['pipe', 'pipe', quiet ? 'ignore' : 'inherit'], env: childEnv});
+let hostShutdown = false;
+let hostExit;
+const hostClosed = new Promise(resolve => child.once('close', (code, signal) => {
+  hostExit = {code, signal, beforeShutdown: !hostShutdown};
+  resolve(null);
+}));
 const hostStopped = () => child.exitCode != null || child.signalCode != null || child.stdin.destroyed;
 child.stdin.on('error', error => {
   if (!('code' in error) || error.code !== 'EPIPE') throw error;
@@ -49,6 +55,23 @@ const streaming = streams(event => new Promise(resolve => {
   enqueue(event);
   acknowledgements.push(resolve);
 }), error => noteFailure(error.message));
+function abortPendingWork() {
+  streaming.stop();
+  for (const item of pending.values()) {
+    item.controller.abort();
+    void item.result.then(result => {
+      if (result?.source) void result.source.cancel().catch(() => {});
+    }, () => {});
+  }
+  pending.clear();
+}
+function beginHostShutdown() {
+  if (hostShutdown) return;
+  hostShutdown = true;
+  abortPendingWork();
+  connections.stop();
+  try { child.stdin.end(); } catch {}
+}
 async function deliverEvents() {
   const batch = events.splice(0);
   const ready = acknowledgements.splice(0);
@@ -209,15 +232,20 @@ for (const [name, arg, meta] of flow) {
 if (serving && !failed) {
   try {
     const {serve} = await import('./session.mjs');
-    await (/** @type {(...args: any[]) => Promise<void>} */ (serve))(process.env.PETASOS_PROJECT, call, child, flags, unanswered, diagnostics.handle, () => pending.size > 0);
+    await (/** @type {(...args: any[]) => Promise<void>} */ (serve))(process.env.PETASOS_PROJECT, call, child, flags, unanswered, diagnostics.handle, () => pending.size > 0 || streaming.busy(), beginHostShutdown);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     failed++;
   }
 }
 const totalMs = performance.now() - t0;
-streaming.stop();
-connections.stop();
-child.stdin.end();
+beginHostShutdown();
+const hostKillTimer = setTimeout(() => child.kill('SIGKILL'), 250);
+await hostClosed;
+clearTimeout(hostKillTimer);
+if (hostExit?.beforeShutdown && (hostExit.code !== 0 || hostExit.signal) && !failed) {
+  console.error('Petasos host exited unexpectedly with ' + (hostExit.signal ? 'signal ' + hostExit.signal : 'exit code ' + hostExit.code));
+  failed++;
+}
 if (!serving) console.log(JSON.stringify({failed, steps: flow.length, firstScreenMs: +first.toFixed(1), totalMs: +totalMs.toFixed(1), virtualMs}));
 process.exitCode = failed ? 1 : typeof process.exitCode === 'number' ? process.exitCode : 0;
