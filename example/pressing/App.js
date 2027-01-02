@@ -143,49 +143,52 @@ function Detail({index, size, onAdd, onClose}) {
         right: 0,
         bottom: 0,
         backgroundColor: paper,
-        padding: 21,
       }}
     >
-      <View style={[row, {marginBottom: 20}]}>
-        <Text>12" / LP · 33 RPM</Text>
-        <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10}>
-          <Text>Close</Text>
-        </Pressable>
-      </View>
-      <Sleeve index={index} size={size} />
-      <Text style={{fontSize: 40, fontWeight: '700', letterSpacing: -1.7, marginTop: 23}}>
-        {albums[index]}
-      </Text>
-      <Text style={{fontSize: 22}}>{artists[index % artists.length]}</Text>
-      <Text style={{fontSize: 16, marginTop: 21}}>Limited edition / 180g vinyl</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={added ? 'Added' : 'Add to bag'}
-        disabled={added}
-        onPress={add}
-        style={{
-          backgroundColor: ink,
-          height: 62,
-          justifyContent: 'center',
-          alignItems: 'center',
-          marginTop: 32,
-          borderRadius: 32,
-          overflow: 'hidden',
-        }}
-      >
-        <Animated.View
-          style={{
-            position: 'absolute',
-            left: 0,
-            height: 62,
-            width: fill.interpolate({inputRange: [0, 1], outputRange: ['0%', '100%']}),
-            backgroundColor: orange,
-          }}
-        />
-        <Text style={{color: 'white', fontSize: 19, fontWeight: '700'}}>
-          {added ? 'Added to bag' : 'Add to bag    /    $' + (24 + index)}
+      <ScrollView contentContainerStyle={{padding: 21}}>
+        <View style={[row, {marginBottom: 20}]}>
+          <Text>12" / LP · 33 RPM</Text>
+          <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10}>
+            <Text>Close</Text>
+          </Pressable>
+        </View>
+        <Sleeve index={index} size={size} />
+        <Text style={{fontSize: 40, fontWeight: '700', letterSpacing: -1.7, marginTop: 23}}>
+          {albums[index]}
         </Text>
-      </Pressable>
+        <Text style={{fontSize: 22}}>{artists[index % artists.length]}</Text>
+        <Text style={{fontSize: 16, marginTop: 21}}>Limited edition / 180g vinyl</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={added ? 'Added' : 'Add to bag'}
+          disabled={added}
+          onPress={add}
+          style={{
+            backgroundColor: ink,
+            minHeight: 62,
+            paddingVertical: 12,
+            justifyContent: 'center',
+            alignItems: 'center',
+            marginTop: 32,
+            borderRadius: 32,
+            overflow: 'hidden',
+          }}
+        >
+          <Animated.View
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: fill.interpolate({inputRange: [0, 1], outputRange: ['0%', '100%']}),
+              backgroundColor: orange,
+            }}
+          />
+          <Text style={{color: 'white', textAlign: 'center', fontSize: 19, fontWeight: '700'}}>
+            {added ? 'Added to bag' : 'Add to bag    /    $' + (24 + index)}
+          </Text>
+        </Pressable>
+      </ScrollView>
     </Animated.View>
   );
 }

@@ -38,6 +38,8 @@ Start with a fresh session, or run `npx petasos reload` and wait for the catalog
 npx petasos snapshot -i
 npx petasos scroll until "Soft Focus" -i
 npx petasos tap "Soft Focus"
+npx petasos wait --idle
+npx petasos scroll until "Add to bag"
 npx petasos wait "Add to bag" --enabled
 npx petasos tap "Add to bag" --diff
 npx petasos tap Close -i
