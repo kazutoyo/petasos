@@ -107,7 +107,7 @@ function processAlive(pid) {
       if (stat.slice(close + 2).trim().split(/\s+/)[0]?.startsWith('Z')) return false;
     } catch {}
   } else if (process.platform === 'darwin') {
-    const state = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8'});
+    const state = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8', env: {...process.env, LC_ALL: 'C', TZ: 'UTC'}});
     if (!state.error && state.status === 0 && state.stdout.trim().startsWith('Z')) return false;
   }
   try {

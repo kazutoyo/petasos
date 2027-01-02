@@ -103,7 +103,8 @@ export function parseSession(name, args) {
   } else if (['press', 'tap', 'fill', 'wait', 'find', 'inspect', 'explain'].includes(name)) {
     target = selector();
     if (name === 'fill') {
-      if (rest[0] === '--value') take();
+      // A legacy recording can supply the literal --value after secret substitution.
+      if (rest.length > 1 && rest[0] === '--value') take();
       value = take();
     }
   }

@@ -136,11 +136,19 @@ if (mode === 'hold') {
     process.exit(2);
   }
 } else {
-  while (!existsSync(marker)) pause(2);
+  writeFileSync(result + '.ready', 'ready');
+  const deadline = Date.now() + 15000;
+  while (!existsSync(marker) && Date.now() < deadline) pause(2);
+  if (!existsSync(marker)) process.exit(3);
   try {
     const owner = acquireSessionOwnership(project, session, {heartbeatMs: 20, staleAfterMs: 80});
     writeFileSync(result, 'acquired');
-    setTimeout(() => { owner.release(); process.exit(0); }, 250);
+    const timer = setInterval(() => {
+      if (!existsSync(marker + '.release') && Date.now() < deadline) return;
+      clearInterval(timer);
+      owner.release();
+      process.exit(existsSync(marker + '.release') ? 0 : 3);
+    }, 10);
   } catch (error) {
     writeFileSync(result, error instanceof Error ? error.message : String(error));
     process.exit(2);
@@ -161,7 +169,20 @@ if (mode === 'hold') {
       const child = spawn(process.execPath, [helper, 'contend', project, 'race', barrier, result], {stdio: 'ignore'});
       contenders.push({child, result, exit: exitOf(child)});
     }
-    writeFileSync(barrier, 'go');
+    const waitForAll = async suffix => {
+      const deadline = Date.now() + 5000;
+      while (!contenders.every(({result}) => existsSync(result + suffix))) {
+        if (Date.now() >= deadline) throw new Error('Timed out waiting for contender markers: ' + suffix);
+        await new Promise(resolveWait => setTimeout(resolveWait, 10));
+      }
+    };
+    try {
+      await waitForAll('.ready');
+      writeFileSync(barrier, 'go');
+      await waitForAll('');
+    } finally {
+      writeFileSync(barrier + '.release', 'release');
+    }
     const states = await Promise.all(contenders.map(async contender => ({
       ...(await contender.exit),
       outcome: existsSync(contender.result) ? readFileSync(contender.result, 'utf8') : '(no result)',

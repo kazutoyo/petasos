@@ -239,6 +239,16 @@ try {
     assert.deepEqual(harness.state.values, {email: 'replay@example.com', password: 'replay-secret'});
   }
 
+  // Legacy recordings have no explicit value delimiter.
+  {
+    writeFileSync(join(temporary, 'legacy.flow.json'), JSON.stringify({version: 1, steps: [
+      {command: 'fill', args: ['--id', 'email', '${PETASOS_SECRET_EMAIL}']},
+    ]}));
+    const harness = createHarness(temporary);
+    await harness.flows.handle({name: 'replay', args: ['legacy.flow.json'], secrets: {PETASOS_SECRET_EMAIL: '--value'}});
+    assert.equal(harness.state.values.email, '--value');
+  }
+
   // Replay keeps flag-like secret values inside the explicit --value boundary after substitution.
   {
     writeFileSync(join(temporary, 'flag-secret.flow.json'), JSON.stringify({version: 1, steps: [

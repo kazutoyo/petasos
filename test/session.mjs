@@ -12,7 +12,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {diffSnapshot, semanticTree} from '../src/semantic.mjs';
 import {act, parseSession} from '../src/session-actions.mjs';
 import {client as sessionClient, serve as serveSession} from '../src/session.mjs';
-import {endpoint} from '../src/session-lifecycle.mjs';
+import {endpoint, RELOAD_EXIT_CODE} from '../src/session-lifecycle.mjs';
 
 const {PNG} = createRequire(import.meta.url)('pngjs');
 
@@ -347,6 +347,12 @@ process.stdin.on('data', chunk => {
     const raw = source.slice(split + 3, -1);
     const arg = raw === 'undefined' ? undefined : JSON.parse(raw);
     if (command === 'observe') {
+      if (process.env.FAKE_HOST_MODE === 'reload' && arg?.advance) {
+        // Complete an in-flight wait only after shutdown has ended the command stream.
+        process.stdin.once('end', () => reply(screen));
+        appendFileSync(process.env.FAKE_HOST_LOG, 'waiting');
+        continue;
+      }
       if (process.env.FAKE_HOST_MODE === 'hang' && arg?.advance) {
         appendFileSync(process.env.FAKE_HOST_LOG, 'hanging observe\\n');
         continue;
@@ -411,9 +417,9 @@ async function runnerExitWithin(exited, ms) {
   ]);
 }
 
-{
+for (const reload of [false, true]) {
   const dir = mkdtempSync(join(tmpdir(), 'petasos-runner-hang-'));
-  const {project, log, runner, exited, output} = startFakeRunner(dir, 'hang');
+  const {project, log, runner, exited, output} = startFakeRunner(dir, reload ? 'reload' : 'hang');
   try {
     const path = endpoint(project);
     try { await waitForSessionSocket(path); }
@@ -421,16 +427,16 @@ async function runnerExitWithin(exited, ms) {
     const actionSocket = createConnection(path);
     actionSocket.on('error', () => {});
     await once(actionSocket, 'connect');
-    actionSocket.end(JSON.stringify({name: 'advance', value: '32'}));
+    actionSocket.end(JSON.stringify(reload ? {name: 'wait', target: {label: 'Missing'}, timeout: 5000} : {name: 'advance', value: '32'}));
     for (let i = 0; i < 100 && !existsSync(log); i++) await sleep(10);
     assert.equal(existsSync(log), true, 'the fake host received the hanging observation');
     const result = await Promise.race([
-      socketRequest(path, {name: 'close'}),
+      socketRequest(path, {name: reload ? 'reload' : 'close'}),
       sleep(1000).then(() => { throw new Error('close waited behind the hanging host action'); }),
     ]);
-    assert.deepEqual(result, {closed: true});
+    assert.deepEqual(result, reload ? {closed: true, reloading: true} : {closed: true});
     const [code, signal] = await runnerExitWithin(exited, 2000);
-    assert.equal(code, 0, output());
+    assert.equal(code, reload ? RELOAD_EXIT_CODE : 0, output());
     assert.equal(signal, null);
     actionSocket.destroy();
   } finally {

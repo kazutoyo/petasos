@@ -99,6 +99,7 @@ async function call(name, arg) {
   return value;
 }
 async function command(name, arg) {
+  if (hostShutdown || hostStopped() || child.stdin.writableEnded) throw new Error('The host is shutting down');
   const source = `$$petasos(${JSON.stringify(name)}, ${JSON.stringify(arg)})`;
   child.stdin.write(Buffer.byteLength(source) + '\n' + source);
   for (let result; ;) {
