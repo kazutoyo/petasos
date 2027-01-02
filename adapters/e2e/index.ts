@@ -38,6 +38,10 @@ export interface PetasosOptions {
   videoFrameIntervalMs?: number
   /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
   screenshotDelayMs?: number
+  app?: {
+    linkBase?: string
+    permissions?: Permissions
+  }
 }
 
 type HostNode = Pick<SemanticNode, 'role' | 'name' | 'text' | 'value' | 'testId' | 'states' | 'rect'> & {
@@ -131,6 +135,20 @@ interface ValidatedOptions {
   appKey: string | undefined
   initialProps: Record<string, unknown> | undefined
   allowMismatch: boolean | undefined
+  linkBase: string | undefined
+  defaultPermissions: Record<string, string | undefined> | undefined
+}
+
+const URL_SCHEME = /^[a-zA-Z][a-zA-Z\d+.-]*:/
+
+function resolveNavigateUrl(url: string, linkBase: string | undefined): string {
+  if (URL_SCHEME.test(url)) return url
+  if (!linkBase) {
+    throw new ConfigurationError('APP_URL_REQUIRED', `Navigating to relative path ${JSON.stringify(url)} requires petasos({ app: { linkBase } })`)
+  }
+  const suffix = url.replace(/^\/+/, '')
+  if (linkBase.endsWith('://')) return linkBase + suffix
+  return `${linkBase.replace(/\/+$/, '')}/${suffix}`
 }
 
 function validateOptions(options: PetasosOptions): ValidatedOptions {
@@ -145,6 +163,23 @@ function validateOptions(options: PetasosOptions): ValidatedOptions {
     throw badConfig('petasos screenshotDelayMs must be a finite non-negative number')
   if (options.maxPollAdvanceMs !== undefined && (!Number.isFinite(options.maxPollAdvanceMs) || options.maxPollAdvanceMs < 500))
     throw badConfig(`petasos maxPollAdvanceMs must be a finite number of at least 500, got ${JSON.stringify(options.maxPollAdvanceMs)}`)
+  let linkBase: string | undefined
+  let defaultPermissions: Record<string, string | undefined> | undefined
+  if (options.app !== undefined) {
+    if (options.app === null || typeof options.app !== 'object' || Array.isArray(options.app))
+      throw badConfig('petasos app must be an object')
+    const { linkBase: rawLinkBase, permissions: rawPermissions, ...other } = options.app as Record<string, unknown>
+    const unknown = Object.entries(other).find(([, value]) => value !== undefined)
+    if (unknown) throw badConfig(`petasos app has unknown option "${unknown[0]}"`)
+    if (rawLinkBase !== undefined) {
+      if (typeof rawLinkBase !== 'string' || !rawLinkBase.trim() || !URL_SCHEME.test(rawLinkBase))
+        throw badConfig(`petasos app.linkBase must be a non-empty URL with a scheme, got ${JSON.stringify(rawLinkBase)}`)
+      linkBase = rawLinkBase
+    }
+    if (rawPermissions !== undefined) {
+      defaultPermissions = permissionStates(rawPermissions as Permissions, 'petasos app.permissions', badConfig)
+    }
+  }
   const { platform = defaultPlatform as 'ios' | 'android', device, colorScheme, clock, allowMismatch, appKey, initialProps, maxPollAdvanceMs } = options
   const resolvedDeviceOption = (device !== undefined || colorScheme !== undefined)
     ? resolveDeviceOption(device, { platform, colorScheme })
@@ -161,6 +196,8 @@ function validateOptions(options: PetasosOptions): ValidatedOptions {
     appKey,
     initialProps,
     allowMismatch,
+    linkBase,
+    defaultPermissions,
   }
 }
 
@@ -325,16 +362,16 @@ function createPetasosSession(options: PetasosOptions, cfg: ValidatedOptions, ge
     return snapshot
   }
 
-  function act(command: string, arg: unknown, context: CallContext): Promise<void>
-  function act(command: string, arg: unknown, context: CallContext, collect: true): Promise<unknown>
-  async function act(command: string, arg: unknown, context: CallContext, collect = false) {
+  function act(command: string, arg: unknown, context: CallContext, collect?: false, mayHaveCommitted?: boolean): Promise<void>
+  function act(command: string, arg: unknown, context: CallContext, collect: true, mayHaveCommitted?: boolean): Promise<unknown>
+  async function act(command: string, arg: unknown, context: CallContext, collect = false, mayHaveCommitted = false) {
     const activeHost = requireOpenHost()
     pendingMcpOpen = false
     const previousRead = lastRead
     lastRead = undefined
     if (command !== 'swipe') stalledSwipe = undefined
     try {
-      const result = await activeHost.request(command, arg, context)
+      const result = await activeHost.request(command, arg, context, { mayHaveCommitted })
       if (collect) return result
     } catch (error) {
       // A stale target triggers another poll, even if no polling read preceded the action.
@@ -532,7 +569,7 @@ function createPetasosSession(options: PetasosOptions, cfg: ValidatedOptions, ge
     return entries.join('')
   }
 
-  async function swipe(action: AnySwipe, context: CallContext, box: Rect, point?: ViewportPoint, nodeId?: string) {
+  async function swipe(action: AnySwipe, context: CallContext, box: Rect, point?: ViewportPoint, nodeId?: string, mayHaveCommitted = false) {
     const activeHost = requireOpenHost()
     const { direction, share, nominalMs, keySuffix } = swipeParams(action, cfg.platform)
     // e2e names the scroll direction. The finger travels the other way.
@@ -592,7 +629,7 @@ function createPetasosSession(options: PetasosOptions, cfg: ValidatedOptions, ge
     // Dispatch immediately so command ordering is preserved and swipes can never cross host generations.
     // The same length as e2e's mobile engine, and the speed that its finger has when it leaves the screen, so that a list
     // ends up in the same place. The times were calculated from how far lists went on a simulator and on an emulator.
-    const result = await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining(), true) as { moved?: unknown } | undefined
+    const result = await act('swipe', { from, to, ms: nominalMs, momentum: true, settle: true }, remaining(), true, mayHaveCommitted) as { moved?: unknown } | undefined
     if (gen === hostGen && stalledSwipe?.key === key) {
       const afterVirtualMs = activeHost.virtualMs()
       // Keep the conservative delay for bursts, legacy replies, slow clocks and pagination.
@@ -617,33 +654,35 @@ function createPetasosSession(options: PetasosOptions, cfg: ValidatedOptions, ge
     }
   }
 
-  async function perform({ id }: { id: string }, action: LocatorActionInput, context: CallContext) {
+  async function perform({ id }: { id: string }, action: LocatorActionInput, context: CallContext, mayHaveCommitted = false) {
+    requireOpenHost()
     const { kind } = action
     if (kind !== 'swipe') stalledSwipe = undefined
     if (kind === 'press') {
       const remaining = budget(context)
-      await act('perform', { id, kind: 'focus' }, context)
-      return act('press', { key: action.key }, remaining())
+      await act('perform', { id, kind: 'focus' }, context, false, mayHaveCommitted)
+      return act('press', { key: action.key }, remaining(), false, mayHaveCommitted)
     }
-    if (kind === 'fill') return act('fill', { id, text: action.value }, context)
+    if (kind === 'fill') return act('fill', { id, text: action.value }, context, false, mayHaveCommitted)
     if (kind === 'swipe') {
       const node = nodes.get(id)
       if (!node) throw new EngineError('NODE_STALE', 'View is gone', { retryable: true })
       if (!node.rect || node.states?.hidden || node.states?.disabled)
         throw new EngineError('NOT_ACTIONABLE', 'Cannot swipe this view', { retryable: false })
-      return swipe(action as AnySwipe, context, node.rect, undefined, id)
+      return swipe(action as AnySwipe, context, node.rect, undefined, id, mayHaveCommitted)
     }
-    return act('perform', { id, kind, ms: kind === 'longPress' ? action.durationMs : undefined }, context)
+    return act('perform', { id, kind, ms: kind === 'longPress' ? action.durationMs : undefined }, context, false, mayHaveCommitted)
   }
 
-  async function performAt(from: ViewportPoint, action: PointerActionInput, context: CallContext) {
+  async function performAt(from: ViewportPoint, action: PointerActionInput, context: CallContext, mayHaveCommitted = false) {
+    requireOpenHost()
     if (action.kind !== 'swipe') stalledSwipe = undefined
-    if (action.kind === 'tap') return act('tapAt', from, context)
-    if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500, momentum: cfg.coordinateSwipeMomentum, settle: true }, context)
+    if (action.kind === 'tap') return act('tapAt', from, context, false, mayHaveCommitted)
+    if (action.kind === 'swipeTo') return act('swipe', { from, to: action.target, ms: action.durationMs ?? 500, momentum: cfg.coordinateSwipeMomentum, settle: true }, context, false, mayHaveCommitted)
     if (action.kind === 'swipe') {
       const remaining = budget(context)
       const { viewport } = snapshot ?? await observe(context, false)
-      return swipe(action as AnySwipe, remaining(), { x: 0, y: 0, ...viewport }, from)
+      return swipe(action as AnySwipe, remaining(), { x: 0, y: 0, ...viewport }, from, undefined, mayHaveCommitted)
     }
     throw new EngineError('UNSUPPORTED_CAPABILITY', action.kind, { retryable: false })
   }
@@ -782,7 +821,7 @@ function createV1Engine(options: PetasosOptions, cfg: ValidatedOptions) {
     },
     async init({ projectRoot, app }: { projectRoot: string, app?: AppInfoLike }) {
       runtime.appRoot = projectRoot
-      session.setDefaultPermissions(app?.allPermissions ? permissionStates('all', '', badConfig) : app?.permissions)
+      session.setDefaultPermissions(app?.allPermissions ? permissionStates('all', '', badConfig) : (app?.permissions ?? cfg.defaultPermissions))
       const resolved = await resolveRuntimeConfig(projectRoot, options, cfg.platform, runtime.bundle, runtime)
       Object.assign(runtime, resolved)
     },
@@ -893,6 +932,7 @@ function createV2Engine(options: PetasosOptions, cfg: ValidatedOptions) {
       return {
         async launch({ signal, onEvent }: { signal: AbortSignal, onEvent?: (event: { type: string, [key: string]: unknown }) => void }) {
           const session = createPetasosSession(options, cfg, () => runtimeConfig)
+          if (cfg.defaultPermissions) session.setDefaultPermissions(cfg.defaultPermissions)
           const handleAbort = new AbortController()
           const hostAttempt: HostAttempt = {
             signal: handleAbort.signal,
@@ -922,20 +962,22 @@ function createV2Engine(options: PetasosOptions, cfg: ValidatedOptions) {
               return { intersects: !node.states?.hidden }
             },
             actions: { kinds: [...LOCATOR_ACTION_KINDS] },
-            perform: (ref: { id: string }, action: LocatorActionInput, call: CallContext) => session.perform(ref, action, call),
+            perform: (ref: { id: string }, action: LocatorActionInput, call: CallContext) => session.perform(ref, action, call, true),
             pointerActions: { kinds: [...POINTER_ACTION_KINDS] },
-            performAt: (from: ViewportPoint, action: PointerActionInput, call: CallContext) => session.performAt(from, action, call),
+            performAt: (from: ViewportPoint, action: PointerActionInput, call: CallContext) => session.performAt(from, action, call, true),
             keyboard: {
               type: (opts: { text: string, replace?: boolean }, call: CallContext) =>
-                session.act('type', { text: opts.text, replace: !!opts.replace }, call),
+                session.act('type', { text: opts.text, replace: !!opts.replace }, call, false, true),
               press: (opts: { key: string, modifiers?: readonly string[] }, call: CallContext) => {
                 const key = opts.modifiers?.length ? `${opts.modifiers.join('+')}+${opts.key}` : opts.key
-                return session.act('press', { key }, call)
+                return session.act('press', { key }, call, false, true)
               },
-              dismiss: (call: CallContext) => session.act('dismissKeyboard', undefined, call),
+              dismiss: (call: CallContext) => session.act('dismissKeyboard', undefined, call, false, true),
             },
-            navigate: ({ url }: { url: string }, call: CallContext) => session.act('openLink', { url }, call),
-            back: (call: CallContext) => session.act('back', undefined, call),
+            async navigate({ url }: { url: string }, call: CallContext) {
+              return session.act('openLink', { url: resolveNavigateUrl(url, cfg.linkBase) }, call, false, true)
+            },
+            back: (call: CallContext) => session.act('back', undefined, call, false, true),
             async openApp(opts: unknown, call: CallContext) {
               let restart = false
               let states: Record<string, string | undefined> | undefined

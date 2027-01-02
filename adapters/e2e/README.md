@@ -4,13 +4,13 @@ petasos can be the engine of [e2e](https://github.com/e2e-inc/e2e), a test frame
 
 ## Set up
 
-[Set petasos up](../../README.md#get-started) first, so that `npx petasos open` shows the app. Then install e2e, unless the app has it already. petasos works with e2e 0.25 and 0.26.
+[Set petasos up](../../README.md#get-started) first, so that `npx petasos open` shows the app. Then install e2e, unless the app has it already. petasos works with e2e 0.25, 0.26, and 0.27 beta (automatically detected at runtime).
 
 ```sh
 npm install -D e2e@0.26.1 @e2e-dev/core@0.26.1
 ```
 
-Add a target to `e2e.config.ts`:
+Add a target to `e2e.config.ts` (for e2e 0.25 / 0.26):
 
 ```ts
 import { petasos } from 'petasos/e2e'
@@ -19,6 +19,19 @@ export default {
   tests: 'e2e/*.e2e.ts',
   targets: [
     { name: 'petasos', engine: petasos(), app: { linkBase: 'myapp://' } },
+  ],
+}
+```
+
+On e2e 0.27+, pass `app` options to `petasos()` instead of the target:
+
+```ts
+import { petasos } from 'petasos/e2e'
+
+export default {
+  tests: 'e2e/*.e2e.ts',
+  targets: [
+    { name: 'petasos', engine: petasos({ app: { linkBase: 'myapp://', permissions: { camera: 'grant' } } }) },
   ],
 }
 ```
@@ -63,6 +76,7 @@ e2e sends anonymous usage data at the end of a run, which can take longer than t
 | `videoFrameIntervalMs` | Virtual milliseconds between video frames. Use a positive multiple of 16. The default is 32 (31.25 fps). At 96 (about 10.4 fps) the recorder captures one third as many frames with the same playback speed. The simulation still advances in 16 ms steps. Older bundles fall back to 32 ms for both capture and playback. Repack to change the interval |
 | `maxPollAdvanceMs` | Optional cap on the virtual milliseconds one polling observation advances after an idle gap. Must be finite and at least 500. By default polling keeps up with the whole gap |
 | `appKey` | The name that the app registered, if it registers more than one |
+| `app` | `{ linkBase?, permissions? }`. Sets the deep-link base for relative `navigate('/path')` calls and default permissions (required on e2e 0.27+, where target-level `app` is removed) |
 | `tester` | Another host program |
 
 ## What tests can do

@@ -194,7 +194,7 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
     command: string,
     arg: unknown,
     context: HostCallContext,
-    { external = true, startTimerOnSend = false }: { external?: boolean, startTimerOnSend?: boolean } = {},
+    { external = true, startTimerOnSend = false, mayHaveCommitted = false }: { external?: boolean, startTimerOnSend?: boolean, mayHaveCommitted?: boolean } = {},
   ) {
     const requestId = profileFile ? randomUUID() : undefined
     const queuedAt = performance.now()
@@ -229,11 +229,19 @@ export function spawnHost(tester: string, bundle: string, env: NodeJS.ProcessEnv
       profile({ kind: 'caller-timeout', requestId, command, external, phase: sent ? 'sent' : 'queued',
         timeoutMs: context.timeoutMs, elapsedMs: performance.now() - queuedAt })
       if (postLaunchExternal) {
-        return result.reject(new EngineError(
+        const timeoutError = new EngineError(
           'OPERATION_TIMEOUT',
           `Petasos did not finish ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
           { retryable: false },
-        ))
+        )
+        if (mayHaveCommitted && sent) {
+          return result.reject(new EngineError(
+            'ACTION_MAY_HAVE_COMMITTED',
+            `Petasos timed out after sending ${command} in the ${Math.round(context.timeoutMs)}ms that were left`,
+            { retryable: false, cause: timeoutError },
+          ))
+        }
+        return result.reject(timeoutError)
       }
       fail(`Petasos host timed out during ${command} after ${context.timeoutMs}ms`)
       kill()

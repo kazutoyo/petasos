@@ -13,12 +13,14 @@ const corePkgPath = coreOverride
   : join(import.meta.dirname, '../node_modules/@e2e-dev/core/package.json')
 
 if (!existsSync(corePkgPath)) {
+  if (coreOverride) throw new Error(`E2E_027_CORE package.json not found at ${corePkgPath}`)
   console.log('SKIP e2e-027 tests: @e2e-dev/core 0.27 not found (set E2E_027_CORE)')
   process.exit(0)
 }
 const corePkg = JSON.parse(readFileSync(corePkgPath, 'utf8'))
 const coreRoot = resolve(corePkgPath, '..')
 if (!/^0\.(2[7-9]|[3-9]\d)/.test(corePkg.version)) {
+  if (coreOverride) throw new Error(`E2E_027_CORE must point to @e2e-dev/core >=0.27.0, got ${corePkg.version}`)
   console.log(`SKIP e2e-027 tests: installed @e2e-dev/core is ${corePkg.version} (set E2E_027_CORE)`)
   process.exit(0)
 }
@@ -91,12 +93,22 @@ function run(cmd, arg) {
     console.log(JSON.stringify({ type: 'console-log', level: 'warn', message: 'careful' }))
     return reply({})
   }
-  if (cmd === 'observe') return reply(tree())
+  if (cmd === 'observe') {
+    if (process.env.FAKE_SLOW_OBSERVE === '1') {
+      setTimeout(() => reply(tree()), 250)
+      return
+    }
+    return reply(tree())
+  }
   if (cmd === 'fill') {
     const state = readState()
     state.value = arg.text
     writeState(state)
     return reply({})
+  }
+  if (cmd === 'perform' && arg?.id === 'hang-once') {
+    setTimeout(() => reply({}), 250)
+    return
   }
   if (cmd === 'perform' && arg?.id === 'lacking') {
     unsupported = ['Pay.now']
@@ -259,17 +271,38 @@ try {
   // closeApp keeps storage and leaves app closed
   await handle1.closeApp(call())
   await assert.rejects(handle1.observe({}, call()), { code: 'INVALID_STATE' })
+  await assert.rejects(handle1.perform({ id: 'list', revision: '' }, { kind: 'swipe', direction: 'up', distance: 0.5, durationMs: 200 }, call()), { code: 'INVALID_STATE' })
   await assert.rejects(handle1.artifacts.screenshot({}, call()), { code: 'INVALID_STATE' })
   await handle1.openApp(undefined, call())
   const afterReopen = await handle1.observe({}, call())
   assert.equal(afterReopen.root.children.find(n => n.ref.id === 'email').value, 'hello@example.com')
+  // Missing swipe target while app is open still returns retryable NODE_STALE
+  await assert.rejects(
+    handle1.perform({ id: 'gone', revision: '' }, { kind: 'swipe', direction: 'up', distance: 0.5, durationMs: 200 }, call()),
+    err => err instanceof EngineError && err.code === 'NODE_STALE' && err.retryable === true,
+  )
 
   // reset clears storage and leaves app closed
   await handle1.reset(call())
   await assert.rejects(handle1.observe({}, call()), { code: 'INVALID_STATE' })
+  await assert.rejects(handle1.perform({ id: 'list', revision: '' }, { kind: 'swipe', direction: 'up', distance: 0.5, durationMs: 200 }, call()), { code: 'INVALID_STATE' })
   await handle1.openApp(undefined, call())
   const afterReset = await handle1.observe({}, call())
   assert.equal(afterReset.root.children.find(n => n.ref.id === 'email').value, '')
+
+  // Relative navigate without app.linkBase throws APP_URL_REQUIRED
+  await assert.rejects(handle1.navigate({ url: '/settings' }, call()), { code: 'APP_URL_REQUIRED' })
+
+  // Sent v2 mutation timing out returns ACTION_MAY_HAVE_COMMITTED with OPERATION_TIMEOUT cause; queued unsent mutation stays OPERATION_TIMEOUT
+  const sentTimeout = handle1.perform({ id: 'hang-once', revision: '' }, { kind: 'tap' }, call(60))
+  const queuedTimeout = handle1.perform({ id: 'btn', revision: '' }, { kind: 'tap' }, call(60))
+  await assert.rejects(sentTimeout, err =>
+    err instanceof EngineError && err.code === 'ACTION_MAY_HAVE_COMMITTED' && err.retryable === false
+    && err.cause instanceof EngineError && err.cause.code === 'OPERATION_TIMEOUT')
+  await assert.rejects(queuedTimeout, err =>
+    err instanceof EngineError && err.code === 'OPERATION_TIMEOUT' && err.retryable === false)
+  // Wait for hang-once reply to settle on host before continuing
+  await handle1.observe({}, call(2000))
 
   // artifacts.screenshot returns Blob; fullPage and clip refused
   const shot = await handle1.artifacts.screenshot({}, call())
@@ -311,6 +344,37 @@ try {
   // runtime.dispose cleans up remaining open handles and temp storage
   await runtime.dispose({ signal: AbortSignal.timeout(5000) })
   assert.equal(existsSync(meta1.filesDir), false)
+
+  // app.linkBase & default app.permissions validation + v2 behavior
+  assert.throws(() => petasos({ app: { linkBase: '/relative' } }), { code: 'INVALID_CONFIG' })
+  assert.throws(() => petasos({ app: { permissions: { nope: 'grant' } } }), { code: 'INVALID_CONFIG' })
+  assert.throws(() => petasos({ app: { unknown: true } }), { code: 'INVALID_CONFIG' })
+
+  const appEngine = petasos({
+    platform: 'ios',
+    tester: fakeHost,
+    bundle: bundleInside,
+    app: { linkBase: 'myapp://', permissions: { camera: 'grant', location: 'reset' } },
+  })
+  const appRuntime = await appEngine.start({ projectRoot: dir, headed: false, signal: AbortSignal.timeout(5000), onEvent() {} })
+  const appHandle = await appRuntime.launch({ signal: AbortSignal.timeout(5000) })
+  const initSnap = await appHandle.observe({}, call())
+  assert.deepEqual(JSON.parse(initSnap.root.children.find(n => n.ref.id === 'meta').text).permissions, { camera: 'grant', location: 'reset' })
+  await appHandle.navigate({ url: '/settings?tab=1' }, call())
+  const navSnap = await appHandle.observe({}, call())
+  assert.equal(JSON.parse(navSnap.root.children.find(n => n.ref.id === 'meta').text).lastUrl, 'myapp://settings?tab=1')
+  await appHandle.navigate({ url: 'https://example.com/abs' }, call())
+  const absSnap = await appHandle.observe({}, call())
+  assert.equal(JSON.parse(absSnap.root.children.find(n => n.ref.id === 'meta').text).lastUrl, 'https://example.com/abs')
+  await appRuntime.dispose({ signal: AbortSignal.timeout(5000) })
+
+  // Read timeout (observe) remains OPERATION_TIMEOUT, not ACTION_MAY_HAVE_COMMITTED
+  const slowEngine = petasos({ platform: 'ios', tester: fakeHost, bundle: bundleInside, env: { FAKE_SLOW_OBSERVE: '1' } })
+  const slowRuntime = await slowEngine.start({ projectRoot: dir, headed: false, signal: AbortSignal.timeout(5000), onEvent() {} })
+  const slowHandle = await slowRuntime.launch({ signal: AbortSignal.timeout(5000) })
+  await assert.rejects(slowHandle.observe({}, call(60)), err =>
+    err instanceof EngineError && err.code === 'OPERATION_TIMEOUT' && err.retryable === false)
+  await slowRuntime.dispose({ signal: AbortSignal.timeout(5000) })
 
   console.log(`PASS e2e-027 contract & lifecycle tests (core ${corePkg.version})`)
 } finally {

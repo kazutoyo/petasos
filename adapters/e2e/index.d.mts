@@ -37,6 +37,11 @@ export interface PetasosOptions {
   videoFrameIntervalMs?: number
   /** Advance virtual time before capturing an artifact, e.g. to finish press feedback. Defaults to zero. */
   screenshotDelayMs?: number
+  /** App-level link base (for relative `navigate('/path')` on e2e 0.27+) and default permissions. */
+  app?: {
+    linkBase?: string
+    permissions?: Partial<Record<PermissionName, 'grant' | 'deny' | 'reset'>> | 'all'
+  }
 }
 export type { DeviceProfile, Network, SocketMode }
 
